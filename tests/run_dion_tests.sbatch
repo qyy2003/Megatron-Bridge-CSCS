@@ -2,7 +2,7 @@
 # Unit tests of the Dion patch set on one node (4 GPUs):
 #   SNAP=<code snapshot with patch sets muon-zero1,dion> sbatch tests/run_dion_tests.sbatch
 #SBATCH --job-name=mbcscs-dion-unit
-#SBATCH --account=prep23
+#SBATCH --account=d135
 #SBATCH --partition=debug
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1

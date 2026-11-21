@@ -2,7 +2,7 @@
 # Spectra of the momentum in checkpoints (tools/ckpt_spectra.py) on one GPU node, in the container:
 #   CKPTS="<name>=<iter dir> ..." OUT=<dir> [LAYERS=0,8,16,24,31] [STATE=momentum_buffer] sbatch tools/run_ckpt_spectra.sbatch
 #SBATCH --job-name=mbcscs-ckpt-spectra
-#SBATCH --account=prep23
+#SBATCH --account=d135
 #SBATCH --partition=debug
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1

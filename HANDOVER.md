@@ -1,14 +1,18 @@
-# Handover: state on 2026-11-01 and how to restart
+# Handover: state on 2026-11-21 and how to restart
 
-This file gives a person or a coding agent everything needed to continue the project, including
-after the CSCS account `yqin` / project `prep23` is closed. Read it first. Then use the other
-documents for detail.
+This file gives a person or a coding agent everything needed to continue the project, also on a
+new account or cluster. Read it first. Then use the other documents for detail.
 
-**The account expired on 2026-11-01.**
-- Project `prep23` can no longer submit jobs, and nothing is left in the queue.
+**Current state (2026-11-21).**
+- Jobs run on account **`d135`, vCluster Daint** (`SBATCH_ACCOUNT` in `config.sh`). The project
+  `prep23` (Clariden) expired on 2026-11-01. Daint has the same GH200 nodes, image and file systems,
+  and measured the same step times. Its `debug` partition allows 30 min, 10 nodes and one running
+  job per user.
+- GPU time on `d135` is rationed by the user in node-hours per day. Cost runs at nodes × WALLTIME
+  (the worst case), and report the spend.
 - No experiment is in progress. The last one (§5) is finished and written up.
-- Files on the CSCS scratch filesystems may be removed: checkpoints, logs and tokenized data. §2
-  lists what survives elsewhere and how to recreate the rest. Continuing needs a new account (§3).
+- The project is backed up daily to the `d135` store (§2). The tokenized data on iopsstor is not:
+  it was last read on 2026-11-21 and is deleted after 14 days without use.
 
 | Document | What it holds |
 |---|---|
@@ -136,7 +140,31 @@ python3.11 data/build_blend.py --train-tokens 1e12
 - Recommendation: Dion r=1/4 with `DION_SCALE=2` for the large runs, where the gap is smaller
   (9B: 0.024).
 
-## 5. Done: 0.8B spectral experiment (WORKLOG §8)
+**Does Dion keep applying the same subspace? 0.8B turnover experiment**
+(`analysis/2026-11-21-dion-turnover/REPORT.md`, WORKLOG §13)
+- Yes, it is sticky: 95–98% of each step's subspace was applied in the step before. But only
+  33–39% survives 25 steps, and the power iteration finds the best rank-r subspace (92–98%).
+- More turnover at the same rank does not help: random 1/2 gives 3.041 vs 3.033. Draining costs
+  momentum: +0.30 / +0.85.
+- The limit is the rank. Rank 1/4 holds 0.53 of the buffer at step 500, and only 0.44–0.46 in the
+  MLP.
+- Next: a per-module rank (MLP 1/2, attention 1/8) and a run past warmup.
+- The Daint rerun reproduced the October run C to 0.002.
+
+## 5. Done: 0.8B subspace-turnover experiment (WORKLOG §13) and spectral experiment (WORKLOG §8)
+
+The four turnover runs ran on 2026-11-21 (jobs 5415381, 5415382, 5415386, 5415387; 1.4 h each, no
+stalls, 11.2 node-hours). Results are in §4 and the report. Commands:
+
+```bash
+source config.sh
+COMMON="MODEL=0.8b MBS=2 GLOBAL_DP=2 MAX_STEPS=500 EVAL_INTERVAL=250 WALLTIME=02:30:00 MAX_RESUBMITS=0 OPTIMIZER=dion-zero1 DION_RANK_FRACTION=0.25 DION_SCALE=2 DION_SYNC_CHECK=100 DION_DIAG=25 EXP_SUFFIX=diag"
+env $COMMON EXTRA="dist.distributed_timeout_minutes=90" ./launch.sh train 2 1T                   # C′ baseline
+env $COMMON DION_RANDOM=0.5 EXTRA="dist.distributed_timeout_minutes=90" ./launch.sh train 2 1T   # random 1/2
+env $COMMON DION_DRAIN=0.5 EXTRA="dist.distributed_timeout_minutes=90" ./launch.sh train 2 1T    # drain 0.5 (and 1.0)
+```
+
+The spectral experiment of October follows.
 
 All seven runs ran on 2026-10-31 and 2026-11-01; results are in §4 and the report. D was rerun as
 job 3812935. F (exact polar) stopped at step 278 by walltime. Its resume (3815609) was still queued
@@ -171,9 +199,12 @@ env $COMMON OPTIMIZER=muon-zero1 MUON_SPECTRAL=polar ./launch.sh train 2 1T     
   off iopsstor.
 - **9B at TP1 PP1 runs out of memory even on 8 nodes.** With GLOBAL_DP=2 the optimizer state is
   sharded over half as many GPUs: 9B needs ≥ 4 nodes (PP 2).
-- **Clariden:** ~80 nodes keep dropping out and are excluded automatically
-  (`tools/flaky_nodes.sh`). The normal partition caps all users together at 400 nodes, so queue
-  times can be long.
+- **Flaky nodes:** on Clariden ~80 nodes kept dropping out. `tools/flaky_nodes.sh` reads the
+  cluster's own node events and excludes them automatically; it works unchanged on Daint (25 nodes
+  flagged on 2026-11-21). Clariden's normal partition capped all users together at 400 nodes. On
+  Daint the four 2-node jobs started at once.
+- **Harmless log noise:** `Failed to import Triton kernels ... triton_kernels.matmul_ogs` appears
+  in every job (the image's Triton). It is not an error for this code.
 - **Scratch cleanup:** files unused for 14 days on iopsstor and 30 days on capstor are deleted.
 
 ## 7. Code map
@@ -182,10 +213,10 @@ env $COMMON OPTIMIZER=muon-zero1 MUON_SPECTRAL=polar ./launch.sh train 2 1T     
 |---|---|
 | `launch.sh` | Every knob is documented in its header (MODEL, OPTIMIZER, GLOBAL_DP, DION_*, MUON_SPECTRAL, MAX_STEPS, FINAL_EVAL, PATCHES, NETLOG, …). Generates `logs/<job>.sbatch` from `train/job_body.sh`. `SUBMIT=0` writes the script without submitting |
 | `train/job_body.sh` | Job lifecycle: code snapshot, container, restarts, resubmission, network monitors |
-| `train/pretrain.py` | Recipe + profile + overrides. Callbacks: network/memory telemetry, batch-size steps, training time + perplexity, final-eval switch, data-wait timer. Dense recipe wrapper `qwen35_text_dense:<size>` |
+| `train/pretrain.py` | Recipe + profile + overrides. Callbacks: network/memory telemetry, batch-size steps, training time + perplexity, final-eval switch, data-wait timer, Dion subspace diagnostics (`--dion-diag-interval`). Dense recipe wrapper `qwen35_text_dense:<size>` |
 | `conf/qwen35_35b_a3b_gh200.yaml` | GH200 profile (also used for dense models) |
 | `patches/{megatron-bridge,megatron-lm}` | Always-on patches |
 | `patches/optional/` | Optional sets: `muon-zero1`, `dion`, `muon-spectral`; see `patches/optional/README.md` |
 | `tools/` | Snapshot build, flaky-node list, HF prefetch, network summaries, `throughput_table.py` |
-| `tests/` | Dion and Muon-spectral unit tests (`tests/run_dion_tests.sbatch`, 1 node) |
+| `tests/` | Dion (incl. drain / random / diagnostics) and Muon-spectral unit tests (`SNAP=<snapshot> sbatch tests/run_dion_tests.sbatch`, 1 node; build a snapshot with `tools/build_code_snapshot.sh`) |
 | `analysis/` | One folder per campaign: `REPORT.md`, `data/`, `figures/`, `scripts/` |

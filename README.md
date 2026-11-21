@@ -1,6 +1,6 @@
 # Megatron-Bridge-CSCS
 
-> **Start with [HANDOVER.md](HANDOVER.md)**: current state, where everything lives, how to restart on a new account (the CSCS account expired on 2026-11-01), and the latest results.
+> **Start with [HANDOVER.md](HANDOVER.md)**: current state, where everything lives, how to restart on a new account, and the latest results. Since 2026-11-21 the jobs run on account `d135` on vCluster **Daint** (same GH200 nodes, image and file systems as Clariden, where the expired project `prep23` ran until 2026-11-01).
 
 Pretrain **Qwen3.5/3.6-35B-A3B from scratch** on CSCS Alps (Clariden, 4× GH200 per node,
 Slingshot-11) with **Megatron-Bridge**, on the **Nemotron 3.5 Lightning open-data blend**,
@@ -109,7 +109,7 @@ python3.11 data/build_blend.py --train-tokens 500e9  # -> $DATA_ROOT/blends/ligh
 ## Training
 
 ```bash
-./launch.sh smoke                    # 2 nodes, debug partition: whole pipeline in ~7 min (verified)
+./launch.sh smoke                    # 2 nodes, debug partition (max 30 min on Daint): whole pipeline in ~8 min (verified)
 DRYRUN=1 ./launch.sh train 16 1T     # resolve + validate the full config (1-node job)
 ./launch.sh throughput 8             # full model, 30 steps, mock data, network logs
 ./launch.sh train 16 1T              # real data, 1T tokens, batch ramp, checkpoints, auto-resume/resubmit
@@ -149,12 +149,17 @@ OPTIMIZER=muon-zero1 GLOBAL_DP=2 MAX_STEPS=500 WALLTIME=04:00:00 MAX_RESUBMITS=0
   all-reduce of the matrices: each datacenter keeps its own Dion momentum and only the rank-r
   factors cross ((m+n)·r instead of m·n values per matrix; exactly equivalent to Dion on the global
   gradient). `DION_RANK_FRACTION` [0.25], `DION_COMM_DTYPE` [bf16], `DION_SYNC_CHECK=N` (check every
-  N steps that the datacenters hold identical weights). Measured at 8 nodes: 3.0×/4.8× fewer
+  N steps that the datacenters hold identical weights), `DION_SCALE` (multiplies the update; 2 = Muon's
+  update size at r=1/4). Experimental (patch `dion/0002`, WORKLOG §13): `DION_DRAIN=d` (error feedback
+  `M = B − d P Rᵀ` instead of `1−μ`), `DION_RANDOM=f` (share of the rank on fresh random directions),
+  `DION_DIAG=N` (every N steps: overlap of the applied subspace with the previous step / N steps
+  earlier, share of the buffer seen, best rank-r share; W&B `dion/*`, `<run>/logs/dion_diag.jsonl`).
+  Neither drain nor random directions helped (analysis/2026-11-21-dion-turnover). Measured at 8 nodes: 3.0×/4.8× fewer
   cross-datacenter bytes per GPU (stage 0/1) at r=1/4 and faster steps than Muon (WORKLOG.md);
   unit tests: `SNAP=<snapshot> sbatch tests/run_dion_tests.sbatch`.
 - `MUON_SPECTRAL=polar|power:<p>|top:<f>` (with `OPTIMIZER=muon|muon-zero1`, patch set `muon-spectral`): Muon's update
   from an exact SVD with reweighted singular values, rescaled to Muon's update RMS (all equal, s**p, or only the top
-  fraction), to test which singular directions matter (WORKLOG §8). `DION_SCALE` multiplies Dion's update.
+  fraction), to test which singular directions matter (WORKLOG §8).
 - `PATCHES=set1,set2` applies optional patch sets `patches/optional/<set>/` to this job only (its own
   code snapshot, so jobs with different sets can run at the same time); see
   `patches/optional/README.md`.
@@ -398,8 +403,8 @@ recipe's own hyper-parameters differ (seq 8192, LR 1.6e-3→1.6e-5, warmup 333, 
 | container image | `$IMAGE_DIR` on capstor scratch (striped) |
 | code snapshots, dataset index cache, HF files | iopsstor |
 
-The project `prep23` has no Store / datacache allocation: copy anything worth keeping
-(final checkpoints) elsewhere before the cleanup policy deletes it. A running training reads the
+The final checkpoints and all run logs are copied daily to the `d135` store (next section); the
+tokenized data is not. A running training reads the
 tokenized data, snapshots and caches at every job start, which keeps them; a pause of more than 14
 days loses them (re-tokenize: `sbatch data/tokenize.sbatch`). Per-job network logs, nsys reports and
 old W&B/TensorBoard files are never read again and disappear 30 days after they were written.

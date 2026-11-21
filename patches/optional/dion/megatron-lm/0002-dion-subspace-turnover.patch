@@ -1,0 +1,255 @@
+# Patch: Dion subspace turnover: drain and random directions, subspace diagnostics (optional set
+# "dion", after 0001-dion; launch.sh DION_DRAIN, DION_RANDOM, DION_DIAG)
+#
+# Problem:   Dion's error feedback M = B - (1 - mu) P R^T keeps 95% of the directions it just
+#            applied, so the warm-started power iteration finds nearly the same rank-r subspace
+#            every step and the rest of the buffer waits; is that why rank-1/4 Dion trails Muon
+#            (WORKLOG §13)? Nothing measured how much the subspace turns over.
+# What:      megatron/core/optimizer/dion.py: Dion(drain=None, random_fraction=0.0) (defaults =
+#            the 0001 algorithm, bitwise): drain d -> M = B - d P R^T; random_fraction f -> the
+#            last round(f r) columns of Q are fresh random unit vectors every step (seed from the
+#            run's first position and the step count: identical on every instance).
+#            request_diagnostics()/pop_diagnostics(): per matrix shape, overlap of the applied right
+#            subspace with the previous step and the previous diagnostic step, share of the global
+#            buffer B seen by P (|R|^2/|B|^2) and the best possible rank-r share (top-r singular
+#            values of B, fp64 eigvalsh); B is summed across instances on diagnostic steps only.
+#            OptimizerConfig dion_drain, dion_random_fraction.
+# Porting:   Dion._step_bucket (error-feedback line, Q before B Q) of 0001-dion; drop with it.
+#
+# Applied to: Megatron-LM a0f793d + muon-zero1 + dion/0001
+diff --git a/megatron/core/optimizer/dion.py b/megatron/core/optimizer/dion.py
+index db494dc..a204842 100644
+--- a/megatron/core/optimizer/dion.py
++++ b/megatron/core/optimizer/dion.py
+@@ -33,6 +33,31 @@ Speed: matrices of equal shape (and param group) form a run whose momenta and Q
+ tensors (``state["momentum_buffer"]`` are views of the stack), so the products are batched; P is
+ orthonormalized by Cholesky QR (two passes, fp64), with Householder QR only for rank-deficient
+ matrices; element-wise work uses multi-tensor ops.
++
++Subspace turnover (experimental; the defaults are the algorithm above). With the error feedback
++M = B - (1 - mu) P R^T the directions just applied keep mu = 95% of their part of the buffer, so the
++next power iteration, warm-started at Q, finds nearly the same subspace, while the rest of the
++buffer is never decayed and waits until it outgrows them. Two knobs change how fast the applied
++subspace turns over, at the same rank and cross-instance traffic:
++
++    drain d:              M = B - d P R^T (default d = 1 - mu); d = 1 removes what was applied
++    random_fraction f:    the last round(f r) columns of Q are fresh random unit vectors every step
++                          (same seed on every instance, so exactness across instances is kept);
++                          P = orthonormalize(B [Q_power, Omega]) keeps span(B Q_power) and adds
++                          the strongest directions of the rest of B that the random sketch finds
++
++Diagnostics (``request_diagnostics``, read with ``pop_diagnostics``; train/pretrain.py logs them),
++per matrix, from quantities that are the same on every instance:
++
++    overlap_1   |orth(Q_prev)^T orth(R)|_F^2 / r: share of this step's right subspace that the
++                previous step already applied (1 = the same subspace)
++    overlap_k   the same against the subspace of the previous diagnostic step
++    served      |R|_F^2 / |B|_F^2 = |P^T B|_F^2 / |B|_F^2: share of the buffer the step sees
++    top_r       sum of the r largest squared singular values of B / |B|_F^2: the most any rank-r
++                subspace could see (served <= top_r)
++
++B is the global buffer: on a diagnostic step the instances' B_i are summed once (m n values per
++matrix, as one Muon step), which leaves the algorithm unchanged.
+ """
+ 
+ import logging
+@@ -46,6 +71,23 @@ logger = logging.getLogger(__name__)
+ 
+ _COMM_DTYPES = {"fp32": torch.float32, "bf16": torch.bfloat16}
+ 
++# Subspace diagnostics. Every rank must request the same steps: the diagnostics sum the buffer
++# across instances. Stats per matrix shape "<m>x<n>":
++# [matrices, sum overlap_1, sum overlap_k, matrices with overlap_k, sum served, sum top_r].
++_DIAG: Dict[str, object] = {"on": False, "stats": {}}
++
++
++def request_diagnostics(on: bool = True) -> None:
++    """Compute the subspace diagnostics in the following Dion steps (until switched off)."""
++    _DIAG["on"] = bool(on)
++
++
++def pop_diagnostics() -> Dict[str, List[float]]:
++    """The diagnostic sums collected since the last call, per matrix shape (see ``_DIAG``)."""
++    stats = _DIAG["stats"]
++    _DIAG["stats"] = {}
++    return stats
++
+ 
+ def dion_scale_factor(size_out: int, size_in: int, mode: str) -> float:
+     """Update scale, with the conventions of emerging_optimizers' Muon (``get_muon_scale_factor``).
+@@ -104,6 +146,10 @@ class Dion(Optimizer):
+         q_seed: seed of the initial Q (per matrix: q_seed + its position on this rank).
+         sync_check_interval: every this many steps, compare a checksum of the parameters across
+             instances and log the largest difference (0 = off).
++        drain: share of the applied part P R^T removed from the buffer, in (0, 1]; None = 1 - mu
++            (Dion). See "Subspace turnover" in the module docstring.
++        random_fraction: share of the r columns of Q replaced by fresh random directions every
++            step, in [0, 1); at least one power-iteration column is kept.
+     """
+ 
+     def __init__(
+@@ -122,11 +168,17 @@ class Dion(Optimizer):
+         max_comm_bucket_numel: int = 2**27,
+         q_seed: int = 1234,
+         sync_check_interval: int = 0,
++        drain: Optional[float] = None,
++        random_fraction: float = 0.0,
+     ) -> None:
+         if not 0.0 < rank_fraction <= 1.0:
+             raise ValueError(f"rank_fraction must be in (0, 1], got {rank_fraction}")
+         if not 0.0 <= mu < 1.0:
+             raise ValueError(f"mu must be in [0, 1), got {mu}")
++        if drain is not None and not 0.0 < drain <= 1.0:
++            raise ValueError(f"drain must be in (0, 1] or None, got {drain}")
++        if not 0.0 <= random_fraction < 1.0:
++            raise ValueError(f"random_fraction must be in [0, 1), got {random_fraction}")
+         if comm_dtype not in _COMM_DTYPES:
+             raise ValueError(f"comm_dtype must be one of {sorted(_COMM_DTYPES)}, got {comm_dtype}")
+         dion_scale_factor(2, 1, scale_mode)  # validate
+@@ -144,6 +196,8 @@ class Dion(Optimizer):
+         self.max_comm_bucket_numel = max_comm_bucket_numel
+         self.q_seed = q_seed
+         self.sync_check_interval = sync_check_interval
++        self.drain = drain
++        self.random_fraction = random_fraction
+         self.inter_group = inter_instance_group
+         self.num_instances = 1
+         if inter_instance_group is not None:
+@@ -165,6 +219,12 @@ class Dion(Optimizer):
+         r = math.ceil(r / self.rank_multiple_of) * self.rank_multiple_of
+         return max(1, min(k, r))
+ 
++    def random_rank_for(self, r: int) -> int:
++        """Columns of Q (out of r) replaced by random directions every step."""
++        if self.random_fraction <= 0.0:
++            return 0
++        return max(0, min(r - 1, round(self.random_fraction * r)))
++
+     def _init_group(self, group: dict, skip_non_grad_params: bool = True) -> None:
+         """Create the momentum (also for parameters without gradients, for checkpoint templates)."""
+         for p in group["params"]:
+@@ -277,8 +337,9 @@ class Dion(Optimizer):
+         items = self._items()
+         if self._num_steps == 0 and self.inter_group is not None:
+             self._check_alignment(items)
++        diag = bool(_DIAG["on"])
+         for bucket in self._plan(items):
+-            self._step_bucket(bucket)
++            self._step_bucket(bucket, diag)
+         self._num_steps += 1
+         if (
+             self.sync_check_interval
+@@ -288,7 +349,7 @@ class Dion(Optimizer):
+             self.check_instances_in_sync()
+         return loss
+ 
+-    def _step_bucket(self, bucket) -> None:
++    def _step_bucket(self, bucket, diag: bool = False) -> None:
+         device = bucket[0][0][2].device
+         dims = []
+         for run in bucket:
+@@ -298,6 +359,17 @@ class Dion(Optimizer):
+         r_flat = torch.empty(sum(k * n * r for k, _, n, r in dims), device=device, dtype=self.comm_dtype)
+         storages = [self._run_storage(run) for run in bucket]
+ 
++        # 0) the subspace applied in the previous step (diagnostics); this step's random columns
++        #    of Q (same seed on every instance: a run's first position and the step count)
++        q_prev = [st["Q"].clone() for st in storages] if diag else None
++        for run, st, (k, m, n, r) in zip(bucket, storages, dims):
++            r_rand = self.random_rank_for(r)
++            if r_rand:
++                gen = torch.Generator(device=device)
++                gen.manual_seed(self.q_seed + 1_000_003 * (self._num_steps + 1) + run[0][0])
++                omega = torch.randn(k, n, r_rand, device=device, dtype=torch.float32, generator=gen)
++                st["Q"][:, :, r - r_rand :] = omega / omega.norm(dim=1, keepdim=True)
++
+         # 1) B = M + G (in place in M), P = B Q
+         offset, p_views = 0, []
+         for run, st, (k, m, n, r) in zip(bucket, storages, dims):
+@@ -328,10 +400,13 @@ class Dion(Optimizer):
+         self._all_reduce(r_flat)
+ 
+         # 4) error feedback, new Q, weight update
+-        for run, st, p_k, r_view, (k, m, n, r) in zip(bucket, storages, p_orth, r_views, dims):
++        for j, (run, st, p_k, r_view, (k, m, n, r)) in enumerate(zip(bucket, storages, p_orth, r_views, dims)):
+             group = run[0][3]
+             r_k = r_view.float()
+-            st["M"].baddbmm_(p_k, r_k.mT, alpha=-(1.0 - group["mu"]) / self.num_instances)
++            if diag:  # before the error feedback: st["M"] still holds this instance's B_i
++                self._diagnose(st, q_prev[j], r_k, (k, m, n, r))
++            drain = self.drain if self.drain is not None else 1.0 - group["mu"]
++            st["M"].baddbmm_(p_k, r_k.mT, alpha=-drain / self.num_instances)
+             norms = r_k.norm(dim=1, keepdim=True)
+             # A zero column (e.g. an expert without tokens in its first steps) keeps its old Q
+             # column; a zero Q column would stay zero for good.
+@@ -347,6 +422,39 @@ class Dion(Optimizer):
+                 delta = torch.bmm(p_k[start : start + per], st["Q"][start : start + per].mT)
+                 torch._foreach_add_(params[start : start + per], list(delta.unbind(0)), alpha=alpha)
+ 
++    def _diagnose(self, st: dict, q_prev: torch.Tensor, r_k: torch.Tensor, dims) -> None:
++        """Subspace diagnostics of one run (module docstring). st["M"] holds this instance's B_i;
++        r_k is the summed R = B^T P; q_prev the Q applied in the previous step."""
++        k, m, n, r = dims
++        b_sq = torch.empty(k, dtype=torch.float64, device=r_k.device)
++        top = torch.empty_like(b_sq)
++        per = max(1, 2**25 // (m * n))  # bounds the fp64 copy of B
++        for start in range(0, k, per):
++            b = st["M"][start : start + per].clone()
++            self._all_reduce(b)  # the global buffer B = sum_i B_i (same on every instance)
++            b = b.double()
++            b_sq[start : start + per] = b.square().sum(dim=(1, 2))
++            gram = b.mT @ b if m >= n else b @ b.mT
++            top[start : start + per] = torch.linalg.eigvalsh(gram)[:, -r:].clamp(min=0).sum(dim=1)
++            del b, gram
++        q_now = orthonormalize(r_k).double()
++        ov1 = (orthonormalize(q_prev).double().mT @ q_now).square().sum(dim=(1, 2)) / r
++        snap = st.get("Q_snap")
++        ovk = None
++        if snap is not None and snap.shape == q_now.shape:
++            ovk = (snap.double().mT @ q_now).square().sum(dim=(1, 2)) / r
++        st["Q_snap"] = q_now.float()
++        denom = b_sq.clamp(min=1e-300)
++        served = r_k.double().square().sum(dim=(1, 2)) / denom
++        stats = _DIAG["stats"].setdefault(f"{m}x{n}", [0.0] * 6)
++        stats[0] += k
++        stats[1] += float(ov1.sum())
++        if ovk is not None:
++            stats[2] += float(ovk.sum())
++            stats[3] += k
++        stats[4] += float(served.sum())
++        stats[5] += float((top / denom).sum())
++
+     # ------------------------------------------------------------------ instances
+     @torch.no_grad()
+     def average_momentum_across_instances(self) -> None:
+diff --git a/megatron/core/optimizer/emerging_optimizers.py b/megatron/core/optimizer/emerging_optimizers.py
+index 6c15bf7..083d709 100644
+--- a/megatron/core/optimizer/emerging_optimizers.py
++++ b/megatron/core/optimizer/emerging_optimizers.py
+@@ -480,6 +480,8 @@ def _dion_config_to_kwargs(config, model_chunks, pg_collection) -> Dict[str, Any
+         inter_instance_group=inter_instance_group,
+         max_comm_bucket_numel=config.dion_max_comm_bucket_numel,
+         sync_check_interval=config.dion_sync_check_interval,
++        drain=config.dion_drain,
++        random_fraction=config.dion_random_fraction,
+     )
+ 
+ 
+diff --git a/megatron/core/optimizer/optimizer_config.py b/megatron/core/optimizer/optimizer_config.py
+index 6aecf97..4098bed 100644
+--- a/megatron/core/optimizer/optimizer_config.py
++++ b/megatron/core/optimizer/optimizer_config.py
+@@ -311,6 +311,13 @@ class OptimizerConfig:
+     """Every this many steps, check that the Dion-managed parameters are identical across
+     optimizer instances (0 = off)."""
+ 
++    dion_drain: Optional[float] = None
++    """Share of the applied part P R^T removed from the Dion buffer each step, in (0, 1];
++    None = 1 - dion_mu (Dion). Larger values make the applied subspace turn over faster."""
++
++    dion_random_fraction: float = 0.0
++    """Share of the Dion rank spent on fresh random directions every step, in [0, 1)."""
++
+     # Lion.
+     lion_beta1: float = 0.95
+     """First beta coefficient for Lion optimizer (used in sign update). Defaults to 0.95."""

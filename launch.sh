@@ -100,6 +100,13 @@
 #   DION_COMM_DTYPE [bf16]     bf16 | fp32: dtype of the factors summed across datacenters
 #   DION_SYNC_CHECK [0]        every N steps compare the Dion matrices across datacenters (log)
 #   DION_SCALE [1]             multiply Dion's update (e.g. 2 = Muon's update RMS at r=1/4); run name "-x<s>"
+#   DION_DRAIN [1-mu]          share of the applied part P R^T removed from Dion's buffer, (0, 1]; larger =
+#                              faster subspace turnover (patch dion/0002); run name "-drain<d>"
+#   DION_RANDOM [0]            share of the Dion rank spent on fresh random directions every step, [0, 1);
+#                              run name "-rand<f>"
+#   DION_DIAG [0]              every N steps log Dion's subspace diagnostics (overlap with the previous
+#                              step / previous diagnostic step, share of the buffer seen, best rank-r
+#                              share) to W&B "dion/*" and <run>/logs/dion_diag.jsonl; 0 = off
 #   MUON_SPECTRAL [ns]  muon / muon-zero1 only (patch set muon-spectral): how the momentum becomes the
 #                       update. ns = Newton-Schulz (Muon); with an exact SVD, rescaled to Muon's update
 #                       RMS: polar (all singular values 1), power:<p> (singular values ** p; 1 = normalized
@@ -180,7 +187,16 @@ done
 DION_RANK_FRACTION=${DION_RANK_FRACTION:-0.25}
 DION_COMM_DTYPE=${DION_COMM_DTYPE:-bf16}
 DION_SYNC_CHECK=${DION_SYNC_CHECK:-0}
+DION_DRAIN=${DION_DRAIN:-}; DION_RANDOM=${DION_RANDOM:-0}; DION_DIAG=${DION_DIAG:-0}
 case $DION_COMM_DTYPE in bf16|fp32) ;; *) echo "DION_COMM_DTYPE must be bf16 or fp32"; exit 1 ;; esac
+if [ -n "$DION_DRAIN" ] && ! awk -v x="$DION_DRAIN" 'BEGIN { exit !(x + 0 > 0 && x + 0 <= 1) }'; then
+    echo "DION_DRAIN must be in (0, 1]"; exit 1
+fi
+awk -v x="$DION_RANDOM" 'BEGIN { exit !(x + 0 >= 0 && x + 0 < 1) }' || { echo "DION_RANDOM must be in [0, 1)"; exit 1; }
+[[ $DION_DIAG =~ ^[0-9]+$ ]] || { echo "DION_DIAG must be a number of steps"; exit 1; }
+if [ "$OPTIMIZER" != dion-zero1 ] && { [ -n "$DION_DRAIN" ] || [ "$DION_RANDOM" != 0 ] || [ "$DION_DIAG" != 0 ]; }; then
+    echo "DION_DRAIN / DION_RANDOM / DION_DIAG need OPTIMIZER=dion-zero1"; exit 1
+fi
 for set in ${PATCHES//,/ }; do
     [ -d "$WORKDIR/patches/optional/$set" ] || { echo "PATCHES: no patch set patches/optional/$set"; exit 1; }
 done
@@ -211,7 +227,7 @@ case $MODE in
     smoke)
         NODES=${2:-2}; STEPS=${3:-20}
         GBS=${GBS:-32}
-        PARTITION=${PARTITION:-debug}; WALLTIME=${WALLTIME:-00:40:00}
+        PARTITION=${PARTITION:-debug}; WALLTIME=${WALLTIME:-00:30:00}  # Daint debug: max 30 min
         NETLOG=${NETLOG:-2}; NSYS=${NSYS:-1}
         export NCCL_DEBUG=${NCCL_DEBUG:-INFO} NCCL_DEBUG_SUBSYS=${NCCL_DEBUG_SUBSYS:-INIT,ENV}
         # One 4-layer block of the real pattern (3x Gated DeltaNet + 1 gated attention): the
@@ -302,6 +318,8 @@ if [ "$OPTIMIZER" != adam ]; then
         OVERRIDES+=(optimizer.muon_extra_scale_factor=$DION_SCALE)
         OVERRIDES+=(optimizer.dion_rank_fraction=$DION_RANK_FRACTION optimizer.dion_mu=0.95
                     optimizer.dion_comm_dtype=$DION_COMM_DTYPE optimizer.dion_sync_check_interval=$DION_SYNC_CHECK)
+        if [ -n "$DION_DRAIN" ]; then OVERRIDES+=(optimizer.dion_drain=$DION_DRAIN); fi
+        if [ "$DION_RANDOM" != 0 ]; then OVERRIDES+=(optimizer.dion_random_fraction=$DION_RANDOM); fi
         (( GLOBAL_DP > 1 )) && OVERRIDES+=(ddp.layer_wise_skip_inter_instance_grad_sync=true)
     fi
 fi
@@ -420,6 +438,8 @@ if [ "$OPTIMIZER" = dion-zero1 ]; then
     OPT_TAG+="-r$DION_RANK_FRACTION"
     if [ "$DION_COMM_DTYPE" = fp32 ]; then OPT_TAG+="-fp32comm"; fi
     if [ "$DION_SCALE" != 1 ]; then OPT_TAG+="-x$DION_SCALE"; fi
+    if [ -n "$DION_DRAIN" ]; then OPT_TAG+="-drain$DION_DRAIN"; fi
+    if [ "$DION_RANDOM" != 0 ]; then OPT_TAG+="-rand$DION_RANDOM"; fi
 fi
 if [ "$SPEC_MODE" != ns ]; then
     OPT_TAG+="-spec-$SPEC_MODE"
@@ -492,6 +512,7 @@ TRAIN_ARGS=(--recipe "${RECIPE:-$DEFAULT_RECIPE}"
 [ -n "${BLEND:-}" ] && TRAIN_ARGS+=(--blend "$BLEND")
 [ "${DRYRUN:-0}" = 1 ] && TRAIN_ARGS+=(--dry-run)
 for o in "${OVERRIDES[@]}"; do TRAIN_ARGS+=("${o//RUN_DIR/$RUN_DIR}"); done
+if [ "$DION_DIAG" != 0 ]; then TRAIN_ARGS+=(--dion-diag-interval "$DION_DIAG"); fi
 
 if [ "${DRYRUN:-0}" = 1 ]; then
     NODES=1; PARTITION=debug; WALLTIME=00:15:00; NETLOG=0; NSYS=0; RESUBMIT=false; SUMMARIZE=0

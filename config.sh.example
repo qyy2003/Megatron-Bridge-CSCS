@@ -6,7 +6,7 @@
 export WORKDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # SBATCH_ACCOUNT is read by sbatch/srun/salloc as the default --account.
-export SBATCH_ACCOUNT="prep23"
+export SBATCH_ACCOUNT="d135"
 
 # Weights & Biases. Leave WANDB_API_KEY empty to disable W&B (TensorBoard still runs).
 # The key is only ever read from the environment; generated sbatch files never contain it.

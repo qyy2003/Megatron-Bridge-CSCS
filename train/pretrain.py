@@ -54,6 +54,9 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
                              "(for runs whose last step is already an evaluation step).")
     parser.add_argument("--train-time-log", help="JSONL of every step's end time and cumulative training time "
                         "(kept across jobs); also logs time/* and vs_time/* charts to W&B.")
+    parser.add_argument("--dion-diag-interval", type=int, default=0,
+                        help="Every N steps log Dion's subspace diagnostics (patch dion/0002) to W&B and "
+                             "dion_diag.jsonl next to --train-time-log (0 = off).")
     parser.add_argument("--dry-run", action="store_true", help="Resolve and print the config, then exit.")
     args, rest = parser.parse_known_args(argv)
     overrides = []
@@ -544,6 +547,74 @@ class TrainTimeCallback:
                     **{f"vs_time/ppl {k}": v for k, v in ppls.items()}}, step=step)
 
 
+class DionDiagCallback:
+    """Dion's subspace diagnostics (optional patch set dion, 0002) every ``interval`` steps.
+
+    ``on_train_step_start`` switches them on, on every rank, for the steps whose number is a
+    multiple of ``interval`` (they sum Dion's buffer across optimizer instances, so all ranks must
+    agree). ``on_train_step_end`` gathers the per-shape sums of all ranks; the last rank (W&B) logs
+    the means over matrices as ``dion/<metric>/<m>x<n>`` and ``dion/<metric>/all`` (overlap_1,
+    overlap_k, served, top_r, served_over_top_r; definitions in dion.py), appends them to ``path``
+    and prints one line. Every instance holds the same values, so each matrix counts once per
+    instance, which leaves the means unchanged.
+    """
+
+    def __init__(self, interval: int, path: str | None = None) -> None:
+        from megatron.core.optimizer import dion
+
+        self.dion = dion
+        self.interval = interval
+        self.path = Path(path) if path else None
+        self.active = False
+
+    def on_train_step_start(self, context) -> None:
+        self.active = (context.state.train_state.step + 1) % self.interval == 0
+        self.dion.request_diagnostics(self.active)
+
+    def on_train_step_end(self, context) -> None:
+        if not self.active:
+            return
+        import torch.distributed as dist
+
+        self.active = False
+        self.dion.request_diagnostics(False)
+        step = context.state.train_state.step + 1  # Bridge advances the step after this callback
+        gathered = [None] * dist.get_world_size()
+        dist.all_gather_object(gathered, self.dion.pop_diagnostics())
+        if dist.get_rank() != dist.get_world_size() - 1:
+            return
+        sums: dict[str, list[float]] = {}
+        for stats in gathered:
+            for key, v in (stats or {}).items():
+                acc = sums.setdefault(key, [0.0] * 6)
+                for i, x in enumerate(v):
+                    acc[i] += x
+        if not sums:
+            logger.warning("dion diagnostics step %d: no Dion matrices reported", step)
+            return
+        sums["all"] = [sum(v[i] for v in sums.values()) for i in range(6)]
+        metrics: dict[str, float] = {}
+        for key, (n, ov1, ovk, nk, served, top) in sums.items():
+            if n:
+                metrics[f"dion/overlap_1/{key}"] = ov1 / n
+                metrics[f"dion/served/{key}"] = served / n
+                metrics[f"dion/top_r/{key}"] = top / n
+                metrics[f"dion/served_over_top_r/{key}"] = served / top if top else 0.0
+            if nk:
+                metrics[f"dion/overlap_k/{key}"] = ovk / nk
+        logger.info("dion diagnostics step %d (%d matrix-instances): overlap_1 %.4f overlap_k %s served %.4f top_r %.4f",
+                    step, sums["all"][0], metrics["dion/overlap_1/all"],
+                    f"{metrics['dion/overlap_k/all']:.4f}" if "dion/overlap_k/all" in metrics else "n/a",
+                    metrics["dion/served/all"], metrics["dion/top_r/all"])
+        if self.path is not None:
+            with open(self.path, "a") as f:
+                f.write(json.dumps({"iter": step, **{k: round(v, 6) for k, v in metrics.items()},
+                                    "matrices": {k: v[0] for k, v in sums.items()}}) + "\n")
+        wb = context.state.wandb_logger
+        if wb is not None:
+            wb.log(metrics, step=step)
+
+
 class FinalEvalSwitch:
     """Optionally skip Bridge's validation and test passes after the last training step.
 
@@ -680,6 +751,11 @@ def main(argv: list[str] | None = None) -> None:
         tt = TrainTimeCallback(args.train_time_log, data_wait)
         callbacks.register("on_train_start", tt.on_train_start)
         callbacks.register("on_train_step_end", tt.on_train_step_end)
+    if args.dion_diag_interval > 0:  # before the batch-size step callback, which may exit
+        diag = DionDiagCallback(args.dion_diag_interval,
+                                str(Path(args.train_time_log).with_name("dion_diag.jsonl")) if args.train_time_log else None)
+        callbacks.register("on_train_step_start", diag.on_train_step_start)
+        callbacks.register("on_train_step_end", diag.on_train_step_end)
     if args.batch_step_marker and cfg.train.step_batch_size_schedule:
         if not (cfg.checkpoint.save and cfg.checkpoint.load):
             raise SystemExit("--batch-step-marker needs checkpoint.save and checkpoint.load (the restart resumes)")
