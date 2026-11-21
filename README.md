@@ -404,6 +404,31 @@ tokenized data, snapshots and caches at every job start, which keeps them; a pau
 days loses them (re-tokenize: `sbatch data/tokenize.sbatch`). Per-job network logs, nsys reports and
 old W&B/TensorBoard files are never read again and disappear 30 days after they were written.
 
+### Backup to the store
+
+`tools/sync_to_store.sh` copies the project to `/capstor/store/cscs/userlab/d135/$USER/Megatron-Bridge-CSCS`
+(no cleanup there, limit 1 TB, ~0.81 TB used): the repository (with `.git`, submodules, `logs/`;
+`config.sh` mode 600), `analysis`, `hf_home`, `diag`, the image, every run's logs/netlogs/TensorBoard/W&B
+files, and the latest checkpoint of the runs in `CKPT_RUNS` (35B Adam production, 9B, 0.8B). Left on
+scratch: tokenized data, `cache`, `code`, other checkpoints, core dumps. It never deletes on the store,
+so files the cleanup removes from scratch stay in the copy. Log in `sync-logs/YYYY-MM.log` (and
+`sync-logs/slurm.out`), `LAST_SYNC_OK` holds the time of the last clean run. `DRY_RUN=1` only reports.
+
+It runs as a Slurm job in the `xfer` partition under account `d135` (CSCS: copies between internal
+file systems belong in `xfer`, docs.cscs.ch/storage/transfer), daily at 03:30 via `scrontab`:
+
+```bash
+sbatch tools/sync_to_store.sbatch                          # one-off copy now
+sbatch --export=ALL,DRY_RUN=1 tools/sync_to_store.sbatch   # one-off report only
+scrontab -l                                                # daily entry installed?
+scrontab tools/sync_to_store.scrontab                      # install (replaces your whole scrontab)
+scrontab -r                                                # remove
+```
+
+It reads only new or changed files (unchanged ones are only stat'ed), so it does not refresh access
+times on scratch; CSCS prohibits refreshing them to avoid the cleanup. A lock file on the store makes
+overlapping runs skip.
+
 ## Patches
 
 See [How_To_Edit.md](How_To_Edit.md). None of the GH200 patches of the earlier Megatron-LM

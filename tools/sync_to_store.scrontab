@@ -1,0 +1,11 @@
+# Daily copy of the project to the store as an xfer job (see tools/sync_to_store.sh).
+# Install: scrontab tools/sync_to_store.scrontab   (replaces your whole scrontab; check scrontab -l first)
+# Remove:  scrontab -r
+#SCRON --job-name=mbcscs-sync
+#SCRON --account=d135
+#SCRON --partition=xfer
+#SCRON --ntasks=1
+#SCRON --time=06:00:00
+#SCRON --open-mode=append
+#SCRON --output=/capstor/store/cscs/userlab/d135/yqin/Megatron-Bridge-CSCS/sync-logs/slurm.out
+30 3 * * * /iopsstor/scratch/cscs/yqin/Megatron-Bridge-CSCS/tools/sync_to_store.sh

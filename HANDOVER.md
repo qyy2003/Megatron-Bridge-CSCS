@@ -51,11 +51,21 @@ patch sets (`patches/optional/<set>`).
 | Run directories: checkpoints, `logs/train_time.jsonl`, network logs, TensorBoard | `/capstor/scratch/cscs/yqin/mbcscs/runs/<run name>` | **no** | rerun (commands in WORKLOG / below) |
 | Slurm job logs (`logs/*.log`, git-ignored) | repo `logs/` | **no** | n/a. The key numbers are in WORKLOG and in `analysis/*/data` |
 
-**Checkpoints that exist now** (lost with the account; none are irreplaceable):
-- 35B-A3B Adam production run, iteration 1000 (`train-q35a3b-gbs512to2560-sl4096`, ~1.4 TB for 3 kept).
-- 35B Muon, 500 (`…-muon-max500`).
-- 35B Muon ZeRO-1 + GDP2, 461 (`…-muon-zero1-gdp2-max500`).
-- 9B Muon ZeRO-1 + GDP2, 500, and 9B Dion r=1/4 + GDP2, 500 (`train-q35-9b-…-max500`).
+**Backup on the store (since 2026-11-04).** `tools/sync_to_store.sh` copies the project daily
+(03:30, `scrontab`, `xfer` partition, account `d135`) to
+`/capstor/store/cscs/userlab/d135/$USER/Megatron-Bridge-CSCS`, where nothing is cleaned up (~0.87 TB
+of a 1 TB budget). It holds the repository, `analysis`, `hf_home`, the image, every run's logs,
+network logs and TensorBoard/W&B files, and the latest checkpoint of the runs in `CKPT_RUNS`
+(marked "store" below). Not copied: tokenized data, `cache`, `code`, other checkpoints. README
+"Backup to the store" has the commands.
+
+**Checkpoints that exist now** (none are irreplaceable):
+- 35B-A3B Adam production run, iteration 1000 (`train-q35a3b-gbs512to2560-sl4096`, ~1.4 TB for 3
+  kept on scratch). Store: iteration 1000 (503 GB).
+- 35B Muon, 500 (`…-muon-max500`). Scratch only.
+- 35B Muon ZeRO-1 + GDP2, 461 (`…-muon-zero1-gdp2-max500`). Scratch only.
+- 9B Muon ZeRO-1 + GDP2, 500, and 9B Dion r=1/4 + GDP2, 500 (`train-q35-9b-…-max500`). Store.
+- The seven 0.8B spectral-experiment runs (`train-q35-0.8b-…`; F at 278, the others at 500). Store.
 
 The source parquet data is read from the Swiss AI mirror
 `/capstor/store/cscs/swissai/infra01/datasets/nvidia` (`SOURCE_MIRROR` in `config.sh`). On another
