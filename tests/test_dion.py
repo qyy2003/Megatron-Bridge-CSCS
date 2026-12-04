@@ -12,11 +12,25 @@
    vs Muon (emerging_optimizers, 5 Newton-Schulz steps);
 6. subspace turnover (patch dion/0002): drain and random directions vs the fp64 reference, exact
    across instances; diagnostics leave the update unchanged, agree across instances, stay in
-   range (overlap in [0, 1], served <= top-r <= 1, both 1 at full rank).
+   range (overlap in [0, 1], served <= top-r <= 1, both 1 at full rank);
+7. trace and cancellation diagnostics (patch dion/0003): the trace leaves the update unchanged,
+   holds what a replay of the matrix needs (replayed in fp64 from the first step's momentum and Q
+   and every step's gradient, it reproduces the traced factors), the summed factors are the sum
+   of the instances' factors; cancellation ratios are 1 when the instances see the same gradient
+   and > 1 otherwise;
+8. quantized factors (patch dion/0004): delta = 0 is bitwise the default; the rounding error is
+   delta / sqrt(12) of each column's rms (with dither: unbiased, different on the two instances;
+   without: multiples of the step); weights stay bitwise identical across instances and move away
+   from the unquantized run in proportion to delta;
+9. consensus on the exchanged subspaces (patch dion/0005): the weights and the summed momentum
+   are those of the default rule, the instances' factors stop drifting apart (cancellation
+   ratios of B Q and B^T P stay near 1), also with bf16 and quantized factors.
 """
 
+import glob
 import math
 import os
+import shutil
 import sys
 import time
 
@@ -29,6 +43,7 @@ from megatron.core.optimizer.dion import (
     orthonormalize,
     pop_diagnostics,
     request_diagnostics,
+    request_trace,
 )
 
 SHAPES = [(256, 512), (512, 128), (300, 200), (256, 512)]
@@ -143,6 +158,30 @@ def diag_trace(xs0, grad_fn, steps, rank_fraction, group, **kw):
         out.append(diag_means(pop_diagnostics())[0])
     request_diagnostics(False)
     return out
+
+
+def run_traced(xs0, grad_fn, steps, rank_fraction, group, directory, peers=(0, 2), comm_dtype="fp32", **kw):
+    """run_dion with the trace on: iteration t + 1 names the files, the first step holds M and Q."""
+    xs = [torch.nn.Parameter(x.clone()) for x in xs0]
+    opt = Dion(xs, lr=LR, mu=MU, weight_decay=WD, rank_fraction=rank_fraction, comm_dtype=comm_dtype,
+               inter_instance_group=group, **kw)
+    for t in range(steps):
+        for x, g in zip(xs, grad_fn(t)):
+            x.grad = g.clone()
+        request_trace(directory, step=t + 1, buffers=t == 0, peers=peers)
+        opt.step()
+    request_trace(None)
+    return [x.detach() for x in xs], opt
+
+
+def load_trace(directory, step, rank):
+    files = glob.glob(os.path.join(directory, f"step{step:06d}_rank{rank:03d}_opt*.pt"))
+    assert len(files) == 1, f"{len(files)} trace files for step {step} rank {rank} in {directory}"
+    return torch.load(files[0], map_location="cuda")
+
+
+def rel(a, b):
+    return float((a.double() - b.double()).norm() / b.double().norm().clamp(min=1e-300))
 
 
 def _chol_qr2(p):
@@ -292,6 +331,197 @@ def main():
         tr = diag_trace(xs0, fn, 30, frac, pair, **kw)
         if rank == 0:
             print(f"  {name:22s} " + "  ".join(f"{tr[i][0]:.3f}/{tr[i][2]:.3f}/{tr[i][3]:.3f}" for i in (0, 4, 9, 19, 29)), flush=True)
+
+    # 7. trace and cancellation diagnostics (patch dion/0003)
+    tdir = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"dion-trace-test-{os.environ.get('SLURM_JOB_ID', 'x')}")
+    check("diagnostics: 9 sums per shape", all(len(v) == 9 for v in stats.values()))
+    n_all = sum(v[0] for v in stats.values())
+    cancel = [sum(v[i] for v in stats.values()) / n_all for i in (6, 7, 8)]
+    lowest = min(v[i] / v[0] for v in stats.values() for i in (6, 7, 8))
+    check("cancellation ratios >= 1; > 1.2 for the buffers of independent gradients",
+          lowest >= 1 - 1e-6 and cancel[2] > 1.2, f"(mean cancel p/r/b {cancel[0]:.3f}/{cancel[1]:.3f}/{cancel[2]:.3f})")
+    request_diagnostics(True)
+    run_dion(xs0, lambda t: grads_for(t, 0), steps, frac, group=pair)  # both instances: the same gradient
+    request_diagnostics(False)
+    same_stats = pop_diagnostics()
+    worst = max(abs(v[i] / v[0] - 1) for v in same_stats.values() for i in (6, 7, 8))
+    check("cancellation ratios = 1 when the instances see the same gradient", worst < 1e-5, f"(max |ratio - 1| {worst:.1e})")
+
+    request_diagnostics(True)  # trace and diagnostics together, as in a training run
+    ours_tr, _ = run_traced(xs0, local, steps, frac, pair, os.path.join(tdir, "fp32"))
+    request_diagnostics(False)
+    pop_diagnostics()
+    check("trace (+ diagnostics) leaves the update bitwise unchanged", all(torch.equal(a, b) for a, b in zip(ours_tr, ours2)))
+    ours_trb, _ = run_traced(xs0, local, steps, frac, pair, os.path.join(tdir, "bf16"), comm_dtype="bf16")
+    check("trace, bf16 comm: update bitwise unchanged", all(torch.equal(a, b) for a, b in zip(ours_trb, ours_bf)))
+    run_traced(xs0, local, 2, frac, pair, os.path.join(tdir, "peers"), peers=(0,))
+    dist.barrier()
+    here = len(glob.glob(os.path.join(tdir, "peers", f"step*_rank{rank:03d}_opt*.pt")))
+    check("trace only on the ranks of the requested peer ids", here == (2 if rank < 2 else 0), f"(rank {rank}: {here} files)")
+
+    lead, peer = rank - instance, rank ^ 1  # instance 0 of this pair (holds the sums); the other rank of the pair
+    first = load_trace(os.path.join(tdir, "fp32"), 1, rank)
+    n_mat = len(first["matrices"])
+    keys_ok = (n_mat == 3 and first["meta"]["instance"] == instance and first["meta"]["peer_id"] == lead
+               and all({"G", "P_loc", "R_loc", "M", "Q", "lr"} <= set(m) for m in first["matrices"])
+               and all(("P_sum" in m and "R_sum" in m) == (instance == 0) for m in first["matrices"])
+               and "M" not in load_trace(os.path.join(tdir, "fp32"), 2, rank)["matrices"][0])
+    check("trace: one matrix per run, buffers in the first step, sums on instance 0", keys_ok, f"({n_mat} matrices)")
+    errs = {"P_loc": 0.0, "R_loc": 0.0, "P_sum": 0.0, "R_sum": 0.0}
+    for j in range(n_mat):
+        m_j, q_j = first["matrices"][j]["M"].double(), first["matrices"][j]["Q"].double()
+        for t in range(1, steps + 1):
+            mine, other, head = (load_trace(os.path.join(tdir, "fp32"), t, rk)["matrices"][j] for rk in (rank, peer, lead))
+            b = m_j + mine["G"].double()
+            errs["P_loc"] = max(errs["P_loc"], rel(b @ q_j, mine["P_loc"]))
+            errs["P_sum"] = max(errs["P_sum"], rel(mine["P_loc"] + other["P_loc"], head["P_sum"]))
+            errs["R_sum"] = max(errs["R_sum"], rel(mine["R_loc"] + other["R_loc"], head["R_sum"]))
+            p_j = orthonormalize(head["P_sum"].float()[None])[0].double()
+            errs["R_loc"] = max(errs["R_loc"], rel(b.t() @ p_j, mine["R_loc"]))
+            r_j = head["R_sum"].double()
+            m_j = b - (1 - MU) / 2 * p_j @ r_j.t()
+            q_j = r_j / (r_j.norm(dim=0, keepdim=True) + 1e-8)
+    check("trace: fp64 replay from M, Q and the gradients reproduces the factors of all steps",
+          max(errs.values()) < 1e-4, "(max rel. error " + ", ".join(f"{k} {v:.1e}" for k, v in errs.items()) + ")")
+    bf_mine, bf_other, bf_head = (load_trace(os.path.join(tdir, "bf16"), steps, rk)["matrices"][0] for rk in (rank, peer, lead))
+    err = rel(bf_mine["P_loc"] + bf_other["P_loc"], bf_head["P_sum"])
+    check("trace, bf16 comm: fp32 local factors, bf16 sums", bf_mine["P_loc"].dtype == torch.float32
+          and bf_head["P_sum"].dtype == torch.bfloat16 and bf_head["R_sum"].dtype == torch.bfloat16 and err < 1e-2,
+          f"(sum of the fp32 factors vs the received bf16 sum: {err:.1e})")
+    dist.barrier()
+    if rank == 0:
+        shutil.rmtree(tdir)  # this test's own files
+
+    # cancellation over time: a gradient common to the instances plus each instance's own noise
+    def shared_plus_own(t):
+        return [c + 0.5 * o for c, o in zip(grads_for(t, 7), grads_for(t, instance))]
+
+    xs = [torch.nn.Parameter(x.clone()) for x in xs0]
+    opt = Dion(xs, lr=LR, mu=MU, weight_decay=WD, rank_fraction=frac, comm_dtype="bf16", inter_instance_group=pair)
+    request_diagnostics(True)
+    growth = []
+    for t in range(120):
+        for x, g in zip(xs, shared_plus_own(t)):
+            x.grad = g.clone()
+        opt.step()
+        st = pop_diagnostics()
+        n_st = sum(v[0] for v in st.values())
+        growth.append([sum(v[i] for v in st.values()) / n_st for i in (6, 7, 8)])
+        if t == 79:
+            opt.average_momentum_across_instances()
+    request_diagnostics(False)
+    if rank == 0:
+        print("[INFO] cancel p/r/b, shared gradient + 0.5 x own noise, steps 1, 10, 40, 80 | momenta averaged | 81, 120:",
+              flush=True)
+        print("  " + "  ".join("/".join(f"{x:.3f}" for x in growth[i]) for i in (0, 9, 39, 79, 80, 119)), flush=True)
+    check("averaging the momenta lowers the cancellation ratio of the buffers",
+          growth[80][2] < growth[79][2],
+          f"(cancel_b step 10 {growth[9][2]:.3f}, 80 {growth[79][2]:.3f}, 81 {growth[80][2]:.3f})")
+
+    # 8. quantized factors (patch dion/0004)
+    ours_q0, opt_q = run_dion(xs0, local, steps, frac, group=pair, quant_delta_p=0.0, quant_delta_r=0.0, quant_dither=True)
+    check("quantization off is bitwise the default", all(torch.equal(a, b) for a, b in zip(ours_q0, ours2)))
+    g = torch.Generator(device="cuda").manual_seed(11)
+    x = torch.randn(3, 400, 24, device="cuda", generator=g) * torch.logspace(-3, 2, 24, device="cuda")
+    col_rms = x.square().mean(dim=1, keepdim=True).sqrt()
+    for delta in (1 / 16, 1.0):
+        opt_q.quant_dither = True
+        err = (opt_q._quantize(x, delta, 0, 0) - x) / col_rms
+        rms, bias = float(err.square().mean().sqrt()), float(err.mean().abs())
+        worst = float((err.square().mean(dim=1).sqrt() / (delta / 12**0.5) - 1).abs().max())
+        check(f"quantize delta {delta:g}, dither: error = delta/sqrt(12) of every column's rms, unbiased",
+              abs(rms / (delta / 12**0.5) - 1) < 0.02 and worst < 0.15 and bias < 0.02 * delta,
+              f"(rms error {rms:.4f} vs {delta / 12**0.5:.4f}, worst column off by {worst:.2f}, mean {bias:.1e})")
+        opt_q.quant_dither = False
+        plain = opt_q._quantize(x, delta, 0, 0)
+        ratio = plain / (delta * col_rms)
+        err = float(((plain - x) / col_rms).square().mean().sqrt())
+        check(f"quantize delta {delta:g}, no dither: multiples of the step, error <= delta/sqrt(12)",
+              float((ratio - ratio.round()).abs().max()) < 1e-3 and err <= 1.02 * delta / 12**0.5,
+              f"(rms error {err:.4f})")
+    opt_q.quant_dither = True
+    mine = opt_q._quantize(x, 0.5, 0, 0)
+    buf = [torch.empty_like(mine) for _ in range(2)]
+    dist.all_gather(buf, mine.contiguous(), group=pair)
+    check("dither differs between the instances", not torch.equal(buf[0], buf[1]))
+    moved = []
+    for delta, dither in ((1 / 16, True), (1.0, True), (1.0, False)):
+        ours_q, _ = run_dion(xs0, local, steps, frac, group=pair, quant_delta_p=delta, quant_delta_r=delta, quant_dither=dither)
+        check(f"quantized delta {delta:g}{'' if dither else ', no dither'}: weights bitwise identical across instances",
+              bitwise_across(ours_q, pair))
+        moved.append(max_rel(ours_q, ours2))
+    check("quantization moves the weights in proportion to delta", 1e-6 < moved[0] < moved[1] and moved[0] < 0.1,
+          f"(rel. difference to the unquantized run: delta 1/16 {moved[0]:.2e}, delta 1 {moved[1]:.2e}, delta 1 no dither {moved[2]:.2e})")
+
+    # 9. consensus on the exchanged subspaces (patch dion/0005)
+    def drift_run(n_steps, grad_fn=None, **kw):
+        """Shared gradient + each instance's own noise; returns weights, summed momenta, cancel p/r/b per step."""
+        grad_fn = grad_fn or shared_plus_own
+        xs = [torch.nn.Parameter(x.clone()) for x in xs0]
+        opt = Dion(xs, lr=LR, mu=MU, weight_decay=WD, rank_fraction=frac, inter_instance_group=pair, **kw)
+        request_diagnostics(True)
+        ratios = []
+        for t in range(n_steps):
+            for x, g in zip(xs, grad_fn(t)):
+                x.grad = g.clone()
+            opt.step()
+            st = pop_diagnostics()
+            n_st = sum(v[0] for v in st.values())
+            ratios.append([sum(v[i] for v in st.values()) / n_st for i in (6, 7, 8)])
+        request_diagnostics(False)
+        sums = []
+        for x in xs:
+            m_sum = opt.state[x]["momentum_buffer"].clone()
+            dist.all_reduce(m_sum, group=pair)
+            sums.append(m_sum)
+        return [x.detach() for x in xs], sums, ratios
+
+    w_ref, m_ref, c_ref = drift_run(60, comm_dtype="fp32")
+    w_con, m_con, c_con = drift_run(60, comm_dtype="fp32", consensus=1.0)
+    check("consensus: weights bitwise identical across instances", bitwise_across(w_con, pair))
+    err_w, err_m = max_rel(w_con, w_ref), max_rel(m_con, m_ref)
+    check("consensus leaves the weights and the summed momentum unchanged (60 steps)", err_w < 1e-4 and err_m < 1e-4,
+          f"(max rel. difference: weights {err_w:.1e}, summed momentum {err_m:.1e})")
+    check("consensus keeps the factors of the instances together",
+          c_con[59][0] < 1.03 and c_con[59][1] < 1.03 and c_con[59][0] < c_ref[59][0] and c_con[59][2] < c_ref[59][2],
+          f"(cancel p/r/b at step 60: default {c_ref[59][0]:.3f}/{c_ref[59][1]:.3f}/{c_ref[59][2]:.3f}, "
+          f"consensus {c_con[59][0]:.3f}/{c_con[59][1]:.3f}/{c_con[59][2]:.3f})")
+    w_half, _, c_half = drift_run(60, comm_dtype="fp32", consensus=0.5)
+    check("consensus 0.5: unchanged weights, ratios between off and full",
+          max_rel(w_half, w_ref) < 1e-4 and c_con[59][0] <= c_half[59][0] < c_ref[59][0],
+          f"(cancel_p {c_half[59][0]:.3f})")
+    w_bf, m_bf, c_bf = drift_run(60, comm_dtype="bf16")
+    w_bfc, m_bfc, c_bfc = drift_run(60, comm_dtype="bf16", consensus=1.0)
+    err_w, err_m = max_rel(w_bfc, w_bf), max_rel(m_bfc, m_bf)
+    check("consensus, bf16 comm: identical across instances, weights and summed momentum as without, to rounding",
+          bitwise_across(w_bfc, pair) and err_w < 0.1 and err_m < 0.1 and c_bfc[59][0] < 1.03,
+          f"(max rel. difference: weights {err_w:.1e}, summed momentum {err_m:.1e}; cancel_p {c_bf[59][0]:.3f} -> {c_bfc[59][0]:.3f}; "
+          f"for scale, bf16 vs fp32 comm without consensus: weights {max_rel(w_bf, w_ref):.1e}, summed momentum {max_rel(m_bf, m_ref):.1e}; "
+          f"with consensus: weights {max_rel(w_bfc, w_con):.1e})")
+    w_q, _, c_q = drift_run(60, quant_delta_p=0.25, quant_delta_r=0.25, quant_dither=True, consensus=1.0)
+    finite = all(torch.isfinite(x).all() for x in w_q)
+    check("consensus with quantized factors: finite, identical across instances", bool(finite) and bitwise_across(w_q, pair),
+          f"(cancel p/r/b at step 60: {c_q[59][0]:.3f}/{c_q[59][1]:.3f}/{c_q[59][2]:.3f})")
+
+    # gradients of rank 8 < r in fixed subspaces: the buffers stay rank-deficient and Q's columns
+    # nearly dependent (attention matrices early in training). The rounding noise of the factors
+    # must not be amplified into the momenta (first training smoke of the rule, WORKLOG §14)
+    bases = [(u[:, :8].contiguous(), v[:8, :].contiguous()) for u, v in zip(grads_for(0, 7), grads_for(1, 7))]
+
+    def low_rank(t):
+        return [u @ (c[:8, :8] + 0.5 * o[:8, :8]) @ v / 8 for (u, v), c, o in zip(bases, grads_for(t, 7), grads_for(t, instance))]
+
+    quant = dict(quant_delta_p=0.25, quant_delta_r=0.25, quant_dither=True)
+    w_lq, _, c_lq = drift_run(60, low_rank, **quant)
+    w_lc, _, c_lc = drift_run(60, low_rank, consensus=1.0, **quant)
+    finite = all(torch.isfinite(x).all() for x in w_lc)
+    check("consensus, rank-deficient buffers + rounded factors: no noise amplification",
+          bool(finite) and bitwise_across(w_lc, pair) and c_lc[59][2] <= 1.1 * c_lq[59][2] and c_lc[59][0] <= 1.1 * c_lq[59][0],
+          f"(cancel p/r/b at step 60: without {c_lq[59][0]:.3f}/{c_lq[59][1]:.3f}/{c_lq[59][2]:.3f}, "
+          f"with {c_lc[59][0]:.3f}/{c_lc[59][1]:.3f}/{c_lc[59][2]:.3f})")
+    _, _, c_l6 = drift_run(60, low_rank, consensus=1.0, consensus_ridge=1e-6, **quant)
+    if rank == 0:
+        print(f"[INFO] the same with ridge 1e-6 (the first version of the rule): cancel p/r/b {c_l6[59][0]:.3f}/{c_l6[59][1]:.3f}/{c_l6[59][2]:.3f}", flush=True)
 
     # TF32 (the training default in this container): deviation from the fp64 reference
     torch.backends.cuda.matmul.allow_tf32 = True

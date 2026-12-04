@@ -1,0 +1,317 @@
+# Patch: Dion trace of single matrices and cancellation diagnostics (optional set "dion", after
+# 0002-dion-subspace-turnover; launch.sh DION_TRACE, DION_DIAG)
+#
+# Problem:   (1) Nothing records what Dion sends between optimizer instances (B_i Q and B_i^T P,
+#            rounded to bf16), so how far that traffic could be compressed (prediction from the
+#            previous step or from an averaged buffer, quantization groups, entropy coding;
+#            WORKLOG §14) cannot be studied without a training run per idea. (2) The instances'
+#            momenta drift apart (M_i - M_j = sum_t (g_i,t - g_j,t), never decayed; WORKLOG §11),
+#            which makes the rounding error of the factors grow relative to their sum; nothing
+#            measures it.
+# What:      megatron/core/optimizer/dion.py: request_trace(directory, step, buffers, per_run,
+#            peers): on the ranks whose peer id (smallest global rank among the peers in the other
+#            instances; one MIN all-reduce in the first step) is in ``peers``, write per step one
+#            file step<iter>_rank<rank>_opt<n>.pt with, for the first ``per_run`` matrices of
+#            every run: the gradient, fp32 B_i Q and B_i^T P before rounding, the summed factors
+#            as received (instance 0), and on request the momentum before the gradient and Q.
+#            Read-only: the update is bitwise unchanged. Diagnostics: three more sums per shape,
+#            cancel_p / cancel_r / cancel_b = sum_i |x_i|_F / |sum_i x_i|_F for B_i Q, B_i^T P
+#            and B_i (small fp64 all-reduces on diagnostic steps only).
+# Porting:   Dion.step, Dion._step_bucket and Dion._diagnose of 0001/0002; drop with them.
+#
+# Applied to: Megatron-LM a0f793d + muon-zero1 + dion/0001 + dion/0002
+diff --git a/megatron/core/optimizer/dion.py b/megatron/core/optimizer/dion.py
+--- a/megatron/core/optimizer/dion.py
++++ b/megatron/core/optimizer/dion.py
+@@ -58,10 +58,36 @@
+ 
+ B is the global buffer: on a diagnostic step the instances' B_i are summed once (m n values per
+ matrix, as one Muon step), which leaves the algorithm unchanged.
++
++Cancellation across instances (diagnostics, patch dion/0003). The instances' momenta differ:
++M_i - M_j = sum_t (g_i,t - g_j,t) never decays, since every instance subtracts the same P R^T / N.
++The difference cancels in every sum, but each instance rounds its own factor to ``comm_dtype``, so
++the rounding error relative to the summed factor grows with
++
++    cancel_p    sum_i |B_i Q|_F / |sum_i B_i Q|_F          (1 = the instances agree)
++    cancel_r    sum_i |B_i^T P|_F / |sum_i B_i^T P|_F
++    cancel_b    sum_i |B_i|_F / |sum_i B_i|_F
++
++Trace (``request_trace``, patch dion/0003): for the first matrices of every run, on the ranks whose
++peer id (smallest global rank among a rank's peers in the other instances) is requested, one file
++per rank and step with the inputs and the factors of the step, for offline studies of how the
++cross-instance traffic could be coded:
++
++    G        this instance's gradient g_i (its own dtype)
++    P_loc    B_i Q, fp32, before it is rounded to ``comm_dtype`` and summed
++    R_loc    B_i^T P, fp32, likewise
++    P_sum    sum_i B_i Q as received (``comm_dtype``; written by instance 0 only)
++    R_sum    sum_i B_i^T P as received (instance 0 only)
++    M, Q     on request (``buffers``): this instance's momentum before the gradient is added and
++             the Q used in this step. With M, Q of one step and G of the following steps the
++             matrix can be replayed offline, with any coding of the factors in the loop.
++
++Tracing only reads; the update is bitwise the same with and without it.
+ """
+ 
+ import logging
+ import math
++import os
+ from typing import Dict, List, Optional, Tuple
+ 
+ import torch
+@@ -73,8 +99,13 @@
+ 
+ # Subspace diagnostics. Every rank must request the same steps: the diagnostics sum the buffer
+ # across instances. Stats per matrix shape "<m>x<n>":
+-# [matrices, sum overlap_1, sum overlap_k, matrices with overlap_k, sum served, sum top_r].
++# [matrices, sum overlap_1, sum overlap_k, matrices with overlap_k, sum served, sum top_r,
++#  sum cancel_p, sum cancel_r, sum cancel_b].
+ _DIAG: Dict[str, object] = {"on": False, "stats": {}}
++_DIAG_FIELDS = 9
++
++# Trace of single matrices (module docstring). Requested per step by the training script.
++_TRACE: Dict[str, object] = {"dir": None, "step": 0, "buffers": False, "per_run": 1, "peers": (0, 2)}
+ 
+ 
+ def request_diagnostics(on: bool = True) -> None:
+@@ -89,6 +120,27 @@
+     return stats
+ 
+ 
++def request_trace(
++    directory: Optional[str],
++    step: int = 0,
++    buffers: bool = False,
++    per_run: int = 1,
++    peers: Tuple[int, ...] = (0, 2),
++) -> None:
++    """Write the trace of the following Dion steps to ``directory`` (None: off).
++
++    ``step`` names the files (the training iteration); ``buffers`` adds the momentum and Q;
++    ``per_run`` matrices of every run are traced, on the ranks whose peer id is in ``peers``.
++    May differ between ranks: tracing uses no collective.
++    """
++    _TRACE.update(dir=directory, step=int(step), buffers=bool(buffers), per_run=int(per_run), peers=tuple(peers))
++
++
++def _fro(t: torch.Tensor) -> torch.Tensor:
++    """Frobenius norm of each matrix of a batch (k x a x b), fp64."""
++    return torch.linalg.vector_norm(t.float(), dim=(1, 2), dtype=torch.float64)
++
++
+ def dion_scale_factor(size_out: int, size_in: int, mode: str) -> float:
+     """Update scale, with the conventions of emerging_optimizers' Muon (``get_muon_scale_factor``).
+ 
+@@ -152,6 +204,8 @@
+             step, in [0, 1); at least one power-iteration column is kept.
+     """
+ 
++    _created = 0
++
+     def __init__(
+         self,
+         params,
+@@ -210,6 +264,12 @@
+         self._runs: Dict[Tuple[int, ...], dict] = {}
+         self._q: Dict[torch.Tensor, torch.Tensor] = {}
+         self._num_steps = 0
++        # Trace: which rank this is among its peers (set in the first step) and a number that
++        # keeps the files of several Dion optimizers on one rank apart.
++        self._peer_id: Optional[int] = None
++        self._instance_id = 0
++        self._uid = Dion._created
++        Dion._created += 1
+ 
+     # ------------------------------------------------------------------ helpers
+     def rank_for(self, p: torch.Tensor) -> int:
+@@ -263,6 +323,16 @@
+                 f"optimizer instances (signature here {sig.tolist()}, max {hi.tolist()}, min {lo.tolist()})"
+             )
+ 
++    def _set_peer_id(self) -> None:
++        """Peer id = smallest global rank among this rank's peers; instance id = position among them."""
++        rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
++        self._peer_id, self._instance_id = rank, 0
++        if self.inter_group is not None:
++            lo = torch.tensor([rank], dtype=torch.int64, device="cuda")
++            torch.distributed.all_reduce(lo, op=torch.distributed.ReduceOp.MIN, group=self.inter_group)
++            self._peer_id = int(lo.item())
++            self._instance_id = torch.distributed.get_group_rank(self.inter_group, rank)
++
+     def _plan(self, items) -> List[List[List[tuple]]]:
+         """Buckets of runs: a run = consecutive items of equal (shape, group); deterministic."""
+         order = sorted(items, key=lambda it: (it[2].shape[0], it[2].shape[1], it[1], it[0]))
+@@ -337,9 +407,14 @@
+         items = self._items()
+         if self._num_steps == 0 and self.inter_group is not None:
+             self._check_alignment(items)
++        if self._peer_id is None:  # every rank, in its first step (one collective)
++            self._set_peer_id()
+         diag = bool(_DIAG["on"])
++        trace = [] if _TRACE["dir"] is not None and self._peer_id in _TRACE["peers"] else None
+         for bucket in self._plan(items):
+-            self._step_bucket(bucket, diag)
++            self._step_bucket(bucket, diag, trace)
++        if trace is not None:
++            self._write_trace(trace)
+         self._num_steps += 1
+         if (
+             self.sync_check_interval
+@@ -349,7 +424,7 @@
+             self.check_instances_in_sync()
+         return loss
+ 
+-    def _step_bucket(self, bucket, diag: bool = False) -> None:
++    def _step_bucket(self, bucket, diag: bool = False, trace: Optional[list] = None) -> None:
+         device = bucket[0][0][2].device
+         dims = []
+         for run in bucket:
+@@ -369,10 +444,11 @@
+                 gen.manual_seed(self.q_seed + 1_000_003 * (self._num_steps + 1) + run[0][0])
+                 omega = torch.randn(k, n, r_rand, device=device, dtype=torch.float32, generator=gen)
+                 st["Q"][:, :, r - r_rand :] = omega / omega.norm(dim=1, keepdim=True)
++        recs = [self._trace_begin(run, st) for run, st in zip(bucket, storages)] if trace is not None else None
+ 
+         # 1) B = M + G (in place in M), P = B Q
+         offset, p_views = 0, []
+-        for run, st, (k, m, n, r) in zip(bucket, storages, dims):
++        for j, (run, st, (k, m, n, r)) in enumerate(zip(bucket, storages, dims)):
+             with_grad = [(i, it[2].grad) for i, it in enumerate(run) if it[2].grad is not None]
+             if with_grad:
+                 torch._foreach_add_([st["M"][i] for i, _ in with_grad], [g for _, g in with_grad])
+@@ -383,7 +459,22 @@
+                 view.copy_(torch.bmm(st["M"], st["Q"]))
+             p_views.append(view)
+             offset += k * m * r
++            if recs is not None:
++                for i, rec in enumerate(recs[j]):
++                    rec["P_loc"] = (st["M"][i] @ st["Q"][i]).cpu()
++        # cancellation across instances (diagnostics): sum of the local norms / norm of the sum
++        cancel_p = cancel_r = None
++        if diag:
++            local = torch.cat([_fro(v) for v in p_views])
++            self._all_reduce(local)
+         self._all_reduce(p_flat)
++        if diag:
++            total = torch.cat([_fro(v) for v in p_views])
++            cancel_p = torch.where(total > 0, local / total.clamp(min=1e-300), torch.ones_like(total))
++        if recs is not None and self._instance_id == 0:
++            for j, view in enumerate(p_views):
++                for i, rec in enumerate(recs[j]):
++                    rec["P_sum"] = view[i].cpu()
+ 
+         # 2) orthonormalize P; 3) R = B^T P
+         offset, p_orth, r_views = 0, [], []
+@@ -397,14 +488,37 @@
+                 r_view.copy_(torch.bmm(st["M"].mT, p_k))
+             r_views.append(r_view)
+             offset += k * n * r
++            if recs is not None:
++                for i, rec in enumerate(recs[len(r_views) - 1]):
++                    rec["R_loc"] = (st["M"][i].mT @ p_k[i]).cpu()
++        if diag:
++            local = torch.cat([_fro(v) for v in r_views])
++            self._all_reduce(local)
+         self._all_reduce(r_flat)
++        if diag:
++            total = torch.cat([_fro(v) for v in r_views])
++            cancel_r = torch.where(total > 0, local / total.clamp(min=1e-300), torch.ones_like(total))
++        if recs is not None:
++            if self._instance_id == 0:
++                for j, r_view in enumerate(r_views):
++                    for i, rec in enumerate(recs[j]):
++                        rec["R_sum"] = r_view[i].cpu()
++            for j, run in enumerate(bucket):
++                group = run[0][3]
++                for rec in recs[j]:
++                    rec["lr"] = float(group["lr"])
++                    rec["weight_decay"] = float(group.get("weight_decay", 0.0))
++                trace.extend(recs[j])
+ 
+         # 4) error feedback, new Q, weight update
++        first = 0  # position of a run's first matrix in cancel_p / cancel_r
+         for j, (run, st, p_k, r_view, (k, m, n, r)) in enumerate(zip(bucket, storages, p_orth, r_views, dims)):
+             group = run[0][3]
+             r_k = r_view.float()
+             if diag:  # before the error feedback: st["M"] still holds this instance's B_i
+-                self._diagnose(st, q_prev[j], r_k, (k, m, n, r))
++                self._diagnose(st, q_prev[j], r_k, (k, m, n, r),
++                               cancel_p[first : first + k], cancel_r[first : first + k])
++            first += k
+             drain = self.drain if self.drain is not None else 1.0 - group["mu"]
+             st["M"].baddbmm_(p_k, r_k.mT, alpha=-drain / self.num_instances)
+             norms = r_k.norm(dim=1, keepdim=True)
+@@ -422,15 +536,19 @@
+                 delta = torch.bmm(p_k[start : start + per], st["Q"][start : start + per].mT)
+                 torch._foreach_add_(params[start : start + per], list(delta.unbind(0)), alpha=alpha)
+ 
+-    def _diagnose(self, st: dict, q_prev: torch.Tensor, r_k: torch.Tensor, dims) -> None:
++    def _diagnose(self, st: dict, q_prev: torch.Tensor, r_k: torch.Tensor, dims,
++                  cancel_p: torch.Tensor, cancel_r: torch.Tensor) -> None:
+         """Subspace diagnostics of one run (module docstring). st["M"] holds this instance's B_i;
+-        r_k is the summed R = B^T P; q_prev the Q applied in the previous step."""
++        r_k is the summed R = B^T P; q_prev the Q applied in the previous step; cancel_p and
++        cancel_r the run's cancellation ratios of the two factors."""
+         k, m, n, r = dims
+         b_sq = torch.empty(k, dtype=torch.float64, device=r_k.device)
+         top = torch.empty_like(b_sq)
++        b_local = torch.empty_like(b_sq)
+         per = max(1, 2**25 // (m * n))  # bounds the fp64 copy of B
+         for start in range(0, k, per):
+             b = st["M"][start : start + per].clone()
++            b_local[start : start + per] = _fro(b)
+             self._all_reduce(b)  # the global buffer B = sum_i B_i (same on every instance)
+             b = b.double()
+             b_sq[start : start + per] = b.square().sum(dim=(1, 2))
+@@ -446,7 +564,9 @@
+         st["Q_snap"] = q_now.float()
+         denom = b_sq.clamp(min=1e-300)
+         served = r_k.double().square().sum(dim=(1, 2)) / denom
+-        stats = _DIAG["stats"].setdefault(f"{m}x{n}", [0.0] * 6)
++        self._all_reduce(b_local)  # sum_i |B_i|
++        cancel_b = torch.where(b_sq > 0, b_local / denom.sqrt(), torch.ones_like(b_sq))
++        stats = _DIAG["stats"].setdefault(f"{m}x{n}", [0.0] * _DIAG_FIELDS)
+         stats[0] += k
+         stats[1] += float(ov1.sum())
+         if ovk is not None:
+@@ -454,6 +574,39 @@
+             stats[3] += k
+         stats[4] += float(served.sum())
+         stats[5] += float((top / denom).sum())
++        stats[6] += float(cancel_p.sum())
++        stats[7] += float(cancel_r.sum())
++        stats[8] += float(cancel_b.sum())
++
++    # ------------------------------------------------------------------ trace
++    def _trace_begin(self, run, st: dict) -> List[dict]:
++        """Records of the traced matrices of a run, before the gradient is added to the momentum."""
++        recs = []
++        for i in range(min(len(run), int(_TRACE["per_run"]))):
++            index, gidx, p, _ = run[i]
++            rec = {"pos": index, "group": gidx, "shape": tuple(p.shape), "r": self.rank_for(p),
++                   "G": None if p.grad is None else p.grad.detach().cpu()}
++            if _TRACE["buffers"]:
++                rec["M"] = st["M"][i].cpu()
++                rec["Q"] = st["Q"][i].cpu()
++            recs.append(rec)
++        return recs
++
++    def _write_trace(self, recs: List[dict]) -> None:
++        rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
++        directory = str(_TRACE["dir"])
++        os.makedirs(directory, exist_ok=True)
++        meta = {
++            "step": _TRACE["step"], "optimizer_steps": self._num_steps, "rank": rank,
++            "peer_id": self._peer_id, "instance": self._instance_id, "num_instances": self.num_instances,
++            "mu": self.param_groups[0]["mu"], "drain": self.drain, "rank_fraction": self.rank_fraction,
++            "random_fraction": self.random_fraction, "scale_mode": self.scale_mode,
++            "extra_scale_factor": self.extra_scale_factor, "epsilon": self.epsilon, "q_seed": self.q_seed,
++            "comm_dtype": str(self.comm_dtype).replace("torch.", ""), "buffers": _TRACE["buffers"],
++        }
++        path = os.path.join(directory, f"step{_TRACE['step']:06d}_rank{rank:03d}_opt{self._uid}.pt")
++        torch.save({"meta": meta, "matrices": recs}, path + ".tmp")
++        os.replace(path + ".tmp", path)
+ 
+     # ------------------------------------------------------------------ instances
+     @torch.no_grad()

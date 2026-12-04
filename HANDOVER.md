@@ -1,18 +1,21 @@
-# Handover: state on 2026-11-21 and how to restart
+# Handover: state on 2026-12-03 and how to restart
 
 This file gives a person or a coding agent everything needed to continue the project, also on a
 new account or cluster. Read it first. Then use the other documents for detail.
 
-**Current state (2026-11-21).**
+**Current state (2026-12-03).**
 - Jobs run on account **`d135`, vCluster Daint** (`SBATCH_ACCOUNT` in `config.sh`). The project
   `prep23` (Clariden) expired on 2026-11-01. Daint has the same GH200 nodes, image and file systems,
   and measured the same step times. Its `debug` partition allows 30 min, 10 nodes and one running
   job per user.
 - GPU time on `d135` is rationed by the user in node-hours per day. Cost runs at nodes × WALLTIME
   (the worst case), and report the spend.
-- No experiment is in progress. The last one (§5) is finished and written up.
+- No experiment is in progress. The last one (coding Dion's cross-datacenter traffic, §4 and
+  `analysis/2026-12-03-dion-codec/REPORT.md`) is finished and written up; its patches are not
+  committed yet.
 - The project is backed up daily to the `d135` store (§2). The tokenized data on iopsstor is not:
-  it was last read on 2026-11-21 and is deleted after 14 days without use.
+  it was last read on 2026-12-03 (by 500-step runs, which touch only part of it) and files are
+  deleted after 14 days without use.
 
 | Document | What it holds |
 |---|---|
@@ -151,6 +154,24 @@ python3.11 data/build_blend.py --train-tokens 1e12
 - Next: a per-module rank (MLP 1/2, attention 1/8) and a run past warmup.
 - The Daint rerun reproduced the October run C to 0.002.
 
+**Coding Dion's cross-datacenter traffic like video: 0.8B trace and rounding experiment**
+(`analysis/2026-12-03-dion-codec/REPORT.md`, WORKLOG §14)
+- The loss does not see a rounding error of 7% of every column of the factors (+0.002 at step 500;
+  reruns differ by 0.004); 14% costs 0.014, 29% costs 0.055. Only P = B_i Q needs the precision: R at
+  29% with P at 7% costs +0.006.
+- At those errors an entropy-coded uniform quantizer with prediction from the last step needs
+  0.7–1.8 bits per value instead of bf16's 16 (9–22× less), measured as entropies on a trace. No
+  coder is built.
+- The datacenters' momenta drift apart: each factor is 3.3× its share of the sum after 250 steps
+  without averaging. That does not change the loss at bf16 but costs ~1 bit per value for coarse
+  codings.
+- `DION_CONSENSUS=1` (patch `dion/0005`) removes the drift at no traffic and with the same update.
+  Verified in training with the momenta averaged every 250 steps: ratio ≤ 1.02 instead of 3.5,
+  validation 3.0314 (with 7% rounding 3.0324; C′ 3.0325). It needs the factors summed in fp32
+  (`DION_COMM_DTYPE=fp32`).
+- Next: the coder as an in-loop emulation (prediction from decoded factors, entropy measured in
+  the run), then 9B past warmup.
+
 ## 5. Done: 0.8B subspace-turnover experiment (WORKLOG §13) and spectral experiment (WORKLOG §8)
 
 The four turnover runs ran on 2026-11-21 (jobs 5415381, 5415382, 5415386, 5415387; 1.4 h each, no
@@ -190,6 +211,9 @@ env $COMMON OPTIMIZER=muon-zero1 MUON_SPECTRAL=polar ./launch.sh train 2 1T     
 - **Muon ZeRO-1 + GLOBAL_DP: stage 1 sends ~2× the cross-datacenter bytes of stage 0.** Seen with
   35B and 9B. Pipeline stages after the first get a single gradient bucket; the cause of the 2× is
   not found. Dion does not show it.
+- **Dion: the datacenters' momenta drift apart between two averagings** (they are averaged only
+  when a checkpoint is saved; ratio 3.3 after 250 steps). Harmless for the loss at bf16;
+  `DION_CONSENSUS=1 DION_COMM_DTYPE=fp32` removes it (§4).
 - **Dion supports TP=1 only** (whole matrices per GPU). For 9B use PP 2.
 - **The MTP loss's perplexity is not logged per step** (it is exp of W&B `mtp_1 loss`). The level-1
   timers reach W&B and TensorBoard only; console printing is suppressed by Bridge.
@@ -213,10 +237,10 @@ env $COMMON OPTIMIZER=muon-zero1 MUON_SPECTRAL=polar ./launch.sh train 2 1T     
 |---|---|
 | `launch.sh` | Every knob is documented in its header (MODEL, OPTIMIZER, GLOBAL_DP, DION_*, MUON_SPECTRAL, MAX_STEPS, FINAL_EVAL, PATCHES, NETLOG, …). Generates `logs/<job>.sbatch` from `train/job_body.sh`. `SUBMIT=0` writes the script without submitting |
 | `train/job_body.sh` | Job lifecycle: code snapshot, container, restarts, resubmission, network monitors |
-| `train/pretrain.py` | Recipe + profile + overrides. Callbacks: network/memory telemetry, batch-size steps, training time + perplexity, final-eval switch, data-wait timer, Dion subspace diagnostics (`--dion-diag-interval`). Dense recipe wrapper `qwen35_text_dense:<size>` |
+| `train/pretrain.py` | Recipe + profile + overrides. Callbacks: network/memory telemetry, batch-size steps, training time + perplexity, final-eval switch, data-wait timer, Dion subspace diagnostics (`--dion-diag-interval`), Dion trace windows (`--dion-trace`). Dense recipe wrapper `qwen35_text_dense:<size>` |
 | `conf/qwen35_35b_a3b_gh200.yaml` | GH200 profile (also used for dense models) |
 | `patches/{megatron-bridge,megatron-lm}` | Always-on patches |
 | `patches/optional/` | Optional sets: `muon-zero1`, `dion`, `muon-spectral`; see `patches/optional/README.md` |
 | `tools/` | Snapshot build, flaky-node list, HF prefetch, network summaries, `throughput_table.py` |
-| `tests/` | Dion (incl. drain / random / diagnostics) and Muon-spectral unit tests (`SNAP=<snapshot> sbatch tests/run_dion_tests.sbatch`, 1 node; build a snapshot with `tools/build_code_snapshot.sh`) |
+| `tests/` | Dion (incl. drain / random / diagnostics / trace / rounded factors / consensus; 54 checks) and Muon-spectral unit tests (`SNAP=<snapshot> sbatch tests/run_dion_tests.sbatch`, 1 node; build a snapshot with `tools/build_code_snapshot.sh`) |
 | `analysis/` | One folder per campaign: `REPORT.md`, `data/`, `figures/`, `scripts/` |

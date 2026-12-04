@@ -106,7 +106,23 @@
 #                              run name "-rand<f>"
 #   DION_DIAG [0]              every N steps log Dion's subspace diagnostics (overlap with the previous
 #                              step / previous diagnostic step, share of the buffer seen, best rank-r
-#                              share) to W&B "dion/*" and <run>/logs/dion_diag.jsonl; 0 = off
+#                              share; patch dion/0003: cancellation ratios cancel_p/r/b) to W&B "dion/*"
+#                              and <run>/logs/dion_diag.jsonl; 0 = off
+#   DION_QUANT [0]             round each datacenter's Dion factors to steps of this x the column's rms
+#                              before they are summed (patch dion/0004): the error of a coder of the
+#                              cross-datacenter traffic with such steps (rms error = DION_QUANT/sqrt(12)
+#                              of the column). DION_QUANT_P / DION_QUANT_R set B Q and B^T P apart;
+#                              DION_QUANT_DITHER [1]: shared-seed dither (unbiased error). Run name
+#                              "-quant<d>" or "-quantP<d>R<d>", "-nodither"
+#   DION_CONSENSUS [0]         share in (0, 1] of each datacenter's deviation from the mean Dion momentum,
+#                              on the subspaces exchanged in the step, removed from its momentum every
+#                              step (patch dion/0005): no extra traffic, the update is unchanged, the
+#                              momenta stop drifting apart. Run name "-cons<c>". DION_CONSENSUS_RIDGE [0.1]
+#                              regularizes the inverse in it (not in the run name)
+#   DION_TRACE []              "first:steps[,first:steps...]": in these windows of iterations write Dion's
+#                              inputs and factors of single matrices (patch dion/0003; ~0.2 GB per step at
+#                              0.8B) to $MBCSCS_CAP/traces/<run name> (outside the run directory, which the
+#                              daily backup copies to the store)
 #   MUON_SPECTRAL [ns]  muon / muon-zero1 only (patch set muon-spectral): how the momentum becomes the
 #                       update. ns = Newton-Schulz (Muon); with an exact SVD, rescaled to Muon's update
 #                       RMS: polar (all singular values 1), power:<p> (singular values ** p; 1 = normalized
@@ -188,14 +204,27 @@ DION_RANK_FRACTION=${DION_RANK_FRACTION:-0.25}
 DION_COMM_DTYPE=${DION_COMM_DTYPE:-bf16}
 DION_SYNC_CHECK=${DION_SYNC_CHECK:-0}
 DION_DRAIN=${DION_DRAIN:-}; DION_RANDOM=${DION_RANDOM:-0}; DION_DIAG=${DION_DIAG:-0}
+DION_TRACE=${DION_TRACE:-}
+DION_QUANT=${DION_QUANT:-0}; DION_QUANT_P=${DION_QUANT_P:-$DION_QUANT}; DION_QUANT_R=${DION_QUANT_R:-$DION_QUANT}
+DION_QUANT_DITHER=${DION_QUANT_DITHER:-1}
+for x in "$DION_QUANT_P" "$DION_QUANT_R"; do
+    awk -v x="$x" 'BEGIN { exit !(x ~ /^[0-9.]+$/ && x + 0 >= 0 && x + 0 <= 16) }' || { echo "DION_QUANT* must be a number in [0, 16]"; exit 1; }
+done
+case $DION_QUANT_DITHER in 0|1) ;; *) echo "DION_QUANT_DITHER must be 0 or 1"; exit 1 ;; esac
+DION_CONSENSUS=${DION_CONSENSUS:-0}
+awk -v x="$DION_CONSENSUS" 'BEGIN { exit !(x ~ /^[0-9.]+$/ && x + 0 >= 0 && x + 0 <= 1) }' || { echo "DION_CONSENSUS must be in [0, 1]"; exit 1; }
+DION_QUANT_ON=0
+if awk -v p="$DION_QUANT_P" -v r="$DION_QUANT_R" 'BEGIN { exit !(p + 0 > 0 || r + 0 > 0) }'; then DION_QUANT_ON=1; fi
 case $DION_COMM_DTYPE in bf16|fp32) ;; *) echo "DION_COMM_DTYPE must be bf16 or fp32"; exit 1 ;; esac
 if [ -n "$DION_DRAIN" ] && ! awk -v x="$DION_DRAIN" 'BEGIN { exit !(x + 0 > 0 && x + 0 <= 1) }'; then
     echo "DION_DRAIN must be in (0, 1]"; exit 1
 fi
 awk -v x="$DION_RANDOM" 'BEGIN { exit !(x + 0 >= 0 && x + 0 < 1) }' || { echo "DION_RANDOM must be in [0, 1)"; exit 1; }
 [[ $DION_DIAG =~ ^[0-9]+$ ]] || { echo "DION_DIAG must be a number of steps"; exit 1; }
-if [ "$OPTIMIZER" != dion-zero1 ] && { [ -n "$DION_DRAIN" ] || [ "$DION_RANDOM" != 0 ] || [ "$DION_DIAG" != 0 ]; }; then
-    echo "DION_DRAIN / DION_RANDOM / DION_DIAG need OPTIMIZER=dion-zero1"; exit 1
+[[ -z $DION_TRACE || $DION_TRACE =~ ^[1-9][0-9]*:[1-9][0-9]*(,[1-9][0-9]*:[1-9][0-9]*)*$ ]] \
+    || { echo "DION_TRACE must be first:steps[,first:steps...]"; exit 1; }
+if [ "$OPTIMIZER" != dion-zero1 ] && { [ -n "$DION_DRAIN" ] || [ "$DION_RANDOM" != 0 ] || [ "$DION_DIAG" != 0 ] || [ -n "$DION_TRACE" ] || [ "$DION_QUANT_ON" = 1 ] || [ "$DION_CONSENSUS" != 0 ]; }; then
+    echo "DION_DRAIN / DION_RANDOM / DION_DIAG / DION_TRACE / DION_QUANT / DION_CONSENSUS need OPTIMIZER=dion-zero1"; exit 1
 fi
 for set in ${PATCHES//,/ }; do
     [ -d "$WORKDIR/patches/optional/$set" ] || { echo "PATCHES: no patch set patches/optional/$set"; exit 1; }
@@ -320,6 +349,12 @@ if [ "$OPTIMIZER" != adam ]; then
                     optimizer.dion_comm_dtype=$DION_COMM_DTYPE optimizer.dion_sync_check_interval=$DION_SYNC_CHECK)
         if [ -n "$DION_DRAIN" ]; then OVERRIDES+=(optimizer.dion_drain=$DION_DRAIN); fi
         if [ "$DION_RANDOM" != 0 ]; then OVERRIDES+=(optimizer.dion_random_fraction=$DION_RANDOM); fi
+        if [ "$DION_CONSENSUS" != 0 ]; then OVERRIDES+=(optimizer.dion_consensus=$DION_CONSENSUS); fi
+        if [ -n "${DION_CONSENSUS_RIDGE:-}" ]; then OVERRIDES+=(optimizer.dion_consensus_ridge=$DION_CONSENSUS_RIDGE); fi
+        if [ "$DION_QUANT_ON" = 1 ]; then
+            OVERRIDES+=(optimizer.dion_quant_delta_p=$DION_QUANT_P optimizer.dion_quant_delta_r=$DION_QUANT_R
+                        optimizer.dion_quant_dither=$([ "$DION_QUANT_DITHER" = 1 ] && echo true || echo false))
+        fi
         (( GLOBAL_DP > 1 )) && OVERRIDES+=(ddp.layer_wise_skip_inter_instance_grad_sync=true)
     fi
 fi
@@ -440,6 +475,11 @@ if [ "$OPTIMIZER" = dion-zero1 ]; then
     if [ "$DION_SCALE" != 1 ]; then OPT_TAG+="-x$DION_SCALE"; fi
     if [ -n "$DION_DRAIN" ]; then OPT_TAG+="-drain$DION_DRAIN"; fi
     if [ "$DION_RANDOM" != 0 ]; then OPT_TAG+="-rand$DION_RANDOM"; fi
+    if [ "$DION_QUANT_ON" = 1 ]; then
+        if [ "$DION_QUANT_P" = "$DION_QUANT_R" ]; then OPT_TAG+="-quant$DION_QUANT_P"; else OPT_TAG+="-quantP${DION_QUANT_P}R${DION_QUANT_R}"; fi
+        if [ "$DION_QUANT_DITHER" = 0 ]; then OPT_TAG+="-nodither"; fi
+    fi
+    if [ "$DION_CONSENSUS" != 0 ]; then OPT_TAG+="-cons$DION_CONSENSUS"; fi
 fi
 if [ "$SPEC_MODE" != ns ]; then
     OPT_TAG+="-spec-$SPEC_MODE"
@@ -513,6 +553,7 @@ TRAIN_ARGS=(--recipe "${RECIPE:-$DEFAULT_RECIPE}"
 [ "${DRYRUN:-0}" = 1 ] && TRAIN_ARGS+=(--dry-run)
 for o in "${OVERRIDES[@]}"; do TRAIN_ARGS+=("${o//RUN_DIR/$RUN_DIR}"); done
 if [ "$DION_DIAG" != 0 ]; then TRAIN_ARGS+=(--dion-diag-interval "$DION_DIAG"); fi
+if [ -n "$DION_TRACE" ]; then TRAIN_ARGS+=(--dion-trace "$DION_TRACE" --dion-trace-dir "$MBCSCS_CAP/traces/$EXP_NAME"); fi
 
 if [ "${DRYRUN:-0}" = 1 ]; then
     NODES=1; PARTITION=debug; WALLTIME=00:15:00; NETLOG=0; NSYS=0; RESUBMIT=false; SUMMARIZE=0

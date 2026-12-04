@@ -1,0 +1,258 @@
+1200 matrix-steps, 85752 coding rows; segments: ['steps 40+', 'steps 225+ (before the averaging at 250)', 'steps 251+ (after the averaging)', 'steps 450+']
+matrices: [('GDN in_proj', 0, 0), ('MLP fc1', 0, 25), ('MLP fc1', 2, 0), ('MLP fc2', 0, 24), ('MLP fc2', 2, 1), ('attn QKV+gate', 2, 23), ('out proj', 0, 1), ('out proj', 2, 3)]
+replay error (max): P 3.2e-04, R 2.9e-04; consensus replay: summed P vs the run's 1.5e-03
+
+== Drift of the local momenta, cancellation, today's rounding (mean over the traced matrices) ==
+step  since-avg  |M0-M1|/|M0+M1|  cancel p / r / b       gain p / r     bf16 error of the summed P / R (as received)  | local EF: cancel p / r / b | consensus: drift, cancel p / r / b, gain p / r
+  40     0      0.497            1.097 / 1.079 / 1.171   0.776 / 0.763   1.29e-03 / 1.26e-03 (2.34e-03 / 2.32e-03)  | 1.097 / 1.079 / 1.171 | 0.497, 1.097 / 1.079 / 1.171, 0.776 / 0.763
+  50    10      0.600            1.144 / 1.115 / 1.235   0.809 / 0.789   1.36e-03 / 1.30e-03 (2.40e-03 / 2.37e-03)  | 1.121 / 1.064 / 1.201 | 0.398, 1.002 / 1.002 / 1.115, 0.708 / 0.709
+  60    20      0.711            1.213 / 1.162 / 1.312   0.858 / 0.822   1.43e-03 / 1.38e-03 (2.42e-03 / 2.44e-03)  | 1.169 / 1.075 / 1.241 | 0.445, 1.002 / 1.003 / 1.141, 0.709 / 0.709
+  70    30      0.836            1.289 / 1.219 / 1.397   0.911 / 0.862   1.50e-03 / 1.43e-03 (2.43e-03 / 2.39e-03)  | 1.220 / 1.094 / 1.280 | 0.491, 1.003 / 1.004 / 1.165, 0.709 / 0.710
+  80    40      0.943            1.363 / 1.278 / 1.475   0.964 / 0.903   1.60e-03 / 1.49e-03 (2.46e-03 / 2.45e-03)  | 1.259 / 1.106 / 1.307 | 0.516, 1.004 / 1.005 / 1.179, 0.710 / 0.711
+  89    49      1.044            1.430 / 1.342 / 1.554   1.011 / 0.949   1.68e-03 / 1.58e-03 (2.52e-03 / 2.49e-03)  | 1.288 / 1.117 / 1.329 | 0.532, 1.005 / 1.006 / 1.188, 0.711 / 0.712
+ 225     0      3.516            2.932 / 2.975 / 3.687   2.073 / 2.104   3.45e-03 / 3.49e-03 (3.91e-03 / 4.06e-03)  | 2.932 / 2.975 / 3.687 | 3.516, 2.932 / 2.975 / 3.687, 2.073 / 2.104
+ 235    10      3.753            3.079 / 3.167 / 3.952   2.177 / 2.239   3.61e-03 / 3.72e-03 (4.06e-03 / 4.26e-03)  | 2.820 / 2.590 / 3.603 | 2.451, 1.105 / 1.178 / 2.796, 0.782 / 0.833
+ 245    20      4.084            3.288 / 3.386 / 4.242   2.325 / 2.394   3.86e-03 / 3.97e-03 (4.28e-03 / 4.51e-03)  | 2.795 / 2.527 / 3.567 | 2.392, 1.094 / 1.170 / 2.726, 0.773 / 0.828
+ 251     0*     0.000            1.005 / 1.003 / 1.005   0.711 / 0.709   1.18e-03 / 1.18e-03 (2.32e-03 / 2.33e-03)  | 1.005 / 1.003 / 1.005 | 0.000, 1.005 / 1.003 / 1.005, 0.711 / 0.709
+ 255     4      0.293            1.113 / 1.063 / 1.047   0.869 / 0.758   1.44e-03 / 1.26e-03 (2.33e-03 / 2.31e-03)  | 1.099 / 1.056 / 1.044 | 0.117, 1.010 / 1.003 / 1.012, 0.715 / 0.709
+ 265    14      0.461            1.139 / 1.117 / 1.106   0.808 / 0.793   1.35e-03 / 1.32e-03 (2.34e-03 / 2.34e-03)  | 1.086 / 1.056 / 1.074 | 0.204, 1.007 / 1.005 / 1.028, 0.712 / 0.710
+ 274    23      0.578            1.191 / 1.160 / 1.160   0.843 / 0.821   1.39e-03 / 1.36e-03 (2.34e-03 / 2.33e-03)  | 1.110 / 1.059 / 1.104 | 0.256, 1.006 / 1.005 / 1.040, 0.712 / 0.710
+ 450     0      3.072            2.887 / 2.510 / 3.207   2.042 / 1.775   3.39e-03 / 2.95e-03 (3.78e-03 / 3.46e-03)  | 2.887 / 2.510 / 3.207 | 3.072, 2.887 / 2.510 / 3.207, 2.042 / 1.775
+ 460    10      3.264            3.023 / 2.624 / 3.377   2.138 / 1.855   3.55e-03 / 3.08e-03 (3.93e-03 / 3.56e-03)  | 2.782 / 2.117 / 3.073 | 1.905, 1.065 / 1.072 / 2.168, 0.753 / 0.758
+ 470    20      3.421            3.075 / 2.700 / 3.516   2.175 / 1.909   3.60e-03 / 3.17e-03 (3.97e-03 / 3.65e-03)  | 2.652 / 1.952 / 2.962 | 1.758, 1.054 / 1.059 / 2.039, 0.745 / 0.749
+ 480    30      3.653            3.342 / 2.895 / 3.747   2.363 / 2.047   3.91e-03 / 3.39e-03 (4.25e-03 / 3.84e-03)  | 2.713 / 1.882 / 2.951 | 1.678, 1.047 / 1.050 / 1.979, 0.740 / 0.743
+ 490    40      3.837            3.441 / 2.993 / 3.911   2.433 / 2.117   4.04e-03 / 3.51e-03 (4.37e-03 / 3.95e-03)  | 2.658 / 1.789 / 2.904 | 1.587, 1.042 / 1.045 / 1.902, 0.737 / 0.739
+ 499    49      3.981            3.534 / 3.084 / 4.064   2.499 / 2.181   4.15e-03 / 3.62e-03 (4.46e-03 / 4.05e-03)  | 2.617 / 1.720 / 2.872 | 1.501, 1.039 / 1.042 / 1.837, 0.735 / 0.737
+  (* = the run averaged the momenta before this step)
+
+== Energy left by each predictor, as a share of the SUMMED factor's energy (both instances together) ==
+   raw = nothing predicted (= gain^2); floor = this step's own gradients; cons_* = under the consensus rule
+
+steps 40+: 49 steps
+  P = B_i Q                raw           prev       prev_rot      prev_full       prev_ar1       key_prev          floor       cons_raw cons_prev_full
+  all                   0.8387         0.0607         0.0308         0.0301         0.0240         0.0227         0.0199         0.5032         0.0274
+  GDN in_proj           1.8593         0.0502         0.0271         0.0259         0.0168         0.0153         0.0097         0.5076         0.0203
+  MLP fc1               0.6403         0.0525         0.0224         0.0220         0.0171         0.0166         0.0131         0.5023         0.0205
+  MLP fc2               0.5897         0.0510         0.0313         0.0319         0.0315         0.0289         0.0269         0.5011         0.0309
+  attn QKV+gate         0.5000         0.0656         0.0053         0.0053         0.0003         0.0053         0.0053         0.5000         0.0053
+  out proj              0.9450         0.0816         0.0531         0.0510         0.0390         0.0352         0.0319         0.5055         0.0453
+  R = B_i^T P              raw       prev_rot            cur       cur_prev   key_cur_prev          floor       cons_raw  cons_cur_prev
+  all                   0.7513         0.0272         0.1985         0.0139         0.0052         0.0137         0.5038         0.0108
+  GDN in_proj           0.6660         0.0121         0.0691         0.0078         0.0039         0.0017         0.5010         0.0064
+  MLP fc1               0.5224         0.0140         0.0205         0.0068         0.0026         0.0067         0.5003         0.0064
+  MLP fc2               0.6792         0.0291         0.1509         0.0123         0.0061         0.0188         0.5034         0.0099
+  attn QKV+gate         0.5000         0.0055         0.0000         0.0000         0.0000         0.0055         0.5000         0.0000
+  out proj              1.2204         0.0568         0.5881         0.0324         0.0100         0.0257         0.5110         0.0240
+  by column energy (top 10% / next 40% / bottom 50% of the columns), share of the own factor left: P last frame 0.056 / 0.025 / 0.032;  R 0.008 / 0.014 / 0.030
+  excess kurtosis of the column-normalized entries: P 22.4, R 1.0; residuals P 34.0, R 0.4;  second-order gain (oracle) 0.46
+  with a key frame, by its age (P key_prev vs prev_full | R key_cur_prev vs cur_prev):  1: 0.005 vs 0.009 | 0.0006 vs 0.0045  2: 0.005 vs 0.009 | 0.0012 vs 0.0052  5: 0.005 vs 0.009 | 0.0010 vs 0.0052  10: 0.007 vs 0.011 | 0.0014 vs 0.0065  20: 0.016 vs 0.022 | 0.0024 vs 0.0095  30: 0.020 vs 0.030 | 0.0052 vs 0.0155  40: 0.050 vs 0.060 | 0.0093 vs 0.0215  49: 0.054 vs 0.064 | 0.0133 vs 0.0260
+
+steps 225+ (before the averaging at 250): 25 steps
+  P = B_i Q                raw           prev       prev_rot      prev_full       prev_ar1       key_prev          floor       cons_raw cons_prev_full
+  all                   6.3307         0.6899         0.3763         0.3170         0.2592         0.1277         0.1243         0.6180         0.2479
+  GDN in_proj           6.2304         0.3539         0.1790         0.1706         0.0847         0.0290         0.0234         0.6026         0.1347
+  MLP fc1               2.3527         0.3210         0.2301         0.2291         0.2321         0.1855         0.1832         0.5344         0.2189
+  MLP fc2               5.2252         0.7898         0.3492         0.2921         0.2917         0.1529         0.1486         0.5661         0.2244
+  attn QKV+gate         0.7936         0.1940         0.1369         0.1368         0.1442         0.1356         0.1352         0.5036         0.1365
+  out proj             14.2329         1.3749         0.7680         0.5932         0.3985         0.0901         0.0860         0.8182         0.4129
+  R = B_i^T P              raw       prev_rot            cur       cur_prev   key_cur_prev          floor       cons_raw  cons_cur_prev
+  all                   8.6467         0.5133         6.7377         0.3670         0.0136         0.0803         0.7270         0.2440
+  GDN in_proj           1.2299         0.0607         0.4672         0.0412         0.0061         0.0079         0.5180         0.0335
+  MLP fc1               0.8624         0.1431         0.1729         0.0290         0.0059         0.1013         0.5117         0.0223
+  MLP fc2               8.6596         0.5966         6.5645         0.4169         0.0240         0.0992         0.7239         0.2530
+  attn QKV+gate         0.6738         0.1129         0.0285         0.0043         0.0030         0.1064         0.5025         0.0038
+  out proj             24.1130         1.2265        19.9657         0.9994         0.0199         0.0635         1.1622         0.6821
+  by column energy (top 10% / next 40% / bottom 50% of the columns), share of the own factor left: P last frame 0.120 / 0.048 / 0.055;  R 0.034 / 0.033 / 0.043
+  excess kurtosis of the column-normalized entries: P 4.9, R 1.7; residuals P 6.1, R 0.5;  second-order gain (oracle) 0.17
+  with a key frame, by its age (P key_prev vs prev_full | R key_cur_prev vs cur_prev):  1: 0.179 vs 0.330 | 0.0114 vs 0.3171  2: 0.127 vs 0.298 | 0.0102 vs 0.3102  5: 0.113 vs 0.285 | 0.0116 vs 0.3119  10: 0.165 vs 0.347 | 0.0132 vs 0.3532  20: 0.139 vs 0.348 | 0.0164 vs 0.4226
+
+steps 251+ (after the averaging): 23 steps
+  P = B_i Q                raw           prev       prev_rot      prev_full       prev_ar1       key_prev          floor       cons_raw cons_prev_full
+  all                   0.6474         0.2529         0.1422         0.1341         0.1245         0.1264         0.1226         0.5067         0.1338
+  GDN in_proj           0.7151         0.2209         0.0636         0.0440         0.0417         0.0335         0.0282         0.5089         0.0437
+  MLP fc1               0.6701         0.2920         0.1969         0.1924         0.1785         0.1869         0.1847         0.5083         0.1922
+  MLP fc2               0.6653         0.3351         0.1661         0.1519         0.1395         0.1423         0.1369         0.5056         0.1514
+  attn QKV+gate         0.5554         0.1771         0.1383         0.1386         0.1391         0.1374         0.1367         0.5042         0.1386
+  out proj              0.6191         0.1855         0.1049         0.1010         0.0896         0.0907         0.0864         0.5063         0.1005
+  R = B_i^T P              raw       prev_rot            cur       cur_prev   key_cur_prev          floor       cons_raw  cons_cur_prev
+  all                   0.6149         0.0986         0.0485         0.0258         0.0168         0.0836         0.5062         0.0253
+  GDN in_proj           0.6464         0.0335         0.0388         0.0235         0.0119         0.0176         0.5068         0.0233
+  MLP fc1               0.5943         0.1160         0.0191         0.0148         0.0080         0.1050         0.5043         0.0146
+  MLP fc2               0.6553         0.1197         0.0723         0.0395         0.0281         0.1000         0.5078         0.0387
+  attn QKV+gate         0.5372         0.1093         0.0107         0.0054         0.0041         0.1060         0.5029         0.0053
+  out proj              0.6181         0.0871         0.0777         0.0344         0.0230         0.0674         0.5079         0.0336
+  by column energy (top 10% / next 40% / bottom 50% of the columns), share of the own factor left: P last frame 0.313 / 0.098 / 0.081;  R 0.031 / 0.048 / 0.057
+  excess kurtosis of the column-normalized entries: P 4.2, R 1.5; residuals P 6.9, R 0.6;  second-order gain (oracle) -0.08
+  with a key frame, by its age (P key_prev vs prev_full | R key_cur_prev vs cur_prev):  1: 0.148 vs 0.158 | 0.0111 vs 0.0229  2: 0.214 vs 0.222 | 0.0128 vs 0.0240  5: 0.065 vs 0.073 | 0.0085 vs 0.0178  10: 0.120 vs 0.128 | 0.0119 vs 0.0215  20: 0.145 vs 0.152 | 0.0176 vs 0.0255
+
+steps 450+: 49 steps
+  P = B_i Q                raw           prev       prev_rot      prev_full       prev_ar1       key_prev          floor       cons_raw cons_prev_full
+  all                   5.5541         0.5980         0.2923         0.2500         0.2349         0.1389         0.1264         0.5558         0.1851
+  GDN in_proj          10.3234         1.0053         0.3777         0.3348         0.2528         0.0950         0.0805         0.6415         0.2228
+  MLP fc1               6.1062         0.3447         0.2121         0.2096         0.2054         0.1577         0.1499         0.5424         0.1882
+  MLP fc2               3.6954         0.5709         0.3142         0.2537         0.2538         0.1320         0.1181         0.5440         0.1744
+  attn QKV+gate         3.5615         0.4904         0.2530         0.2429         0.2436         0.2154         0.2089         0.5172         0.2251
+  out proj              5.4724         0.7287         0.3275         0.2477         0.2322         0.1108         0.0931         0.5574         0.1537
+  R = B_i^T P              raw       prev_rot            cur       cur_prev   key_cur_prev          floor       cons_raw  cons_cur_prev
+  all                   4.5073         0.3038         2.9494         0.1772         0.0305         0.0773         0.5634         0.0848
+  GDN in_proj           4.4452         0.2760         2.5141         0.1611         0.0207         0.0433         0.5571         0.0726
+  MLP fc1               1.0547         0.1361         0.2260         0.0374         0.0089         0.0599         0.5132         0.0247
+  MLP fc2               7.0874         0.4245         5.5800         0.3081         0.0489         0.0908         0.6157         0.1519
+  attn QKV+gate         1.8630         0.2290         0.5108         0.0446         0.0130         0.1298         0.5111         0.0208
+  out proj              6.7327         0.4020         4.4789         0.2606         0.0472         0.0720         0.5906         0.1160
+  by column energy (top 10% / next 40% / bottom 50% of the columns), share of the own factor left: P last frame 0.065 / 0.037 / 0.054;  R 0.030 / 0.034 / 0.048
+  excess kurtosis of the column-normalized entries: P 4.9, R 1.5; residuals P 5.2, R 0.9;  second-order gain (oracle) 0.18
+  with a key frame, by its age (P key_prev vs prev_full | R key_cur_prev vs cur_prev):  1: 0.105 vs 0.204 | 0.0147 vs 0.1403  2: 0.124 vs 0.222 | 0.0170 vs 0.1444  5: 0.121 vs 0.221 | 0.0178 vs 0.1489  10: 0.116 vs 0.222 | 0.0199 vs 0.1541  20: 0.129 vs 0.237 | 0.0273 vs 0.1721  30: 0.110 vs 0.221 | 0.0321 vs 0.1792  40: 0.135 vs 0.257 | 0.0383 vs 0.1970  49: 0.138 vs 0.263 | 0.0465 vs 0.2193
+
+== Bits per value, entropy-coded, steps of delta x the column rms of the summed factor / sqrt(N) ==
+   (the summed factor then has an rms error of delta / sqrt(12) of every column: 0.23% / 1.8% / 7.2% / 29%; today: 16 bits, error 0.23% as received)
+
+steps 40+
+  target        delta 1/128: bits (error)   delta  1/16: bits (error)   delta   1/4: bits (error)   delta     1: bits (error)
+  cons/P_prev     5.87 (2.2e-03)           2.94 (1.7e-02)           1.24 (6.0e-02)           0.08 (1.4e-01)
+  cons/P_raw      8.33 (2.3e-03)           5.33 (1.8e-02)           3.36 (7.1e-02)           1.52 (2.7e-01)
+  cons/R_cur      5.83 (2.2e-03)           2.88 (1.4e-02)           1.14 (4.9e-02)           0.04 (1.0e-01)
+  cons/R_raw      8.56 (2.3e-03)           5.57 (1.8e-02)           3.57 (7.2e-02)           1.67 (2.8e-01)
+  run/P_ar1       5.37 (2.2e-03)           2.56 (1.6e-02)           1.01 (5.7e-02)           0.07 (1.2e-01)
+  run/P_key       5.44 (2.2e-03)           2.52 (1.7e-02)           0.86 (5.7e-02)           0.05 (1.2e-01)
+  run/P_prev      5.95 (2.2e-03)           3.02 (1.7e-02)           1.31 (6.0e-02)           0.10 (1.4e-01)
+  run/P_raw       8.63 (2.3e-03)           5.63 (1.8e-02)           3.65 (7.1e-02)           1.79 (2.7e-01)
+  run/R_cur       5.93 (2.2e-03)           2.98 (1.4e-02)           1.23 (4.9e-02)           0.07 (1.1e-01)
+  run/R_key       5.13 (2.2e-03)           2.21 (1.4e-02)           0.61 (4.5e-02)           0.01 (7.0e-02)
+  run/R_raw       8.87 (2.3e-03)           5.88 (1.8e-02)           3.88 (7.2e-02)           1.95 (2.8e-01)
+  whole exchange (P and R by their sizes), bits per value and ratio to 16, mean over the traced matrices:
+    direct (no prediction)     delta 1/128:  8.72 (  1.8x)   delta  1/16:  5.72 (  2.8x)   delta   1/4:  3.74 (  4.3x)   delta     1:  1.86 (  8.6x)
+    last frame                 delta 1/128:  5.95 (  2.7x)   delta  1/16:  3.02 (  5.3x)   delta   1/4:  1.30 ( 12.3x)   delta     1:  0.11 (147.8x)
+    last frame, 2nd order      delta 1/128:  5.51 (  2.9x)   delta  1/16:  2.67 (  6.0x)   delta   1/4:  1.08 ( 14.7x)   delta     1:  0.08 (206.5x)
+    last frame + key frame     delta 1/128:  5.32 (  3.0x)   delta  1/16:  2.40 (  6.7x)   delta   1/4:  0.76 ( 21.1x)   delta     1:  0.03 (498.0x)
+    consensus, direct          delta 1/128:  8.36 (  1.9x)   delta  1/16:  5.37 (  3.0x)   delta   1/4:  3.39 (  4.7x)   delta     1:  1.54 ( 10.4x)
+    consensus, last frame      delta 1/128:  5.85 (  2.7x)   delta  1/16:  2.92 (  5.5x)   delta   1/4:  1.21 ( 13.2x)   delta     1:  0.07 (236.3x)
+  split precision, P at delta 1/4 (7.2%) and R at delta 1 (<= 29%): bits per value of a whole exchange, ratio to 16
+    direct (no prediction)      2.91 (  5.5x)
+    last frame                  0.73 ( 21.8x)
+    last frame, 2nd order       0.52 ( 31.0x)
+    last frame + key frame      0.47 ( 34.2x)
+    consensus, direct           2.57 (  6.2x)
+    consensus, last frame       0.67 ( 23.9x)
+  other codings at the same total error (1.8% of the summed factor): bits, worst column's error, median column's error
+    run/P_raw   ent/sumcol 5.63 (1.9%, 1.8%) | ent/column 5.67 (2.7%, 1.9%) | ent/matrix 4.96 (23.2%, 4.5%) | fixed/column 9.69 (7.6%, 1.7%) | fixed/rowcol 7.35 (6.2%, 2.1%)
+    run/P_prev  ent/sumcol 2.96 (2.0%, 1.9%) | ent/column 3.30 (4.7%, 1.7%) | ent/matrix 2.72 (8.3%, 3.2%) | fixed/column 5.27 (6.3%, 1.7%) | fixed/rowcol 4.28 (5.6%, 1.7%)
+    run/R_raw   ent/sumcol 5.88 (1.9%, 1.8%) | ent/column 5.82 (2.9%, 2.0%) | ent/matrix 4.46 (47.5%, 30.0%) | fixed/column 8.08 (7.5%, 1.8%) | fixed/rowcol 7.01 (6.1%, 2.3%)
+    run/R_cur   ent/sumcol 2.61 (2.6%, 2.5%) | ent/column 2.99 (3.7%, 2.2%) | ent/matrix 2.67 (4.8%, 2.9%) | fixed/column 3.65 (4.3%, 2.3%) | fixed/rowcol 3.46 (4.1%, 2.5%)
+    bf16 on run/P_raw: error 1.51e-03 of the summed factor (before the all-reduce's own rounding)
+    bf16 on run/R_raw: error 1.44e-03 of the summed factor (before the all-reduce's own rounding)
+    bf16 on cons/P_raw: error 1.19e-03 of the summed factor (before the all-reduce's own rounding)
+    bf16 on cons/R_raw: error 1.19e-03 of the summed factor (before the all-reduce's own rounding)
+
+steps 225+ (before the averaging at 250)
+  target        delta 1/128: bits (error)   delta  1/16: bits (error)   delta   1/4: bits (error)   delta     1: bits (error)
+  cons/P_prev     7.44 (2.3e-03)           4.45 (1.8e-02)           2.50 (7.0e-02)           0.81 (2.5e-01)
+  cons/P_raw      8.78 (2.3e-03)           5.79 (1.8e-02)           3.80 (7.2e-02)           1.89 (2.8e-01)
+  cons/R_cur      7.30 (2.3e-03)           4.31 (1.8e-02)           2.37 (6.8e-02)           0.71 (2.1e-01)
+  cons/R_raw      8.93 (2.3e-03)           5.93 (1.8e-02)           3.94 (7.2e-02)           2.02 (2.9e-01)
+  run/P_ar1       7.55 (2.3e-03)           4.56 (1.8e-02)           2.60 (7.0e-02)           0.90 (2.5e-01)
+  run/P_key       6.45 (2.3e-03)           3.47 (1.8e-02)           1.61 (6.8e-02)           0.23 (1.9e-01)
+  run/P_prev      7.67 (2.3e-03)           4.68 (1.8e-02)           2.73 (7.0e-02)           1.02 (2.6e-01)
+  run/P_raw       9.85 (2.3e-03)           6.85 (1.8e-02)           4.86 (7.2e-02)           2.90 (2.8e-01)
+  run/R_cur       7.57 (2.3e-03)           4.57 (1.8e-02)           2.63 (6.8e-02)           0.91 (2.3e-01)
+  run/R_key       5.86 (2.3e-03)           2.89 (1.8e-02)           1.05 (6.4e-02)           0.03 (1.2e-01)
+  run/R_raw       9.94 (2.3e-03)           6.95 (1.8e-02)           4.95 (7.2e-02)           2.98 (2.9e-01)
+  whole exchange (P and R by their sizes), bits per value and ratio to 16, mean over the traced matrices:
+    direct (no prediction)     delta 1/128:  9.99 (  1.6x)   delta  1/16:  6.99 (  2.3x)   delta   1/4:  5.00 (  3.2x)   delta     1:  3.03 (  5.3x)
+    last frame                 delta 1/128:  7.78 (  2.1x)   delta  1/16:  4.79 (  3.3x)   delta   1/4:  2.83 (  5.6x)   delta     1:  1.11 ( 14.4x)
+    last frame, 2nd order      delta 1/128:  7.71 (  2.1x)   delta  1/16:  4.71 (  3.4x)   delta   1/4:  2.76 (  5.8x)   delta     1:  1.04 ( 15.4x)
+    last frame + key frame     delta 1/128:  6.26 (  2.6x)   delta  1/16:  3.28 (  4.9x)   delta   1/4:  1.44 ( 11.1x)   delta     1:  0.16 ( 97.3x)
+    consensus, direct          delta 1/128:  8.87 (  1.8x)   delta  1/16:  5.87 (  2.7x)   delta   1/4:  3.88 (  4.1x)   delta     1:  1.96 (  8.2x)
+    consensus, last frame      delta 1/128:  7.53 (  2.1x)   delta  1/16:  4.54 (  3.5x)   delta   1/4:  2.59 (  6.2x)   delta     1:  0.90 ( 17.8x)
+  split precision, P at delta 1/4 (7.2%) and R at delta 1 (<= 29%): bits per value of a whole exchange, ratio to 16
+    direct (no prediction)      4.15 (  3.9x)
+    last frame                  2.05 (  7.8x)
+    last frame, 2nd order       1.98 (  8.1x)
+    last frame + key frame      0.91 ( 17.5x)
+    consensus, direct           3.05 (  5.2x)
+    consensus, last frame       1.83 (  8.8x)
+  other codings at the same total error (1.8% of the summed factor): bits, worst column's error, median column's error
+    run/P_raw   ent/sumcol 6.85 (1.9%, 1.8%) | ent/column 7.27 (2.9%, 1.8%) | ent/matrix 7.03 (2.4%, 2.1%) | fixed/column 9.41 (8.9%, 1.8%) | fixed/rowcol 8.53 (5.5%, 1.9%)
+    run/P_prev  ent/sumcol 4.68 (1.9%, 1.8%) | ent/column 5.12 (3.1%, 1.7%) | ent/matrix 4.65 (2.7%, 2.2%) | fixed/column 7.27 (5.6%, 1.4%) | fixed/rowcol 6.21 (4.3%, 1.6%)
+    run/R_raw   ent/sumcol 6.95 (1.9%, 1.8%) | ent/column 7.58 (2.6%, 2.0%) | ent/matrix 7.48 (2.4%, 2.1%) | fixed/rowcol 8.98 (10.7%, 1.9%)
+    run/R_cur   ent/sumcol 4.56 (1.9%, 1.8%) | ent/column 5.34 (2.8%, 1.9%) | ent/matrix 5.32 (2.3%, 2.1%) | fixed/column 7.09 (7.2%, 1.9%) | fixed/rowcol 6.18 (4.2%, 1.9%)
+    bf16 on run/P_raw: error 4.18e-03 of the summed factor (before the all-reduce's own rounding)
+    bf16 on run/R_raw: error 4.88e-03 of the summed factor (before the all-reduce's own rounding)
+    bf16 on cons/P_raw: error 1.97e-03 of the summed factor (before the all-reduce's own rounding)
+    bf16 on cons/R_raw: error 2.20e-03 of the summed factor (before the all-reduce's own rounding)
+
+steps 251+ (after the averaging)
+  target        delta 1/128: bits (error)   delta  1/16: bits (error)   delta   1/4: bits (error)   delta     1: bits (error)
+  cons/P_prev     6.80 (2.3e-03)           3.81 (1.8e-02)           1.90 (6.9e-02)           0.32 (2.1e-01)
+  cons/P_raw      8.44 (2.3e-03)           5.44 (1.8e-02)           3.45 (7.2e-02)           1.57 (2.7e-01)
+  cons/R_cur      6.42 (2.3e-03)           3.43 (1.8e-02)           1.54 (6.6e-02)           0.07 (1.4e-01)
+  cons/R_raw      8.53 (2.3e-03)           5.53 (1.8e-02)           3.54 (7.2e-02)           1.64 (2.8e-01)
+  run/P_ar1       6.86 (2.3e-03)           3.87 (1.8e-02)           1.95 (6.9e-02)           0.37 (2.1e-01)
+  run/P_key       6.52 (2.3e-03)           3.54 (1.8e-02)           1.68 (6.8e-02)           0.26 (1.9e-01)
+  run/P_prev      6.81 (2.3e-03)           3.82 (1.8e-02)           1.90 (6.9e-02)           0.32 (2.1e-01)
+  run/P_raw       8.59 (2.3e-03)           5.59 (1.8e-02)           3.60 (7.2e-02)           1.70 (2.8e-01)
+  run/R_cur       6.43 (2.3e-03)           3.44 (1.8e-02)           1.55 (6.6e-02)           0.08 (1.5e-01)
+  run/R_key       5.86 (2.3e-03)           2.88 (1.8e-02)           1.05 (6.3e-02)           0.03 (1.1e-01)
+  run/R_raw       8.60 (2.3e-03)           5.60 (1.8e-02)           3.61 (7.2e-02)           1.70 (2.9e-01)
+  whole exchange (P and R by their sizes), bits per value and ratio to 16, mean over the traced matrices:
+    direct (no prediction)     delta 1/128:  8.55 (  1.9x)   delta  1/16:  5.55 (  2.9x)   delta   1/4:  3.56 (  4.5x)   delta     1:  1.66 (  9.6x)
+    last frame                 delta 1/128:  6.66 (  2.4x)   delta  1/16:  3.67 (  4.4x)   delta   1/4:  1.76 (  9.1x)   delta     1:  0.23 ( 68.4x)
+    last frame, 2nd order      delta 1/128:  6.69 (  2.4x)   delta  1/16:  3.70 (  4.3x)   delta   1/4:  1.79 (  8.9x)   delta     1:  0.26 ( 61.5x)
+    last frame + key frame     delta 1/128:  6.29 (  2.5x)   delta  1/16:  3.31 (  4.8x)   delta   1/4:  1.46 ( 11.0x)   delta     1:  0.17 ( 92.1x)
+    consensus, direct          delta 1/128:  8.43 (  1.9x)   delta  1/16:  5.44 (  2.9x)   delta   1/4:  3.45 (  4.6x)   delta     1:  1.56 ( 10.2x)
+    consensus, last frame      delta 1/128:  6.65 (  2.4x)   delta  1/16:  3.66 (  4.4x)   delta   1/4:  1.76 (  9.1x)   delta     1:  0.23 ( 69.5x)
+  split precision, P at delta 1/4 (7.2%) and R at delta 1 (<= 29%): bits per value of a whole exchange, ratio to 16
+    direct (no prediction)      2.75 (  5.8x)
+    last frame                  1.09 ( 14.6x)
+    last frame, 2nd order       1.12 ( 14.2x)
+    last frame + key frame      0.93 ( 17.2x)
+    consensus, direct           2.64 (  6.1x)
+    consensus, last frame       1.09 ( 14.7x)
+  other codings at the same total error (1.8% of the summed factor): bits, worst column's error, median column's error
+    run/P_raw   ent/sumcol 5.59 (1.9%, 1.8%) | ent/column 5.81 (3.0%, 1.6%) | ent/matrix 5.43 (3.9%, 2.7%) | fixed/column 8.65 (4.7%, 1.8%) | fixed/rowcol 7.37 (4.9%, 1.8%)
+    run/P_prev  ent/sumcol 3.81 (1.9%, 1.8%) | ent/column 4.47 (4.1%, 1.1%) | ent/matrix 3.74 (3.7%, 2.7%) | fixed/column 7.16 (5.6%, 1.0%) | fixed/rowcol 5.32 (5.5%, 1.5%)
+    run/R_raw   ent/sumcol 5.60 (1.9%, 1.8%) | ent/column 5.77 (3.4%, 1.7%) | ent/matrix 5.42 (3.1%, 2.6%) | fixed/column 8.59 (7.7%, 1.5%) | fixed/rowcol 7.70 (5.8%, 1.8%)
+    run/R_cur   ent/sumcol 3.43 (1.9%, 1.8%) | ent/column 3.32 (2.8%, 2.1%) | ent/matrix 3.28 (2.8%, 2.4%) | fixed/column 4.06 (3.0%, 2.0%) | fixed/rowcol 3.86 (2.9%, 2.1%)
+    bf16 on run/P_raw: error 1.55e-03 of the summed factor (before the all-reduce's own rounding)
+    bf16 on run/R_raw: error 1.39e-03 of the summed factor (before the all-reduce's own rounding)
+    bf16 on cons/P_raw: error 1.18e-03 of the summed factor (before the all-reduce's own rounding)
+    bf16 on cons/R_raw: error 1.18e-03 of the summed factor (before the all-reduce's own rounding)
+
+steps 450+
+  target        delta 1/128: bits (error)   delta  1/16: bits (error)   delta   1/4: bits (error)   delta     1: bits (error)
+  cons/P_prev     7.37 (2.3e-03)           4.38 (1.8e-02)           2.42 (7.1e-02)           0.65 (2.5e-01)
+  cons/P_raw      8.70 (2.3e-03)           5.70 (1.8e-02)           3.71 (7.2e-02)           1.80 (2.8e-01)
+  cons/R_cur      7.17 (2.3e-03)           4.17 (1.8e-02)           2.23 (7.0e-02)           0.50 (2.2e-01)
+  cons/R_raw      8.74 (2.3e-03)           5.74 (1.8e-02)           3.75 (7.2e-02)           1.83 (2.9e-01)
+  run/P_ar1       7.63 (2.3e-03)           4.63 (1.8e-02)           2.66 (7.2e-02)           0.88 (2.6e-01)
+  run/P_key       6.79 (2.3e-03)           3.80 (1.8e-02)           1.88 (7.0e-02)           0.29 (2.1e-01)
+  run/P_prev      7.73 (2.3e-03)           4.73 (1.8e-02)           2.76 (7.2e-02)           0.97 (2.6e-01)
+  run/P_raw       9.94 (2.3e-03)           6.95 (1.8e-02)           4.95 (7.2e-02)           2.97 (2.9e-01)
+  run/R_cur       7.63 (2.3e-03)           4.64 (1.8e-02)           2.67 (7.1e-02)           0.86 (2.4e-01)
+  run/R_key       6.38 (2.3e-03)           3.39 (1.8e-02)           1.51 (6.8e-02)           0.13 (1.6e-01)
+  run/R_raw       9.93 (2.3e-03)           6.94 (1.8e-02)           4.94 (7.2e-02)           2.96 (2.9e-01)
+  whole exchange (P and R by their sizes), bits per value and ratio to 16, mean over the traced matrices:
+    direct (no prediction)     delta 1/128: 10.04 (  1.6x)   delta  1/16:  7.04 (  2.3x)   delta   1/4:  5.04 (  3.2x)   delta     1:  3.07 (  5.2x)
+    last frame                 delta 1/128:  7.79 (  2.1x)   delta  1/16:  4.79 (  3.3x)   delta   1/4:  2.82 (  5.7x)   delta     1:  1.01 ( 15.8x)
+    last frame, 2nd order      delta 1/128:  7.72 (  2.1x)   delta  1/16:  4.72 (  3.4x)   delta   1/4:  2.75 (  5.8x)   delta     1:  0.96 ( 16.7x)
+    last frame + key frame     delta 1/128:  6.72 (  2.4x)   delta  1/16:  3.73 (  4.3x)   delta   1/4:  1.82 (  8.8x)   delta     1:  0.28 ( 58.2x)
+    consensus, direct          delta 1/128:  8.72 (  1.8x)   delta  1/16:  5.72 (  2.8x)   delta   1/4:  3.73 (  4.3x)   delta     1:  1.82 (  8.8x)
+    consensus, last frame      delta 1/128:  7.41 (  2.2x)   delta  1/16:  4.42 (  3.6x)   delta   1/4:  2.46 (  6.5x)   delta     1:  0.70 ( 23.0x)
+  split precision, P at delta 1/4 (7.2%) and R at delta 1 (<= 29%): bits per value of a whole exchange, ratio to 16
+    direct (no prediction)      4.20 (  3.8x)
+    last frame                  2.03 (  7.9x)
+    last frame, 2nd order       1.97 (  8.1x)
+    last frame + key frame      1.16 ( 13.8x)
+    consensus, direct           2.91 (  5.5x)
+    consensus, last frame       1.70 (  9.4x)
+  other codings at the same total error (1.8% of the summed factor): bits, worst column's error, median column's error
+    run/P_raw   ent/sumcol 6.95 (1.9%, 1.8%) | ent/column 7.15 (2.7%, 1.7%) | ent/matrix 6.95 (2.6%, 2.3%) | fixed/rowcol 8.53 (4.8%, 1.7%)
+    run/P_prev  ent/sumcol 4.73 (1.9%, 1.8%) | ent/column 4.93 (3.0%, 1.6%) | ent/matrix 4.62 (2.5%, 2.2%) | fixed/column 8.20 (7.5%, 1.1%) | fixed/rowcol 6.12 (3.7%, 1.7%)
+    run/R_raw   ent/sumcol 6.94 (1.9%, 1.8%) | ent/column 7.07 (2.8%, 1.9%) | ent/matrix 7.02 (2.4%, 2.1%) | fixed/column 9.61 (9.7%, 1.9%) | fixed/rowcol 8.17 (4.6%, 1.9%)
+    run/R_cur   ent/sumcol 4.64 (1.9%, 1.8%) | ent/column 4.77 (3.1%, 2.0%) | ent/matrix 4.75 (2.5%, 2.2%) | fixed/column 6.66 (6.5%, 1.8%) | fixed/rowcol 5.54 (3.9%, 2.2%)
+    bf16 on run/P_raw: error 3.87e-03 of the summed factor (before the all-reduce's own rounding)
+    bf16 on run/R_raw: error 3.49e-03 of the summed factor (before the all-reduce's own rounding)
+    bf16 on cons/P_raw: error 1.61e-03 of the summed factor (before the all-reduce's own rounding)
+    bf16 on cons/R_raw: error 1.54e-03 of the summed factor (before the all-reduce's own rounding)
+
+wrote analysis/2026-12-03-dion-codec/data/drift.csv, predictors.csv, rate.csv, layer_rate.csv

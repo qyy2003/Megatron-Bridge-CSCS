@@ -1,0 +1,121 @@
+segment,coding,delta,bits_per_value,ratio_to_16_bits
+steps 40+,direct (no prediction),1/128,8.717,1.84
+steps 40+,direct (no prediction),1/16,5.721,2.8
+steps 40+,direct (no prediction),1/4,3.739,4.28
+steps 40+,direct (no prediction),1,1.863,8.59
+steps 40+,last frame,1/128,5.954,2.69
+steps 40+,last frame,1/16,3.018,5.3
+steps 40+,last frame,1/4,1.301,12.3
+steps 40+,last frame,1,0.108,147.77
+steps 40+,"last frame, 2nd order",1/128,5.505,2.91
+steps 40+,"last frame, 2nd order",1/16,2.674,5.98
+steps 40+,"last frame, 2nd order",1/4,1.085,14.75
+steps 40+,"last frame, 2nd order",1,0.077,206.49
+steps 40+,last frame + key frame,1/128,5.315,3.01
+steps 40+,last frame + key frame,1/16,2.399,6.67
+steps 40+,last frame + key frame,1/4,0.759,21.09
+steps 40+,last frame + key frame,1,0.032,498.04
+steps 40+,"consensus, direct",1/128,8.362,1.91
+steps 40+,"consensus, direct",1/16,5.365,2.98
+steps 40+,"consensus, direct",1/4,3.386,4.73
+steps 40+,"consensus, direct",1,1.54,10.39
+steps 40+,"consensus, last frame",1/128,5.853,2.73
+steps 40+,"consensus, last frame",1/16,2.918,5.48
+steps 40+,"consensus, last frame",1/4,1.212,13.2
+steps 40+,"consensus, last frame",1,0.068,236.34
+steps 40+,direct (no prediction),"P 1/4, R 1",2.912,5.5
+steps 40+,last frame,"P 1/4, R 1",0.733,21.83
+steps 40+,"last frame, 2nd order","P 1/4, R 1",0.517,30.97
+steps 40+,last frame + key frame,"P 1/4, R 1",0.468,34.17
+steps 40+,"consensus, direct","P 1/4, R 1",2.574,6.22
+steps 40+,"consensus, last frame","P 1/4, R 1",0.669,23.92
+steps 225+ (before the averaging at 250),direct (no prediction),1/128,9.987,1.6
+steps 225+ (before the averaging at 250),direct (no prediction),1/16,6.992,2.29
+steps 225+ (before the averaging at 250),direct (no prediction),1/4,4.997,3.2
+steps 225+ (before the averaging at 250),direct (no prediction),1,3.033,5.28
+steps 225+ (before the averaging at 250),last frame,1/128,7.781,2.06
+steps 225+ (before the averaging at 250),last frame,1/16,4.788,3.34
+steps 225+ (before the averaging at 250),last frame,1/4,2.832,5.65
+steps 225+ (before the averaging at 250),last frame,1,1.111,14.4
+steps 225+ (before the averaging at 250),"last frame, 2nd order",1/128,7.708,2.08
+steps 225+ (before the averaging at 250),"last frame, 2nd order",1/16,4.715,3.39
+steps 225+ (before the averaging at 250),"last frame, 2nd order",1/4,2.76,5.8
+steps 225+ (before the averaging at 250),"last frame, 2nd order",1,1.042,15.36
+steps 225+ (before the averaging at 250),last frame + key frame,1/128,6.264,2.55
+steps 225+ (before the averaging at 250),last frame + key frame,1/16,3.284,4.87
+steps 225+ (before the averaging at 250),last frame + key frame,1/4,1.436,11.15
+steps 225+ (before the averaging at 250),last frame + key frame,1,0.164,97.28
+steps 225+ (before the averaging at 250),"consensus, direct",1/128,8.865,1.8
+steps 225+ (before the averaging at 250),"consensus, direct",1/16,5.868,2.73
+steps 225+ (before the averaging at 250),"consensus, direct",1/4,3.877,4.13
+steps 225+ (before the averaging at 250),"consensus, direct",1,1.963,8.15
+steps 225+ (before the averaging at 250),"consensus, last frame",1/128,7.535,2.12
+steps 225+ (before the averaging at 250),"consensus, last frame",1/16,4.542,3.52
+steps 225+ (before the averaging at 250),"consensus, last frame",1/4,2.594,6.17
+steps 225+ (before the averaging at 250),"consensus, last frame",1,0.899,17.8
+steps 225+ (before the averaging at 250),direct (no prediction),"P 1/4, R 1",4.149,3.86
+steps 225+ (before the averaging at 250),last frame,"P 1/4, R 1",2.047,7.82
+steps 225+ (before the averaging at 250),"last frame, 2nd order","P 1/4, R 1",1.975,8.1
+steps 225+ (before the averaging at 250),last frame + key frame,"P 1/4, R 1",0.914,17.51
+steps 225+ (before the averaging at 250),"consensus, direct","P 1/4, R 1",3.05,5.25
+steps 225+ (before the averaging at 250),"consensus, last frame","P 1/4, R 1",1.825,8.77
+steps 251+ (after the averaging),direct (no prediction),1/128,8.545,1.87
+steps 251+ (after the averaging),direct (no prediction),1/16,5.548,2.88
+steps 251+ (after the averaging),direct (no prediction),1/4,3.559,4.5
+steps 251+ (after the averaging),direct (no prediction),1,1.663,9.62
+steps 251+ (after the averaging),last frame,1/128,6.657,2.4
+steps 251+ (after the averaging),last frame,1/16,3.668,4.36
+steps 251+ (after the averaging),last frame,1/4,1.764,9.07
+steps 251+ (after the averaging),last frame,1,0.234,68.41
+steps 251+ (after the averaging),"last frame, 2nd order",1/128,6.691,2.39
+steps 251+ (after the averaging),"last frame, 2nd order",1/16,3.701,4.32
+steps 251+ (after the averaging),"last frame, 2nd order",1/4,1.794,8.92
+steps 251+ (after the averaging),"last frame, 2nd order",1,0.26,61.55
+steps 251+ (after the averaging),last frame + key frame,1/128,6.288,2.54
+steps 251+ (after the averaging),last frame + key frame,1/16,3.308,4.84
+steps 251+ (after the averaging),last frame + key frame,1/4,1.456,10.99
+steps 251+ (after the averaging),last frame + key frame,1,0.174,92.15
+steps 251+ (after the averaging),"consensus, direct",1/128,8.435,1.9
+steps 251+ (after the averaging),"consensus, direct",1/16,5.437,2.94
+steps 251+ (after the averaging),"consensus, direct",1/4,3.449,4.64
+steps 251+ (after the averaging),"consensus, direct",1,1.565,10.23
+steps 251+ (after the averaging),"consensus, last frame",1/128,6.65,2.41
+steps 251+ (after the averaging),"consensus, last frame",1/16,3.661,4.37
+steps 251+ (after the averaging),"consensus, last frame",1/4,1.758,9.1
+steps 251+ (after the averaging),"consensus, last frame",1,0.23,69.5
+steps 251+ (after the averaging),direct (no prediction),"P 1/4, R 1",2.745,5.83
+steps 251+ (after the averaging),last frame,"P 1/4, R 1",1.094,14.62
+steps 251+ (after the averaging),"last frame, 2nd order","P 1/4, R 1",1.123,14.24
+steps 251+ (after the averaging),last frame + key frame,"P 1/4, R 1",0.933,17.15
+steps 251+ (after the averaging),"consensus, direct","P 1/4, R 1",2.639,6.06
+steps 251+ (after the averaging),"consensus, last frame","P 1/4, R 1",1.09,14.68
+steps 450+,direct (no prediction),1/128,10.038,1.59
+steps 450+,direct (no prediction),1/16,7.042,2.27
+steps 450+,direct (no prediction),1/4,5.044,3.17
+steps 450+,direct (no prediction),1,3.067,5.22
+steps 450+,last frame,1/128,7.788,2.05
+steps 450+,last frame,1/16,4.792,3.34
+steps 450+,last frame,1/4,2.819,5.67
+steps 450+,last frame,1,1.015,15.77
+steps 450+,"last frame, 2nd order",1/128,7.719,2.07
+steps 450+,"last frame, 2nd order",1/16,4.723,3.39
+steps 450+,"last frame, 2nd order",1/4,2.753,5.81
+steps 450+,"last frame, 2nd order",1,0.958,16.71
+steps 450+,last frame + key frame,1/128,6.722,2.38
+steps 450+,last frame + key frame,1/16,3.733,4.29
+steps 450+,last frame + key frame,1/4,1.824,8.77
+steps 450+,last frame + key frame,1,0.275,58.18
+steps 450+,"consensus, direct",1/128,8.722,1.83
+steps 450+,"consensus, direct",1/16,5.724,2.8
+steps 450+,"consensus, direct",1/4,3.732,4.29
+steps 450+,"consensus, direct",1,1.818,8.8
+steps 450+,"consensus, last frame",1/128,7.412,2.16
+steps 450+,"consensus, last frame",1/16,4.416,3.62
+steps 450+,"consensus, last frame",1/4,2.456,6.51
+steps 450+,"consensus, last frame",1,0.697,22.97
+steps 450+,direct (no prediction),"P 1/4, R 1",4.197,3.81
+steps 450+,last frame,"P 1/4, R 1",2.033,7.87
+steps 450+,"last frame, 2nd order","P 1/4, R 1",1.966,8.14
+steps 450+,last frame + key frame,"P 1/4, R 1",1.159,13.81
+steps 450+,"consensus, direct","P 1/4, R 1",2.913,5.49
+steps 450+,"consensus, last frame","P 1/4, R 1",1.698,9.42

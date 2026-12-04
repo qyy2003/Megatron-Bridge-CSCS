@@ -1,0 +1,179 @@
+# Patch: Dion with quantized cross-instance factors (optional set "dion", after 0003-dion-trace;
+# launch.sh DION_QUANT, DION_QUANT_P, DION_QUANT_R, DION_QUANT_DITHER)
+#
+# Problem:   How far Dion's cross-instance traffic (B_i Q and B_i^T P, bf16 today) can be coded
+#            down depends on how much coding error the training tolerates (WORKLOG §14); the
+#            trace (0003) gives the bits for a given error, but nothing gives the loss for it.
+# What:      megatron/core/optimizer/dion.py: Dion(quant_delta_p=0, quant_delta_r=0,
+#            quant_dither=False) (defaults = the 0003 code path, bitwise): every instance rounds
+#            its own factor to steps of delta x the column's rms before the sum, optionally with
+#            a shared-seed uniform dither (seed from the step, the factor, the instance and the
+#            run's first position). That is the error of any coder with uniform steps of that
+#            size, whatever it predicts from. The summed factors stay the only input of the
+#            update, so the weights remain identical across instances.
+#            OptimizerConfig dion_quant_delta_p, dion_quant_delta_r, dion_quant_dither.
+# Porting:   Dion._step_bucket (the two places where B Q and B^T P are written to the
+#            communication buffers) of 0001; drop with it.
+#
+# Applied to: Megatron-LM a0f793d + muon-zero1 + dion/0001-0003
+diff --git a/megatron/core/optimizer/dion.py b/megatron/core/optimizer/dion.py
+--- a/megatron/core/optimizer/dion.py
++++ b/megatron/core/optimizer/dion.py
+@@ -83,6 +83,24 @@
+              matrix can be replayed offline, with any coding of the factors in the loop.
+ 
+ Tracing only reads; the update is bitwise the same with and without it.
++
++Quantized factors (experimental, patch dion/0004; off by default). To learn how much coding error
++of the cross-instance traffic the training tolerates, every instance can round its own factor
++before it is summed:
++
++    step_j = delta x rms of column j of the local factor       (one step per direction)
++    x_ij  ->  step_j (round(x_ij / step_j + u_ij) - u_ij)       u = 0, or with ``quant_dither`` a
++                                                                 shared-seed uniform dither in
++                                                                 [-1/2, 1/2) (the error is then
++                                                                 uniform, unbiased and independent
++                                                                 of the factor)
++
++with ``quant_delta_p`` for B_i Q and ``quant_delta_r`` for B_i^T P. The rms error is
++delta / sqrt(12) of the column's rms (with dither; without, at most that). This is what any coder
++with uniform steps of that size leaves, whatever it predicts the factor from: a predictor changes
++the bits, not the error. Every instance still uses only the summed (rounded) factors, so the
++weights stay identical across instances, and the error feedback keeps what the rounded step did
++not take. The trace holds the factors before rounding.
+ """
+ 
+ import logging
+@@ -198,6 +216,9 @@
+         q_seed: seed of the initial Q (per matrix: q_seed + its position on this rank).
+         sync_check_interval: every this many steps, compare a checksum of the parameters across
+             instances and log the largest difference (0 = off).
++        quant_delta_p, quant_delta_r: round this instance's B Q / B^T P to steps of delta x the
++            column's rms before they are summed (0 = off); quant_dither: with a shared-seed
++            uniform dither. See "Quantized factors" in the module docstring.
+         drain: share of the applied part P R^T removed from the buffer, in (0, 1]; None = 1 - mu
+             (Dion). See "Subspace turnover" in the module docstring.
+         random_fraction: share of the r columns of Q replaced by fresh random directions every
+@@ -224,6 +245,9 @@
+         sync_check_interval: int = 0,
+         drain: Optional[float] = None,
+         random_fraction: float = 0.0,
++        quant_delta_p: float = 0.0,
++        quant_delta_r: float = 0.0,
++        quant_dither: bool = False,
+     ) -> None:
+         if not 0.0 < rank_fraction <= 1.0:
+             raise ValueError(f"rank_fraction must be in (0, 1], got {rank_fraction}")
+@@ -235,6 +259,8 @@
+             raise ValueError(f"random_fraction must be in [0, 1), got {random_fraction}")
+         if comm_dtype not in _COMM_DTYPES:
+             raise ValueError(f"comm_dtype must be one of {sorted(_COMM_DTYPES)}, got {comm_dtype}")
++        if quant_delta_p < 0.0 or quant_delta_r < 0.0:
++            raise ValueError(f"quant_delta_p / quant_delta_r must be >= 0, got {quant_delta_p}, {quant_delta_r}")
+         dion_scale_factor(2, 1, scale_mode)  # validate
+         super().__init__(params, dict(lr=lr, mu=mu, weight_decay=weight_decay))
+         for group in self.param_groups:
+@@ -252,6 +278,9 @@
+         self.sync_check_interval = sync_check_interval
+         self.drain = drain
+         self.random_fraction = random_fraction
++        self.quant_delta_p = quant_delta_p
++        self.quant_delta_r = quant_delta_r
++        self.quant_dither = quant_dither
+         self.inter_group = inter_instance_group
+         self.num_instances = 1
+         if inter_instance_group is not None:
+@@ -323,6 +352,24 @@
+                 f"optimizer instances (signature here {sig.tolist()}, max {hi.tolist()}, min {lo.tolist()})"
+             )
+ 
++    def _quantize(self, x: torch.Tensor, delta: float, which: int, first: int) -> torch.Tensor:
++        """Round the factors x (k x a x r) of a run to steps of delta x column rms (module docstring).
++
++        ``which`` (0: B Q, 1: B^T P) and ``first`` (the run's first position) seed the dither with
++        the step count and the instance, so that it differs between instances and is reproducible.
++        """
++        step = delta * x.square().mean(dim=1, keepdim=True).sqrt()
++        scaled = x / step.clamp(min=1e-30)
++        if self.quant_dither:
++            gen = torch.Generator(device=x.device)
++            gen.manual_seed(self.q_seed + 7_000_003 * (self._num_steps + 1) + 15_485_863 * which
++                            + 104_729 * self._instance_id + first)
++            u = torch.rand(x.shape, device=x.device, dtype=x.dtype, generator=gen) - 0.5
++            out = (torch.round(scaled + u) - u) * step
++        else:
++            out = torch.round(scaled) * step
++        return torch.where(step > 0, out, x)
++
+     def _set_peer_id(self) -> None:
+         """Peer id = smallest global rank among this rank's peers; instance id = position among them."""
+         rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
+@@ -453,7 +500,9 @@
+             if with_grad:
+                 torch._foreach_add_([st["M"][i] for i, _ in with_grad], [g for _, g in with_grad])
+             view = p_flat[offset : offset + k * m * r].view(k, m, r)
+-            if self.comm_dtype == torch.float32:
++            if self.quant_delta_p > 0.0:
++                view.copy_(self._quantize(torch.bmm(st["M"], st["Q"]), self.quant_delta_p, 0, run[0][0]))
++            elif self.comm_dtype == torch.float32:
+                 torch.bmm(st["M"], st["Q"], out=view)
+             else:
+                 view.copy_(torch.bmm(st["M"], st["Q"]))
+@@ -478,11 +527,13 @@
+ 
+         # 2) orthonormalize P; 3) R = B^T P
+         offset, p_orth, r_views = 0, [], []
+-        for st, view, (k, m, n, r) in zip(storages, p_views, dims):
++        for run, st, view, (k, m, n, r) in zip(bucket, storages, p_views, dims):
+             p_k = orthonormalize(view.float())
+             p_orth.append(p_k)
+             r_view = r_flat[offset : offset + k * n * r].view(k, n, r)
+-            if self.comm_dtype == torch.float32:
++            if self.quant_delta_r > 0.0:
++                r_view.copy_(self._quantize(torch.bmm(st["M"].mT, p_k), self.quant_delta_r, 1, run[0][0]))
++            elif self.comm_dtype == torch.float32:
+                 torch.bmm(st["M"].mT, p_k, out=r_view)
+             else:
+                 r_view.copy_(torch.bmm(st["M"].mT, p_k))
+@@ -603,6 +654,8 @@
+             "random_fraction": self.random_fraction, "scale_mode": self.scale_mode,
+             "extra_scale_factor": self.extra_scale_factor, "epsilon": self.epsilon, "q_seed": self.q_seed,
+             "comm_dtype": str(self.comm_dtype).replace("torch.", ""), "buffers": _TRACE["buffers"],
++            "quant_delta_p": self.quant_delta_p, "quant_delta_r": self.quant_delta_r,
++            "quant_dither": self.quant_dither,
+         }
+         path = os.path.join(directory, f"step{_TRACE['step']:06d}_rank{rank:03d}_opt{self._uid}.pt")
+         torch.save({"meta": meta, "matrices": recs}, path + ".tmp")
+diff --git a/megatron/core/optimizer/emerging_optimizers.py b/megatron/core/optimizer/emerging_optimizers.py
+--- a/megatron/core/optimizer/emerging_optimizers.py
++++ b/megatron/core/optimizer/emerging_optimizers.py
+@@ -482,6 +482,9 @@
+         sync_check_interval=config.dion_sync_check_interval,
+         drain=config.dion_drain,
+         random_fraction=config.dion_random_fraction,
++        quant_delta_p=config.dion_quant_delta_p,
++        quant_delta_r=config.dion_quant_delta_r,
++        quant_dither=config.dion_quant_dither,
+     )
+ 
+ 
+diff --git a/megatron/core/optimizer/optimizer_config.py b/megatron/core/optimizer/optimizer_config.py
+--- a/megatron/core/optimizer/optimizer_config.py
++++ b/megatron/core/optimizer/optimizer_config.py
+@@ -318,6 +318,16 @@
+     dion_random_fraction: float = 0.0
+     """Share of the Dion rank spent on fresh random directions every step, in [0, 1)."""
+ 
++    dion_quant_delta_p: float = 0.0
++    """Round every instance's Dion factor B Q to steps of this x the column's rms before it is
++    summed across instances (0 = off): emulates a coder of the cross-instance traffic."""
++
++    dion_quant_delta_r: float = 0.0
++    """The same for the factor B^T P."""
++
++    dion_quant_dither: bool = False
++    """Round the Dion factors with a shared-seed uniform dither (unbiased, signal-independent error)."""
++
+     # Lion.
+     lion_beta1: float = 0.95
+     """First beta coefficient for Lion optimizer (used in sign update). Defaults to 0.95."""

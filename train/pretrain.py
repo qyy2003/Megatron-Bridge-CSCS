@@ -57,6 +57,10 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
     parser.add_argument("--dion-diag-interval", type=int, default=0,
                         help="Every N steps log Dion's subspace diagnostics (patch dion/0002) to W&B and "
                              "dion_diag.jsonl next to --train-time-log (0 = off).")
+    parser.add_argument("--dion-trace", default="",
+                        help="Windows 'first:steps[,first:steps...]' of training iterations in which Dion "
+                             "writes its trace of single matrices (patch dion/0003) to --dion-trace-dir.")
+    parser.add_argument("--dion-trace-dir", default="", help="Directory of the Dion trace files.")
     parser.add_argument("--dry-run", action="store_true", help="Resolve and print the config, then exit.")
     args, rest = parser.parse_known_args(argv)
     overrides = []
@@ -554,7 +558,8 @@ class DionDiagCallback:
     multiple of ``interval`` (they sum Dion's buffer across optimizer instances, so all ranks must
     agree). ``on_train_step_end`` gathers the per-shape sums of all ranks; the last rank (W&B) logs
     the means over matrices as ``dion/<metric>/<m>x<n>`` and ``dion/<metric>/all`` (overlap_1,
-    overlap_k, served, top_r, served_over_top_r; definitions in dion.py), appends them to ``path``
+    overlap_k, served, top_r, served_over_top_r, and with patch dion/0003 the cancellation ratios
+    cancel_p, cancel_r, cancel_b; definitions in dion.py), appends them to ``path``
     and prints one line. Every instance holds the same values, so each matrix counts once per
     instance, which leaves the means unchanged.
     """
@@ -586,15 +591,20 @@ class DionDiagCallback:
         sums: dict[str, list[float]] = {}
         for stats in gathered:
             for key, v in (stats or {}).items():
-                acc = sums.setdefault(key, [0.0] * 6)
+                acc = sums.setdefault(key, [0.0] * len(v))
                 for i, x in enumerate(v):
                     acc[i] += x
         if not sums:
             logger.warning("dion diagnostics step %d: no Dion matrices reported", step)
             return
-        sums["all"] = [sum(v[i] for v in sums.values()) for i in range(6)]
+        fields = min(len(v) for v in sums.values())
+        sums["all"] = [sum(v[i] for v in sums.values()) for i in range(fields)]
         metrics: dict[str, float] = {}
-        for key, (n, ov1, ovk, nk, served, top) in sums.items():
+        for key, v in sums.items():
+            n, ov1, ovk, nk, served, top = v[:6]
+            if n and len(v) >= 9:  # patch dion/0003
+                for name, x in zip(("cancel_p", "cancel_r", "cancel_b"), v[6:9]):
+                    metrics[f"dion/{name}/{key}"] = x / n
             if n:
                 metrics[f"dion/overlap_1/{key}"] = ov1 / n
                 metrics[f"dion/served/{key}"] = served / n
@@ -602,10 +612,12 @@ class DionDiagCallback:
                 metrics[f"dion/served_over_top_r/{key}"] = served / top if top else 0.0
             if nk:
                 metrics[f"dion/overlap_k/{key}"] = ovk / nk
-        logger.info("dion diagnostics step %d (%d matrix-instances): overlap_1 %.4f overlap_k %s served %.4f top_r %.4f",
+        logger.info("dion diagnostics step %d (%d matrix-instances): overlap_1 %.4f overlap_k %s served %.4f top_r %.4f%s",
                     step, sums["all"][0], metrics["dion/overlap_1/all"],
                     f"{metrics['dion/overlap_k/all']:.4f}" if "dion/overlap_k/all" in metrics else "n/a",
-                    metrics["dion/served/all"], metrics["dion/top_r/all"])
+                    metrics["dion/served/all"], metrics["dion/top_r/all"],
+                    " cancel p/r/b %.3f/%.3f/%.3f" % tuple(metrics[f"dion/cancel_{c}/all"] for c in "prb")
+                    if "dion/cancel_p/all" in metrics else "")
         if self.path is not None:
             with open(self.path, "a") as f:
                 f.write(json.dumps({"iter": step, **{k: round(v, 6) for k, v in metrics.items()},
@@ -613,6 +625,44 @@ class DionDiagCallback:
         wb = context.state.wandb_logger
         if wb is not None:
             wb.log(metrics, step=step)
+
+
+class DionTraceCallback:
+    """Dion's trace of single matrices (optional patch set dion, 0003) in windows of iterations.
+
+    ``windows`` is ``first:steps[,first:steps...]`` in training iterations (1-based, as logged).
+    In a window Dion writes one file per traced rank and step to ``directory``; the first step of
+    a window also holds the momentum and Q, from which the window can be replayed offline. Every
+    rank requests the trace; Dion writes it on the ranks it selects (dion.request_trace).
+    """
+
+    def __init__(self, windows: str, directory: str) -> None:
+        from megatron.core.optimizer import dion
+
+        self.dion = dion
+        self.directory = directory
+        self.windows = []
+        for part in windows.split(","):
+            first, steps = (int(x) for x in part.split(":"))
+            if first < 1 or steps < 1:
+                raise SystemExit(f"--dion-trace: bad window {part!r} (first:steps, both >= 1)")
+            self.windows.append((first, first + steps))
+
+    def on_train_step_start(self, context) -> None:
+        step = context.state.train_state.step + 1
+        window = next((w for w in self.windows if w[0] <= step < w[1]), None)
+        if window is None:
+            self.dion.request_trace(None)
+            return
+        if step == window[0]:
+            import torch.distributed as dist
+
+            if dist.get_rank() == 0:
+                logger.info("dion trace: iterations %d-%d -> %s", window[0], window[1] - 1, self.directory)
+        self.dion.request_trace(self.directory, step=step, buffers=step == window[0])
+
+    def on_train_end(self, context) -> None:
+        self.dion.request_trace(None)
 
 
 class FinalEvalSwitch:
@@ -756,6 +806,12 @@ def main(argv: list[str] | None = None) -> None:
                                 str(Path(args.train_time_log).with_name("dion_diag.jsonl")) if args.train_time_log else None)
         callbacks.register("on_train_step_start", diag.on_train_step_start)
         callbacks.register("on_train_step_end", diag.on_train_step_end)
+    if args.dion_trace:
+        if not args.dion_trace_dir:
+            raise SystemExit("--dion-trace needs --dion-trace-dir")
+        trace = DionTraceCallback(args.dion_trace, args.dion_trace_dir)
+        callbacks.register("on_train_step_start", trace.on_train_step_start)
+        callbacks.register("on_train_end", trace.on_train_end)
     if args.batch_step_marker and cfg.train.step_batch_size_schedule:
         if not (cfg.checkpoint.save and cfg.checkpoint.load):
             raise SystemExit("--batch-step-marker needs checkpoint.save and checkpoint.load (the restart resumes)")

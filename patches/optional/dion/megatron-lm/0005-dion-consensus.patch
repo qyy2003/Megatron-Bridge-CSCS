@@ -1,0 +1,194 @@
+# Patch: Dion consensus on the exchanged subspaces (optional set "dion", after
+# 0004-dion-quantized-factors; launch.sh DION_CONSENSUS)
+#
+# Problem:   The optimizer instances' momenta drift apart without bound (every instance subtracts
+#            the same error-feedback term, so M_i - M_j = sum_t (g_i,t - g_j,t)). Measured on
+#            Qwen3.5-0.8B, 2 instances, no averaging (WORKLOG §14): sum_i |B_i Q| / |sum_i B_i Q|
+#            = 1.05 at step 50, 1.35 at 100, 2.3 at 175. Each instance then sends a factor that is
+#            mostly its own drift, which cancels in the sum: rounding and coding errors of the
+#            factors grow by that ratio, and until now only the averaging at checkpoints reset it.
+# What:      megatron/core/optimizer/dion.py: Dion(consensus=0.0) (default = the 0004 code path,
+#            bitwise). With consensus = c every instance removes the share c of its deviation
+#            from the mean momentum on span(Q) and span(P) of the step, which it knows from the
+#            two sums it just received: M_i -= c [P E_i^T + (1 - P P^T) F_i Q^+], F_i = own B_i Q
+#            - sum / N, E_i = own B_i^T P - sum / N (own factors as sent). No extra traffic; the
+#            deviations sum to zero, so the summed momentum and the update are unchanged. Q^+ is
+#            regularized (consensus_ridge, default 0.1 of the mean eigenvalue of Q^T Q): with an
+#            exact inverse the rounding noise of the factors is amplified where Q is nearly
+#            rank-deficient (first smoke, job 5525192: attention matrices drifted more, not less).
+#            OptimizerConfig dion_consensus, dion_consensus_ridge.
+# Porting:   Dion._step_bucket (after the error-feedback line, before Q is replaced) of 0001;
+#            drop with it.
+#
+# Applied to: Megatron-LM a0f793d + muon-zero1 + dion/0001-0004
+diff --git a/megatron/core/optimizer/dion.py b/megatron/core/optimizer/dion.py
+--- a/megatron/core/optimizer/dion.py
++++ b/megatron/core/optimizer/dion.py
+@@ -84,6 +84,30 @@
+ 
+ Tracing only reads; the update is bitwise the same with and without it.
+ 
++Consensus on the exchanged subspaces (experimental, patch dion/0005; off by default). The
++instances' momenta drift apart: M_i - M_j = sum_t (g_i,t - g_j,t) is never decayed, because every
++instance subtracts the same (1 - mu) P R^T / N. Measured on Qwen3.5-0.8B (WORKLOG §14):
++cancel_p 1.05 at step 50, 1.35 at 100, 2.3 at 175 without averaging. But after the two exchanges of
++a step every instance knows the mean of the momenta on span(Q) and on span(P), and so its own
++deviation from the mean there:
++
++    F_i = B_i Q - (sum_j B_j Q) / N          E_i = B_i^T P - (sum_j B_j^T P) / N
++
++With ``consensus`` = c in (0, 1] it removes the share c of that deviation from its momentum,
++
++    M_i = B_i - c [P E_i^T + (1 - P P^T) F_i Q^+] - (1 - mu) P R^T / N,     Q^+ = (Q^T Q + ridge)^-1 Q^T
++
++at no extra traffic. The columns of Q have unit length but are not orthogonal, and where the buffer
++has a rank below r (attention matrices early in training) they are nearly dependent. An exact
++inverse then multiplies the rounding noise of F_i by up to 1 / (smallest singular value of Q): in
++the first training smoke the buffers of those matrices drifted more with the rule than without
++(sum_i |B_i| / |sum_i B_i| 2.55 vs 1.00). ``consensus_ridge`` (relative to the mean eigenvalue 1 of
++Q^T Q) bounds that gain by 1 / (2 sqrt(ridge)) and removes the share l / (l + ridge) of the
++deviation along a direction with eigenvalue l; any ridge keeps the sum over the instances at zero. The deviations sum to zero over the instances, so sum_i M_i, and with it P, Q
++and the weights, are unchanged: only how the momentum is split between the instances changes.
++Each instance uses its own factor as it was sent (rounded), so that the sum stays zero up to the
++rounding of the summed factor.
++
+ Quantized factors (experimental, patch dion/0004; off by default). To learn how much coding error
+ of the cross-instance traffic the training tolerates, every instance can round its own factor
+ before it is summed:
+@@ -216,6 +240,10 @@
+         q_seed: seed of the initial Q (per matrix: q_seed + its position on this rank).
+         sync_check_interval: every this many steps, compare a checksum of the parameters across
+             instances and log the largest difference (0 = off).
++        consensus: share of this instance's deviation from the mean momentum, on the subspaces
++            exchanged in the step, that is removed from its momentum (0 = off; no extra traffic,
++            the update is unchanged); consensus_ridge: regularization of Q^+ in it. See
++            "Consensus" in the module docstring.
+         quant_delta_p, quant_delta_r: round this instance's B Q / B^T P to steps of delta x the
+             column's rms before they are summed (0 = off); quant_dither: with a shared-seed
+             uniform dither. See "Quantized factors" in the module docstring.
+@@ -248,6 +276,8 @@
+         quant_delta_p: float = 0.0,
+         quant_delta_r: float = 0.0,
+         quant_dither: bool = False,
++        consensus: float = 0.0,
++        consensus_ridge: float = 0.1,
+     ) -> None:
+         if not 0.0 < rank_fraction <= 1.0:
+             raise ValueError(f"rank_fraction must be in (0, 1], got {rank_fraction}")
+@@ -259,6 +289,10 @@
+             raise ValueError(f"random_fraction must be in [0, 1), got {random_fraction}")
+         if comm_dtype not in _COMM_DTYPES:
+             raise ValueError(f"comm_dtype must be one of {sorted(_COMM_DTYPES)}, got {comm_dtype}")
++        if not 0.0 <= consensus <= 1.0:
++            raise ValueError(f"consensus must be in [0, 1], got {consensus}")
++        if consensus_ridge <= 0.0:
++            raise ValueError(f"consensus_ridge must be > 0, got {consensus_ridge}")
+         if quant_delta_p < 0.0 or quant_delta_r < 0.0:
+             raise ValueError(f"quant_delta_p / quant_delta_r must be >= 0, got {quant_delta_p}, {quant_delta_r}")
+         dion_scale_factor(2, 1, scale_mode)  # validate
+@@ -281,6 +315,8 @@
+         self.quant_delta_p = quant_delta_p
+         self.quant_delta_r = quant_delta_r
+         self.quant_dither = quant_dither
++        self.consensus = consensus
++        self.consensus_ridge = consensus_ridge
+         self.inter_group = inter_instance_group
+         self.num_instances = 1
+         if inter_instance_group is not None:
+@@ -370,6 +406,29 @@
+             out = torch.round(scaled) * step
+         return torch.where(step > 0, out, x)
+ 
++    def _consensus(self, st, p_k, p_view, r_view, p_own, r_own, p_flat, r_flat, share: float) -> None:
++        """Remove this instance's deviation from the mean momentum on span(P) and span(Q) of this
++        step from its momentum (module docstring). ``p_view`` / ``r_view`` are the run's summed
++        factors inside ``p_flat`` / ``r_flat``; ``p_own`` / ``r_own`` the factors this instance sent."""
++        def own(view, flat, mine):  # the run's slice of this instance's own factors
++            start = view.storage_offset() - flat.storage_offset()
++            return mine[start : start + view.numel()].view(view.shape).float()
++
++        n = self.num_instances
++        f = own(p_view, p_flat, p_own) - p_view.float() / n      # (B_i - mean) Q      k x m x r
++        e = own(r_view, r_flat, r_own) - r_view.float() / n      # (B_i - mean)^T P    k x n x r
++        q = st["Q"]
++        gram = (q.mT @ q).double()
++        eye = torch.eye(gram.shape[-1], dtype=gram.dtype, device=gram.device)
++        chol, info = torch.linalg.cholesky_ex(gram + self.consensus_ridge * eye)
++        ok = (info == 0)[:, None, None]
++        chol = torch.where(ok, chol, eye)
++        w = torch.cholesky_solve(q.mT.double(), chol).mT.float()  # Q (Q^T Q + ridge)^-1, k x n x r
++        w = torch.where(ok, w, torch.zeros_like(w))                # singular Gram: left part only
++        f = f - p_k @ (p_k.mT @ f)                                 # (1 - P P^T) F
++        st["M"].baddbmm_(p_k, e.mT, alpha=-share)
++        st["M"].baddbmm_(f, w.mT, alpha=-share)
++
+     def _set_peer_id(self) -> None:
+         """Peer id = smallest global rank among this rank's peers; instance id = position among them."""
+         rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
+@@ -516,6 +575,8 @@
+         if diag:
+             local = torch.cat([_fro(v) for v in p_views])
+             self._all_reduce(local)
++        consensus = self.consensus if self.inter_group is not None else 0.0
++        p_own = p_flat.clone() if consensus > 0.0 else None   # this instance's factors as sent
+         self._all_reduce(p_flat)
+         if diag:
+             total = torch.cat([_fro(v) for v in p_views])
+@@ -545,6 +606,7 @@
+         if diag:
+             local = torch.cat([_fro(v) for v in r_views])
+             self._all_reduce(local)
++        r_own = r_flat.clone() if consensus > 0.0 else None
+         self._all_reduce(r_flat)
+         if diag:
+             total = torch.cat([_fro(v) for v in r_views])
+@@ -572,6 +634,8 @@
+             first += k
+             drain = self.drain if self.drain is not None else 1.0 - group["mu"]
+             st["M"].baddbmm_(p_k, r_k.mT, alpha=-drain / self.num_instances)
++            if consensus > 0.0:  # before Q is replaced: the deviations are those on this step's Q
++                self._consensus(st, p_k, p_views[j], r_view, p_own, r_own, p_flat, r_flat, consensus)
+             norms = r_k.norm(dim=1, keepdim=True)
+             # A zero column (e.g. an expert without tokens in its first steps) keeps its old Q
+             # column; a zero Q column would stay zero for good.
+@@ -655,7 +719,8 @@
+             "extra_scale_factor": self.extra_scale_factor, "epsilon": self.epsilon, "q_seed": self.q_seed,
+             "comm_dtype": str(self.comm_dtype).replace("torch.", ""), "buffers": _TRACE["buffers"],
+             "quant_delta_p": self.quant_delta_p, "quant_delta_r": self.quant_delta_r,
+-            "quant_dither": self.quant_dither,
++            "quant_dither": self.quant_dither, "consensus": self.consensus,
++            "consensus_ridge": self.consensus_ridge,
+         }
+         path = os.path.join(directory, f"step{_TRACE['step']:06d}_rank{rank:03d}_opt{self._uid}.pt")
+         torch.save({"meta": meta, "matrices": recs}, path + ".tmp")
+diff --git a/megatron/core/optimizer/emerging_optimizers.py b/megatron/core/optimizer/emerging_optimizers.py
+--- a/megatron/core/optimizer/emerging_optimizers.py
++++ b/megatron/core/optimizer/emerging_optimizers.py
+@@ -485,6 +485,8 @@
+         quant_delta_p=config.dion_quant_delta_p,
+         quant_delta_r=config.dion_quant_delta_r,
+         quant_dither=config.dion_quant_dither,
++        consensus=config.dion_consensus,
++        consensus_ridge=config.dion_consensus_ridge,
+     )
+ 
+ 
+diff --git a/megatron/core/optimizer/optimizer_config.py b/megatron/core/optimizer/optimizer_config.py
+--- a/megatron/core/optimizer/optimizer_config.py
++++ b/megatron/core/optimizer/optimizer_config.py
+@@ -328,6 +328,15 @@
+     dion_quant_dither: bool = False
+     """Round the Dion factors with a shared-seed uniform dither (unbiased, signal-independent error)."""
+ 
++    dion_consensus: float = 0.0
++    """Share in [0, 1] of every optimizer instance's deviation from the mean Dion momentum, on the
++    subspaces exchanged in the step, that is removed from its momentum each step (0 = off). No
++    extra traffic; the update is unchanged; keeps the instances' momenta from drifting apart."""
++
++    dion_consensus_ridge: float = 0.1
++    """Regularization of the pseudo-inverse of Q in the Dion consensus (relative to the mean
++    eigenvalue of Q^T Q): bounds how much rounding noise of the factors it puts into the momenta."""
++
+     # Lion.
+     lion_beta1: float = 0.95
+     """First beta coefficient for Lion optimizer (used in sign update). Defaults to 0.95."""
