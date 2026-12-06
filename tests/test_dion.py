@@ -24,7 +24,11 @@
    from the unquantized run in proportion to delta;
 9. consensus on the exchanged subspaces (patch dion/0005): the weights and the summed momentum
    are those of the default rule, the instances' factors stop drifting apart (cancellation
-   ratios of B Q and B^T P stay near 1), also with bf16 and quantized factors.
+   ratios of B Q and B^T P stay near 1), also with bf16 and quantized factors;
+10. predictive coding (patch dion/0006): without rounding bitwise the default; with rounding the
+    instances stay bitwise identical, the prediction leaves less than the factor, the symbols
+    need fewer bits than without prediction; also with the consensus rule and across an
+    averaging of the momenta.
 """
 
 import glob
@@ -334,7 +338,7 @@ def main():
 
     # 7. trace and cancellation diagnostics (patch dion/0003)
     tdir = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"dion-trace-test-{os.environ.get('SLURM_JOB_ID', 'x')}")
-    check("diagnostics: 9 sums per shape", all(len(v) == 9 for v in stats.values()))
+    check("diagnostics: 14 sums per shape", all(len(v) == 14 for v in stats.values()))
     n_all = sum(v[0] for v in stats.values())
     cancel = [sum(v[i] for v in stats.values()) / n_all for i in (6, 7, 8)]
     lowest = min(v[i] / v[0] for v in stats.values() for i in (6, 7, 8))
@@ -454,9 +458,11 @@ def main():
           f"(rel. difference to the unquantized run: delta 1/16 {moved[0]:.2e}, delta 1 {moved[1]:.2e}, delta 1 no dither {moved[2]:.2e})")
 
     # 9. consensus on the exchanged subspaces (patch dion/0005)
-    def drift_run(n_steps, grad_fn=None, **kw):
-        """Shared gradient + each instance's own noise; returns weights, summed momenta, cancel p/r/b per step."""
+    def drift_run(n_steps, grad_fn=None, average_at=None, **kw):
+        """Shared gradient + each instance's own noise; returns weights, summed momenta, cancel p/r/b per step.
+        ``drift_run.coded``: per step [bits_p, bits_r, rho_p, rho_r] of rounded factors (patch dion/0006)."""
         grad_fn = grad_fn or shared_plus_own
+        drift_run.coded = []
         xs = [torch.nn.Parameter(x.clone()) for x in xs0]
         opt = Dion(xs, lr=LR, mu=MU, weight_decay=WD, rank_fraction=frac, inter_instance_group=pair, **kw)
         request_diagnostics(True)
@@ -468,6 +474,10 @@ def main():
             st = pop_diagnostics()
             n_st = sum(v[0] for v in st.values())
             ratios.append([sum(v[i] for v in st.values()) / n_st for i in (6, 7, 8)])
+            n_coded = sum(v[13] for v in st.values())
+            drift_run.coded.append([sum(v[i] for v in st.values()) / n_coded for i in (9, 10, 11, 12)] if n_coded else None)
+            if average_at is not None and t == average_at:
+                opt.average_momentum_across_instances()
         request_diagnostics(False)
         sums = []
         for x in xs:
@@ -522,6 +532,44 @@ def main():
     _, _, c_l6 = drift_run(60, low_rank, consensus=1.0, consensus_ridge=1e-6, **quant)
     if rank == 0:
         print(f"[INFO] the same with ridge 1e-6 (the first version of the rule): cancel p/r/b {c_l6[59][0]:.3f}/{c_l6[59][1]:.3f}/{c_l6[59][2]:.3f}", flush=True)
+
+    # 10. predictive coding (patch dion/0006)
+    w_p0, _, _ = drift_run(60, comm_dtype="fp32", predict=True)
+    check("predict without rounding is bitwise the default", all(torch.equal(a, b) for a, b in zip(w_p0, w_ref)))
+    fine = dict(quant_delta_p=1 / 4096, quant_delta_r=1 / 4096, quant_dither=True, comm_dtype="fp32")
+    w_pf, _, _ = drift_run(60, predict=True, **fine)
+    w_df, _, _ = drift_run(60, **fine)
+    check("predict, fine steps: identical across instances, close to the unrounded run",
+          bitwise_across(w_pf, pair) and max_rel(w_pf, w_ref) < 5e-2,
+          f"(rel. difference to the unrounded run: with prediction {max_rel(w_pf, w_ref):.1e}, without {max_rel(w_df, w_ref):.1e})")
+    coarse = dict(quant_delta_p=0.25, quant_delta_r=0.25, quant_dither=True, comm_dtype="fp32")
+    w_dc, _, _ = drift_run(60, **coarse)
+    direct = drift_run.coded[59]
+    w_pc, _, _ = drift_run(60, predict=True, **coarse)
+    coded = drift_run.coded[59]
+    check("predict, delta 1/4: identical across instances; the prediction leaves less than the factor",
+          bitwise_across(w_pc, pair) and coded[2] < 0.9 and coded[3] < 0.9 and abs(direct[2] - 1) < 1e-9,
+          f"(share left at step 60: B Q {coded[2]:.3f}, B^T P {coded[3]:.3f})")
+    check("predict, delta 1/4: fewer bits than rounding the factor itself",
+          coded[0] < direct[0] - 0.05 and coded[1] < direct[1] - 0.05,
+          f"(bits per value B Q / B^T P: with prediction {coded[0]:.2f} / {coded[1]:.2f}, without {direct[0]:.2f} / {direct[1]:.2f}; "
+          f"rel. difference of the weights to the unrounded run {max_rel(w_pc, w_ref):.2e} / {max_rel(w_dc, w_ref):.2e})")
+    w_pcc, _, c_pcc = drift_run(60, predict=True, consensus=1.0, **coarse)
+    coded_c = drift_run.coded[59]
+    check("predict + consensus, delta 1/4: identical across instances, factors together, prediction works",
+          bitwise_across(w_pcc, pair) and all(torch.isfinite(x).all() for x in w_pcc) and c_pcc[59][0] < 1.05
+          and coded_c[2] < 0.9 and coded_c[3] < 0.9,
+          f"(cancel_p {c_pcc[59][0]:.3f}; share left {coded_c[2]:.3f} / {coded_c[3]:.3f}; bits {coded_c[0]:.2f} / {coded_c[1]:.2f})")
+    w_pa, _, _ = drift_run(60, average_at=29, predict=True, consensus=1.0, **coarse)
+    after = drift_run.coded[30]
+    check("predict across an averaging of the momenta: identical across instances, the mean frame predicts",
+          bitwise_across(w_pa, pair) and all(torch.isfinite(x).all() for x in w_pa) and after[2] < 0.9 and after[3] < 0.9,
+          f"(share left in the step after the averaging: {after[2]:.3f} / {after[3]:.3f}; one step before: "
+          f"{drift_run.coded[29][2]:.3f} / {drift_run.coded[29][3]:.3f})")
+    w_pl, _, _ = drift_run(60, low_rank, predict=True, consensus=1.0, **coarse)
+    check("predict + consensus on rank-deficient buffers: finite, identical across instances",
+          bitwise_across(w_pl, pair) and all(torch.isfinite(x).all() for x in w_pl),
+          f"(share left {drift_run.coded[59][2]:.3f} / {drift_run.coded[59][3]:.3f}; bits {drift_run.coded[59][0]:.2f} / {drift_run.coded[59][1]:.2f})")
 
     # TF32 (the training default in this container): deviation from the fp64 reference
     torch.backends.cuda.matmul.allow_tf32 = True

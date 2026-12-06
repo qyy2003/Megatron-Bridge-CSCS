@@ -29,6 +29,9 @@ RUNS = [
     ("P: δ 1/4, R: δ 1", "x2-quantP0.25R1-gdp2-max500-codec", 5525008, 0.25, 1.0, 100),
     ("consensus (fp32 sums)", "fp32comm-x2-cons1-gdp2-max500-codec", 5525423, 0.0, 0.0, 250),
     ("consensus + δ 1/4 (fp32 sums)", "fp32comm-x2-quant0.25-cons1-gdp2-max500-codec", 5525424, 0.25, 0.25, 250),
+    ("coder: P 7.2%, R 7.2%", "fp32comm-x2-quant0.25-pred-cons1-gdp2-max500-codec", 5533173, 0.25, 0.25, 250),
+    ("coder: P 7.2%, R 14%", "fp32comm-x2-quantP0.25R0.5-pred-cons1-gdp2-max500-codec", 5533174, 0.25, 0.5, 250),
+    ("C′ with model seed 4321", "x2-gdp2-max500-seed4321", 5533175, 0.0, 0.0, 100),
 ]
 STEPS = (50, 100, 200, 300, 400, 500)
 ITER_RE = re.compile(r"iteration +(\d+)/ +\d+ \|.*?elapsed time per iteration \(ms\): ([0-9.]+).*?"
@@ -74,7 +77,8 @@ for label, mid, job, dp, dr, avg in RUNS:
         for line in open(diag):
             d = json.loads(line)
             rec = {"run": label, "step": d["iter"]}
-            for key in ("overlap_1", "overlap_k", "served", "top_r", "cancel_p", "cancel_r", "cancel_b"):
+            for key in ("overlap_1", "overlap_k", "served", "top_r", "cancel_p", "cancel_r", "cancel_b",
+                        "bits", "bits_p", "bits_r"):
                 if f"dion/{key}/all" in d:
                     rec[key] = d[f"dion/{key}/all"]
             diag_rows.append(rec)

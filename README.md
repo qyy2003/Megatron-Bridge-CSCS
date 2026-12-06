@@ -155,7 +155,7 @@ OPTIMIZER=muon-zero1 GLOBAL_DP=2 MAX_STEPS=500 WALLTIME=04:00:00 MAX_RESUBMITS=0
   `DION_DIAG=N` (every N steps: overlap of the applied subspace with the previous step / N steps
   earlier, share of the buffer seen, best rank-r share; W&B `dion/*`, `<run>/logs/dion_diag.jsonl`).
   Neither drain nor random directions helped (analysis/2026-11-21-dion-turnover).
-  Coding of the cross-datacenter factors (WORKLOG §14, analysis/2026-12-03-dion-codec):
+  Coding of the cross-datacenter factors (WORKLOG §14, §14b, analysis/2026-12-03-dion-codec):
   `DION_TRACE=first:steps,...` (patch `dion/0003`: in these windows of iterations write the gradients
   and both datacenters' factors of single matrices to `$MBCSCS_CAP/traces/<run>`, ~0.5 GB per step at
   0.8B, for offline study with `analysis/2026-12-03-dion-codec/scripts/trace_codec.py`; `DION_DIAG` also
@@ -165,10 +165,15 @@ OPTIMIZER=muon-zero1 GLOBAL_DP=2 MAX_STEPS=500 WALLTIME=04:00:00 MAX_RESUBMITS=0
   coder, not its bits), `DION_CONSENSUS=c` (patch `dion/0005`: every datacenter removes the share c of
   its deviation from the mean momentum on the subspaces just exchanged; no traffic, same update; keeps
   the momenta from drifting apart, which they do by a factor 3.3 in 250 steps otherwise; use it with
-  `DION_COMM_DTYPE=fp32`; verified at 0.8B: ratio ≤ 1.02, same loss).
+  `DION_COMM_DTYPE=fp32`; verified at 0.8B: ratio ≤ 1.02, same loss), `DION_PREDICT=1` (patch
+  `dion/0006`, needs `DION_QUANT*`: each datacenter rounds the difference to a prediction from the last
+  step's decoded factors instead of the factor itself; `DION_DIAG` then logs the entropy of the symbols
+  `dion/bits`, `bits_p`, `bits_r` and the share of the factor the prediction leaves `dion/rho_{p,r}`;
+  an emulation, no bit stream; measured at 0.8B with `DION_QUANT=0.25 DION_CONSENSUS=1
+  DION_COMM_DTYPE=fp32`: 2.6 bits per value instead of 16 at the baseline's loss).
   Measured at 8 nodes: 3.0×/4.8× fewer
   cross-datacenter bytes per GPU (stage 0/1) at r=1/4 and faster steps than Muon (WORKLOG.md);
-  unit tests: `SNAP=<snapshot> sbatch tests/run_dion_tests.sbatch` (54 checks).
+  unit tests: `SNAP=<snapshot> sbatch tests/run_dion_tests.sbatch` (61 checks).
 - `MUON_SPECTRAL=polar|power:<p>|top:<f>` (with `OPTIMIZER=muon|muon-zero1`, patch set `muon-spectral`): Muon's update
   from an exact SVD with reweighted singular values, rescaled to Muon's update RMS (all equal, s**p, or only the top
   fraction), to test which singular directions matter (WORKLOG §8).

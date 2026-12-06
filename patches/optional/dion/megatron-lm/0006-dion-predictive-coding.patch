@@ -1,0 +1,375 @@
+# Patch: Dion predictive coding of the cross-instance factors, bits measured in the run (optional
+# set "dion", after 0005-dion-consensus; launch.sh DION_PREDICT)
+#
+# Problem:   The trace study (WORKLOG §14) says that the factors B_i Q and B_i^T P can be sent with
+#            ~1-2 bits per value at a rounding error the loss does not see, if the difference to
+#            a prediction from the last step is rounded and entropy-coded. Those bits were
+#            measured offline, with predictions from exact earlier factors; the training runs
+#            rounded the factors directly. Nothing ran prediction and rounding together.
+# What:      megatron/core/optimizer/dion.py: Dion(predict=False) (default = the 0005 code path,
+#            bitwise). With predict every instance sends prediction + rounded difference for both
+#            factors (steps of quant_delta x the column rms of the prediction, same dither as
+#            0004), where the prediction uses only the last step's decoded factors, the shared
+#            P, Q and sums, this step's decoded B_i Q (for B_i^T P), and what the error feedback
+#            and the consensus rule took out of the momentum; after an averaging of the momenta
+#            the last frame is the mean of the factors. On diagnostic steps the diagnostic sums
+#            get, per shape, the entropy of the rounded symbols (bits per value, per matrix) and
+#            the share of the factor the prediction left, also for rounding without prediction.
+#            The regularized pseudo-inverse of Q is shared with the consensus rule (_ridge_w).
+#            OptimizerConfig dion_predict.
+# Porting:   Dion._step_bucket (where B Q and B^T P are written to the communication buffers,
+#            and after the error feedback) and Dion._quantize of 0004; drop with them.
+#
+# Applied to: Megatron-LM a0f793d + muon-zero1 + dion/0001-0005
+diff --git a/megatron/core/optimizer/dion.py b/megatron/core/optimizer/dion.py
+--- a/megatron/core/optimizer/dion.py
++++ b/megatron/core/optimizer/dion.py
+@@ -108,6 +108,26 @@
+ Each instance uses its own factor as it was sent (rounded), so that the sum stays zero up to the
+ rounding of the summed factor.
+ 
++Predictive coding of the factors (experimental, patch dion/0006; off by default). With
++``predict`` every instance rounds, instead of its factor, the difference between the factor and a
++prediction that any receiver can compute, and sends prediction + rounded difference:
++
++    B_i Q_t    ~  P' (R_i'^T Q_t) + (1 - P' P'^T) P_i' C  -  what was taken out of M_i after the
++                  last step, applied to Q_t          (' = last step, as decoded; C = Q'^+ Q_t)
++    B_i^T P_t  ~  Q^+T (P_i^T P_t)  inside span(Q_t), from this step's decoded P_i, and
++                  (R_i' - ...) P'^T P_t  outside it
++
++(WORKLOG §14: on a trace these left 3-13% of P and 1-3% of R.) The step of a column is
++``quant_delta`` x the rms of the prediction's column, so the error of the decoded factor is that
++of rounding the factor itself with ``quant_delta`` (or smaller, where the step exceeds the
++difference). Predictions use only decoded factors and shared quantities, so the instances stay
++identical. After the momenta were averaged the last frame is the mean of the instances' factors.
++On diagnostic steps the entropy of the rounded symbols (bits per value, per matrix; what an ideal
++entropy coder needs) and the share of the factor that the prediction left are added to the
++diagnostic sums, also for rounding without prediction:
++
++    [..., sum bits_p, sum bits_r, sum rho_p, sum rho_r, coded matrices]
++
+ Quantized factors (experimental, patch dion/0004; off by default). To learn how much coding error
+ of the cross-instance traffic the training tolerates, every instance can round its own factor
+ before it is summed:
+@@ -142,9 +162,11 @@
+ # Subspace diagnostics. Every rank must request the same steps: the diagnostics sum the buffer
+ # across instances. Stats per matrix shape "<m>x<n>":
+ # [matrices, sum overlap_1, sum overlap_k, matrices with overlap_k, sum served, sum top_r,
+-#  sum cancel_p, sum cancel_r, sum cancel_b].
++#  sum cancel_p, sum cancel_r, sum cancel_b, sum bits_p, sum bits_r, sum rho_p, sum rho_r,
++#  matrices with rounded factors].
+ _DIAG: Dict[str, object] = {"on": False, "stats": {}}
+-_DIAG_FIELDS = 9
++_DIAG_FIELDS = 14
++_SYMBOLS = 255   # symbols beyond +-_SYMBOLS share the outermost bins of the entropy estimate
+ 
+ # Trace of single matrices (module docstring). Requested per step by the training script.
+ _TRACE: Dict[str, object] = {"dir": None, "step": 0, "buffers": False, "per_run": 1, "peers": (0, 2)}
+@@ -244,6 +266,8 @@
+             exchanged in the step, that is removed from its momentum (0 = off; no extra traffic,
+             the update is unchanged); consensus_ridge: regularization of Q^+ in it. See
+             "Consensus" in the module docstring.
++        predict: round the difference to a prediction from the last step instead of the factor
++            itself. See "Predictive coding" in the module docstring.
+         quant_delta_p, quant_delta_r: round this instance's B Q / B^T P to steps of delta x the
+             column's rms before they are summed (0 = off); quant_dither: with a shared-seed
+             uniform dither. See "Quantized factors" in the module docstring.
+@@ -278,6 +302,7 @@
+         quant_dither: bool = False,
+         consensus: float = 0.0,
+         consensus_ridge: float = 0.1,
++        predict: bool = False,
+     ) -> None:
+         if not 0.0 < rank_fraction <= 1.0:
+             raise ValueError(f"rank_fraction must be in (0, 1], got {rank_fraction}")
+@@ -317,6 +342,7 @@
+         self.quant_dither = quant_dither
+         self.consensus = consensus
+         self.consensus_ridge = consensus_ridge
++        self.predict = predict
+         self.inter_group = inter_instance_group
+         self.num_instances = 1
+         if inter_instance_group is not None:
+@@ -394,19 +420,88 @@
+         ``which`` (0: B Q, 1: B^T P) and ``first`` (the run's first position) seed the dither with
+         the step count and the instance, so that it differs between instances and is reproducible.
+         """
+-        step = delta * x.square().mean(dim=1, keepdim=True).sqrt()
+-        scaled = x / step.clamp(min=1e-30)
++        return self._code(x, None, delta, which, first, None)
++
++    def _code(self, x, pred, delta: float, which: int, first: int, stats: Optional[list]) -> torch.Tensor:
++        """The factors x (k x a x r) of a run as a receiver decodes them: ``pred`` + the difference
++        rounded to steps of delta x the column rms of ``pred`` (of x itself without a prediction,
++        or where the prediction's column is empty). With ``stats`` (a list), appends per matrix
++        the entropy of the symbols in bits per value and |x - pred|^2 / |x|^2."""
++        own = delta * x.square().mean(dim=1, keepdim=True).sqrt()
++        if pred is None:
++            step, res = own, x
++        else:
++            step = delta * pred.square().mean(dim=1, keepdim=True).sqrt()
++            step = torch.where(step > 0, step, own)
++            res = x - pred
++        scaled = res / step.clamp(min=1e-30)
+         if self.quant_dither:
+             gen = torch.Generator(device=x.device)
+             gen.manual_seed(self.q_seed + 7_000_003 * (self._num_steps + 1) + 15_485_863 * which
+                             + 104_729 * self._instance_id + first)
+             u = torch.rand(x.shape, device=x.device, dtype=x.dtype, generator=gen) - 0.5
+-            out = (torch.round(scaled + u) - u) * step
++            sym = torch.round(scaled + u)
++            out = (sym - u) * step
+         else:
+-            out = torch.round(scaled) * step
++            sym = torch.round(scaled)
++            out = sym * step
++        if pred is not None:
++            out = out + pred
++        if stats is not None:
++            k = x.shape[0]
++            width = 2 * _SYMBOLS + 1
++            idx = sym.clamp(-_SYMBOLS, _SYMBOLS).long() + _SYMBOLS
++            idx = idx + width * torch.arange(k, device=x.device)[:, None, None]
++            counts = torch.bincount(idx.flatten(), minlength=k * width).view(k, width).double()
++            prob = counts / counts.sum(dim=1, keepdim=True)
++            bits = -(prob * torch.log2(prob.clamp(min=1e-300))).sum(dim=1)
++            x_sq = x.double().square().sum(dim=(1, 2))
++            rho = res.double().square().sum(dim=(1, 2)) / x_sq.clamp(min=1e-300)
++            stats.append((bits, torch.where(x_sq > 0, rho, torch.ones_like(rho))))
+         return torch.where(step > 0, out, x)
+ 
+-    def _consensus(self, st, p_k, p_view, r_view, p_own, r_own, p_flat, r_flat, share: float) -> None:
++    def _ridge_w(self, q: torch.Tensor) -> torch.Tensor:
++        """Q (Q^T Q + ridge)^-1 (k x n x r): the regularized pseudo-inverse of Q, transposed. Zero
++        where the factorization fails."""
++        gram = (q.mT @ q).double()
++        eye = torch.eye(gram.shape[-1], dtype=gram.dtype, device=gram.device)
++        chol, info = torch.linalg.cholesky_ex(gram + self.consensus_ridge * eye)
++        ok = (info == 0)[:, None, None]
++        chol = torch.where(ok, chol, eye)
++        w = torch.cholesky_solve(q.mT.double(), chol).mT.float()
++        return torch.where(ok, w, torch.zeros_like(w))
++
++    def _predict_p(self, st: dict, drain: float, share: float) -> Optional[torch.Tensor]:
++        """What a receiver expects this instance's B Q to be (module docstring); None without a
++        last frame."""
++        c = st["code"]
++        if c is None:
++            return None
++        n, q, pp = self.num_instances, st["Q"], c["pp"]
++        own_p, own_r = (c["ps"] / n, c["rs"] / n) if c["avg"] else (c["p"], c["r"])
++        cm = c["w"].mT @ q                                   # C: Q_t in the last Q's columns
++        old = own_p @ cm
++        pred = pp @ (own_r.mT @ q) + old - pp @ (pp.mT @ old) - (drain / n) * (pp @ (c["rs"].mT @ q))
++        if share > 0.0 and c["e"] is not None and not c["avg"]:
++            pred = pred - share * (pp @ (c["e"].mT @ q) + c["f"] @ cm)
++        return pred
++
++    def _predict_r(self, st: dict, p_dec: torch.Tensor, p_k: torch.Tensor, w: torch.Tensor, drain: float,
++                   share: float) -> torch.Tensor:
++        """What a receiver expects this instance's B^T P to be, given this step's decoded B Q."""
++        cur = w @ (p_dec.mT @ p_k)                           # B_i on span(Q_t)
++        c = st["code"]
++        if c is None:
++            return cur
++        n = self.num_instances
++        d = c["pp"].mT @ p_k
++        own_r = c["rs"] / n if c["avg"] else c["r"]
++        if share > 0.0 and c["e"] is not None and not c["avg"]:
++            own_r = own_r - share * c["e"]
++        old = (own_r - (drain / n) * c["rs"]) @ d
++        return cur + old - w @ (st["Q"].mT @ old)
++
++    def _consensus(self, st, p_k, p_view, r_view, p_own, r_own, p_flat, r_flat, share: float, w=None):
+         """Remove this instance's deviation from the mean momentum on span(P) and span(Q) of this
+         step from its momentum (module docstring). ``p_view`` / ``r_view`` are the run's summed
+         factors inside ``p_flat`` / ``r_flat``; ``p_own`` / ``r_own`` the factors this instance sent."""
+@@ -417,17 +512,12 @@
+         n = self.num_instances
+         f = own(p_view, p_flat, p_own) - p_view.float() / n      # (B_i - mean) Q      k x m x r
+         e = own(r_view, r_flat, r_own) - r_view.float() / n      # (B_i - mean)^T P    k x n x r
+-        q = st["Q"]
+-        gram = (q.mT @ q).double()
+-        eye = torch.eye(gram.shape[-1], dtype=gram.dtype, device=gram.device)
+-        chol, info = torch.linalg.cholesky_ex(gram + self.consensus_ridge * eye)
+-        ok = (info == 0)[:, None, None]
+-        chol = torch.where(ok, chol, eye)
+-        w = torch.cholesky_solve(q.mT.double(), chol).mT.float()  # Q (Q^T Q + ridge)^-1, k x n x r
+-        w = torch.where(ok, w, torch.zeros_like(w))                # singular Gram: left part only
++        if w is None:
++            w = self._ridge_w(st["Q"])                             # Q (Q^T Q + ridge)^-1, k x n x r
+         f = f - p_k @ (p_k.mT @ f)                                 # (1 - P P^T) F
+         st["M"].baddbmm_(p_k, e.mT, alpha=-share)
+         st["M"].baddbmm_(f, w.mT, alpha=-share)
++        return e, f
+ 
+     def _set_peer_id(self) -> None:
+         """Peer id = smallest global rank among this rank's peers; instance id = position among them."""
+@@ -482,7 +572,7 @@
+                 gen.manual_seed(self.q_seed + index)
+                 q[i] = torch.randn(n, r, device=p.device, dtype=torch.float32, generator=gen)
+             q /= q.norm(dim=1, keepdim=True)
+-            st = {"M": None, "Q": q}
++            st = {"M": None, "Q": q, "code": None}
+             self._runs[key] = st
+             for i, p in enumerate(params):
+                 self._q[p] = q[i]
+@@ -500,6 +590,7 @@
+                     stack[i].copy_(old)
+                 self.state[p]["momentum_buffer"] = stack[i]
+             st["M"] = stack
++            st["code"] = None   # the last frame belongs to the momenta that were just replaced
+         return st
+ 
+     # ------------------------------------------------------------------ step
+@@ -551,6 +642,14 @@
+                 omega = torch.randn(k, n, r_rand, device=device, dtype=torch.float32, generator=gen)
+                 st["Q"][:, :, r - r_rand :] = omega / omega.norm(dim=1, keepdim=True)
+         recs = [self._trace_begin(run, st) for run, st in zip(bucket, storages)] if trace is not None else None
++        consensus = self.consensus if self.inter_group is not None else 0.0
++        drains = [self.drain if self.drain is not None else 1.0 - run[0][3]["mu"] for run in bucket]
++        # coder: this step's decoded own factors, Q (Q^T Q + ridge)^-1, and on diagnostic steps
++        # the entropy of the symbols and the share of the factor the prediction left
++        own_p, own_r = [None] * len(bucket), [None] * len(bucket)
++        w_now = [self._ridge_w(st["Q"]) if self.predict else None for st in storages]
++        stats_p = [] if diag and self.quant_delta_p > 0.0 else None
++        stats_r = [] if diag and self.quant_delta_r > 0.0 else None
+ 
+         # 1) B = M + G (in place in M), P = B Q
+         offset, p_views = 0, []
+@@ -560,7 +659,13 @@
+                 torch._foreach_add_([st["M"][i] for i, _ in with_grad], [g for _, g in with_grad])
+             view = p_flat[offset : offset + k * m * r].view(k, m, r)
+             if self.quant_delta_p > 0.0:
+-                view.copy_(self._quantize(torch.bmm(st["M"], st["Q"]), self.quant_delta_p, 0, run[0][0]))
++                pred = self._predict_p(st, drains[j], consensus) if self.predict else None
++                dec = self._code(torch.bmm(st["M"], st["Q"]), pred, self.quant_delta_p, 0, run[0][0], stats_p)
++                view.copy_(dec)
++                own_p[j] = dec
++            elif self.predict:
++                own_p[j] = torch.bmm(st["M"], st["Q"])
++                view.copy_(own_p[j])
+             elif self.comm_dtype == torch.float32:
+                 torch.bmm(st["M"], st["Q"], out=view)
+             else:
+@@ -575,7 +680,6 @@
+         if diag:
+             local = torch.cat([_fro(v) for v in p_views])
+             self._all_reduce(local)
+-        consensus = self.consensus if self.inter_group is not None else 0.0
+         p_own = p_flat.clone() if consensus > 0.0 else None   # this instance's factors as sent
+         self._all_reduce(p_flat)
+         if diag:
+@@ -588,12 +692,18 @@
+ 
+         # 2) orthonormalize P; 3) R = B^T P
+         offset, p_orth, r_views = 0, [], []
+-        for run, st, view, (k, m, n, r) in zip(bucket, storages, p_views, dims):
++        for j, (run, st, view, (k, m, n, r)) in enumerate(zip(bucket, storages, p_views, dims)):
+             p_k = orthonormalize(view.float())
+             p_orth.append(p_k)
+             r_view = r_flat[offset : offset + k * n * r].view(k, n, r)
+             if self.quant_delta_r > 0.0:
+-                r_view.copy_(self._quantize(torch.bmm(st["M"].mT, p_k), self.quant_delta_r, 1, run[0][0]))
++                pred = self._predict_r(st, own_p[j], p_k, w_now[j], drains[j], consensus) if self.predict else None
++                dec = self._code(torch.bmm(st["M"].mT, p_k), pred, self.quant_delta_r, 1, run[0][0], stats_r)
++                r_view.copy_(dec)
++                own_r[j] = dec
++            elif self.predict:
++                own_r[j] = torch.bmm(st["M"].mT, p_k)
++                r_view.copy_(own_r[j])
+             elif self.comm_dtype == torch.float32:
+                 torch.bmm(st["M"].mT, p_k, out=r_view)
+             else:
+@@ -629,13 +739,22 @@
+             group = run[0][3]
+             r_k = r_view.float()
+             if diag:  # before the error feedback: st["M"] still holds this instance's B_i
++                coded = None
++                if stats_p is not None or stats_r is not None:
++                    blank = (torch.zeros(k, dtype=torch.float64, device=device), torch.ones(k, dtype=torch.float64, device=device))
++                    coded = (stats_p[j] if stats_p is not None else blank) + (stats_r[j] if stats_r is not None else blank)
+                 self._diagnose(st, q_prev[j], r_k, (k, m, n, r),
+-                               cancel_p[first : first + k], cancel_r[first : first + k])
++                               cancel_p[first : first + k], cancel_r[first : first + k], coded)
+             first += k
+-            drain = self.drain if self.drain is not None else 1.0 - group["mu"]
++            drain = drains[j]
+             st["M"].baddbmm_(p_k, r_k.mT, alpha=-drain / self.num_instances)
++            dev_e = dev_f = None
+             if consensus > 0.0:  # before Q is replaced: the deviations are those on this step's Q
+-                self._consensus(st, p_k, p_views[j], r_view, p_own, r_own, p_flat, r_flat, consensus)
++                dev_e, dev_f = self._consensus(st, p_k, p_views[j], r_view, p_own, r_own, p_flat, r_flat,
++                                               consensus, w_now[j])
++            if self.predict:  # the last frame of the next step's predictions
++                st["code"] = {"p": own_p[j], "r": own_r[j], "pp": p_k, "w": w_now[j], "avg": False,
++                              "ps": p_views[j].float().clone(), "rs": r_k.clone(), "e": dev_e, "f": dev_f}
+             norms = r_k.norm(dim=1, keepdim=True)
+             # A zero column (e.g. an expert without tokens in its first steps) keeps its old Q
+             # column; a zero Q column would stay zero for good.
+@@ -652,7 +771,7 @@
+                 torch._foreach_add_(params[start : start + per], list(delta.unbind(0)), alpha=alpha)
+ 
+     def _diagnose(self, st: dict, q_prev: torch.Tensor, r_k: torch.Tensor, dims,
+-                  cancel_p: torch.Tensor, cancel_r: torch.Tensor) -> None:
++                  cancel_p: torch.Tensor, cancel_r: torch.Tensor, coded=None) -> None:
+         """Subspace diagnostics of one run (module docstring). st["M"] holds this instance's B_i;
+         r_k is the summed R = B^T P; q_prev the Q applied in the previous step; cancel_p and
+         cancel_r the run's cancellation ratios of the two factors."""
+@@ -692,6 +811,12 @@
+         stats[6] += float(cancel_p.sum())
+         stats[7] += float(cancel_r.sum())
+         stats[8] += float(cancel_b.sum())
++        if coded is not None:  # (bits_p, rho_p, bits_r, rho_r), each per matrix
++            stats[9] += float(coded[0].sum())
++            stats[10] += float(coded[2].sum())
++            stats[11] += float(coded[1].sum())
++            stats[12] += float(coded[3].sum())
++            stats[13] += k
+ 
+     # ------------------------------------------------------------------ trace
+     def _trace_begin(self, run, st: dict) -> List[dict]:
+@@ -720,7 +845,7 @@
+             "comm_dtype": str(self.comm_dtype).replace("torch.", ""), "buffers": _TRACE["buffers"],
+             "quant_delta_p": self.quant_delta_p, "quant_delta_r": self.quant_delta_r,
+             "quant_dither": self.quant_dither, "consensus": self.consensus,
+-            "consensus_ridge": self.consensus_ridge,
++            "consensus_ridge": self.consensus_ridge, "predict": self.predict,
+         }
+         path = os.path.join(directory, f"step{_TRACE['step']:06d}_rank{rank:03d}_opt{self._uid}.pt")
+         torch.save({"meta": meta, "matrices": recs}, path + ".tmp")
+@@ -738,6 +863,9 @@
+             if state and "momentum_buffer" in state:
+                 self._all_reduce(state["momentum_buffer"])
+                 state["momentum_buffer"].div_(self.num_instances)
++        for st in self._runs.values():  # the coder's last frame is now the mean of the factors
++            if st.get("code") is not None:
++                st["code"]["avg"] = True
+ 
+     @torch.no_grad()
+     def check_instances_in_sync(self) -> float:
+diff --git a/megatron/core/optimizer/emerging_optimizers.py b/megatron/core/optimizer/emerging_optimizers.py
+--- a/megatron/core/optimizer/emerging_optimizers.py
++++ b/megatron/core/optimizer/emerging_optimizers.py
+@@ -487,6 +487,7 @@
+         quant_dither=config.dion_quant_dither,
+         consensus=config.dion_consensus,
+         consensus_ridge=config.dion_consensus_ridge,
++        predict=config.dion_predict,
+     )
+ 
+ 
+diff --git a/megatron/core/optimizer/optimizer_config.py b/megatron/core/optimizer/optimizer_config.py
+--- a/megatron/core/optimizer/optimizer_config.py
++++ b/megatron/core/optimizer/optimizer_config.py
+@@ -333,6 +333,10 @@
+     subspaces exchanged in the step, that is removed from its momentum each step (0 = off). No
+     extra traffic; the update is unchanged; keeps the instances' momenta from drifting apart."""
+ 
++    dion_predict: bool = False
++    """Round the difference between each Dion factor and a prediction from the last step instead
++    of the factor itself (with dion_quant_delta_*): emulates a predictive coder of the traffic."""
++
+     dion_consensus_ridge: float = 0.1
+     """Regularization of the pseudo-inverse of Q in the Dion consensus (relative to the mean
+     eigenvalue of Q^T Q): bounds how much rounding noise of the factors it puts into the momenta."""

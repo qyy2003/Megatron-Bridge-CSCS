@@ -1,9 +1,9 @@
-"""Figures of the Dion traffic-coding study (WORKLOG §14) from the CSVs in data/.
+"""Figures of the Dion traffic-coding study (WORKLOG §14, §14b) from the CSVs in data/.
 
     <venv with matplotlib>/bin/python make_figures.py     # e.g. $MBCSCS_IOPS/venv-plots (not on the login node's python)
 
 Reads data/{runs,diag_runs,drift,layer_rate_full,loss_curves}.csv (collect_runs.py, summarize.py)
-and writes figures/{loss_vs_error,bits_vs_error,drift,loss_traces}.png.
+and writes figures/{loss_vs_error,bits_vs_error,drift,loss_traces,coder_in_loop}.png.
 
 In loss_traces the four rounding levels are an ordered scale and use one hue, light to dark
 (steps 250, 400, 550, 700 of the reference blue ramp).
@@ -55,12 +55,12 @@ def num(x):
 runs = read("runs.csv")
 if runs:
     base = next(r for r in runs if r["run"].startswith("C′"))
-    both = sorted((r for r in runs if r["delta_p"] == r["delta_r"] and r["steps_between_averagings"] == "100"),
-                  key=lambda r: num(r["delta_p"]))
-    p_only = [r for r in runs if num(r["delta_p"]) > num(r["delta_r"])]
-    r_only = [r for r in runs if num(r["delta_r"]) > num(r["delta_p"])]
-    rerun = next((r for r in runs if r["run"].startswith("trace")), None)
-    band = abs(num(rerun["val_500_minus_c_prime"])) if rerun else 0.004
+    plain = [r for r in runs if r["steps_between_averagings"] == "100" and "seed" not in r["run"]]   # rounding only
+    both = sorted((r for r in plain if r["delta_p"] == r["delta_r"]), key=lambda r: num(r["delta_p"]))
+    p_only = [r for r in plain if num(r["delta_p"]) > num(r["delta_r"])]
+    r_only = [r for r in plain if num(r["delta_r"]) > num(r["delta_p"])]
+    reruns = [r for r in runs if r["run"].startswith("trace") or "seed" in r["run"]]   # no rounding, no rule
+    band = max((abs(num(r["val_500_minus_c_prime"])) for r in reruns), default=0.004)
     levels = sorted({num(r["rms_error_p"]) for r in both} | {max(num(r["rms_error_p"]), num(r["rms_error_r"])) for r in p_only + r_only})
     pos = {lv: i for i, lv in enumerate(levels)}          # ordered levels, equally spaced
     fig, ax = plt.subplots(figsize=(7.6, 4.4))
@@ -79,7 +79,7 @@ if runs:
             left = dodge < 0   # label on the outer side, clear of the line's own labels
             ax.annotate(f"{y:+.3f}", (x, y), textcoords="offset points", xytext=(-9 if left else 9, 0),
                         ha="right" if left else "left", va="center", color=INK, fontsize=9)
-    ax.text(0.99, -band, f"two runs without rounding differ by {band:.3f}  ", color=INK2, fontsize=8.5,
+    ax.text(0.99, -band, f"runs without rounding differ by up to {band:.3f}  ", color=INK2, fontsize=8.5,
             ha="right", va="top", transform=ax.get_yaxis_transform())
     ax.set_xlabel("rounding error of every column of each datacenter's factor (rms, % of the column)")
     ax.set_ylabel("validation loss at step 500, minus the unrounded run")
@@ -97,20 +97,30 @@ if runs:
 # ---------------------------------------------------------------- 2. bits against the error
 rate = read("layer_rate_full.csv")
 if rate:
-    panels = [("steps 40+", "Steps 40–89"), ("steps 251+ (after the averaging)", "Steps 251–274, momenta just averaged"),
-              ("steps 450+", "Steps 450–499, 200+ steps since the averaging")]
+    # segment of the trace, title, diagnostic steps of the coder run that fall into (or next to) the segment
+    panels = [("steps 40+", "Steps 40–89", 50, 75), ("steps 251+ (after the averaging)", "Steps 251–274, momenta just averaged", 275, 275),
+              ("steps 450+", "Steps 450–499, 200+ steps since the averaging", 450, 499)]
+    TESTED = 100 * 0.25 / 12 ** 0.5 / 2 ** 0.5     # steps of 1/4 of each own column's rms, two datacenters that agree
+    coder = [r for r in read("diag_runs.csv") if r["run"] == "coder: P 7.2%, R 7.2%"]
     series = [("direct (no prediction)", BLUE, "no prediction"), ("last frame", ORANGE, "from the last step"),
               ("last frame + key frame", AQUA, "last step + key frame")]
     fig, axes = plt.subplots(1, 3, figsize=(12.5, 4.4), sharey=True)
-    for ax, (seg, title) in zip(axes, panels):
+    for ax, (seg, title, lo, hi) in zip(axes, panels):
         for coding, color, label in series:
             pts = sorted((100 * num(r["rms_error_of_summed_factors"]), num(r["bits_per_value"])) for r in rate
                          if r["segment"] == seg and r["coding"] == coding)
             pts = [p for p in pts if p[0] >= 0.1]
             ax.plot([p[0] for p in pts], [p[1] for p in pts], color=color, label=label)
-        ax.axvline(7.2, color=AXIS, linewidth=1)
+        ax.axvline(TESTED, color=AXIS, linewidth=1)
         if ax is axes[0]:
-            ax.text(6.6, 13.4, "largest error tested\nwithout a loss change: 7.2%", color=INK2, fontsize=8.5, va="top", ha="right")
+            ax.text(TESTED * 0.92, 13.4, "largest error tested without\na loss change: 5.1% of the sum\n(7.2% of each own factor)",
+                    color=INK2, fontsize=8.5, va="top", ha="right")
+        got = [num(r["bits"]) for r in coder if lo <= int(r["step"]) <= hi and r.get("bits")]
+        if got:
+            y = sum(got) / len(got)
+            ax.plot([TESTED], [y], color=INK, linestyle="none", **MARK)
+            ax.annotate(f"measured in training: {y:.1f}", (TESTED, y), textcoords="offset points", xytext=(9, 5),
+                        color=INK, fontsize=9)
         ax.plot([0.23], [16], color=INK2, linestyle="none", **MARK)
         ax.annotate("today: bf16", (0.23, 16), textcoords="offset points", xytext=(8, -3), color=INK, fontsize=9)
         ax.set_xscale("log")
@@ -193,7 +203,7 @@ if curves:
     ax.plot(steps, loss[base], color=BLUE, label="baseline, no rounding")
     if "δ 1" in loss:
         ax.plot(steps, loss["δ 1"], color=ORANGE, label="both factors rounded at 29% (the worst run)")
-    ax.set_title("Training loss itself: all ten runs lie this close together", fontsize=10)
+    ax.set_title("Training loss itself: all runs lie this close together", fontsize=10)
     ax.set_xlabel("training step")
     ax.set_ylabel("training loss")
     ax.legend(loc="upper right", labelcolor=INK)
@@ -228,5 +238,49 @@ if curves:
                  ha="left", fontweight="bold", fontsize=11)
     fig.tight_layout(rect=(0, 0, 1, 0.96))
     fig.savefig(FIG / "loss_traces.png", dpi=160)
+    plt.close(fig)
+# ---------------------------------------------------------------- 5. the coder inside the training loop
+A, B, SEED = "coder: P 7.2%, R 7.2%", "coder: P 7.2%, R 14%", "C′ with model seed 4321"
+if diag and curves and A in loss:
+    grey = "#9c9c9c"
+    fig, (a, b) = plt.subplots(1, 2, figsize=(12.5, 4.5))
+    for name, color, label in ((A, BLUE, "both factors at 7.2%"), (B, ORANGE, "B Q at 7.2%, Bᵀ P at 14%")):
+        pts = sorted((int(r["step"]), num(r["bits"])) for r in diag if r["run"] == name and r.get("bits"))
+        if not pts:
+            continue
+        a.plot([p[0] for p in pts], [p[1] for p in pts], color=color, label=label, **MARK)
+        a.annotate(f"{pts[-1][1]:.2f}", pts[-1], textcoords="offset points", xytext=(8, 0), va="center", color=INK, fontsize=9)
+    a.set_title("Bits per value sent, measured in the run (16 today)", fontsize=10)
+    a.set_xlabel("training step")
+    a.set_ylabel("bits per value (both factors, all 101 matrices)")
+    a.set_xlim(0, 560)
+    a.set_xticks([0, 100, 200, 300, 400, 500])
+    a.set_ylim(0, 4.6)
+    a.axhline(4.05, color=AXIS, linewidth=1)
+    a.text(8, 4.12, "rounding at 7.2% without prediction (unit test): 4.05", color=INK2, fontsize=8.5, va="bottom")
+    a.legend(loc="lower right", labelcolor=INK, title="rounding error of each own factor", title_fontsize=9)
+    b.axhline(0, color=AXIS, linewidth=1)
+    ends = []
+    for name, color, label in ((SEED, grey, "no coder, other model seed"), (A, BLUE, "coder, both at 7.2%"),
+                               (B, ORANGE, "coder, Bᵀ P at 14%")):
+        if name not in loss:
+            continue
+        g = gap(name)
+        b.plot(steps[24:], g[24:], color=color, label=label)
+        ends.append(g[-1])
+    if ends:
+        b.annotate(f"{min(ends):+.3f} to {max(ends):+.3f}", (500, sum(ends) / len(ends)), textcoords="offset points",
+                   xytext=(6, 0), va="center", color=INK, fontsize=8.5)
+    b.set_title("Training loss minus the baseline (25-step mean)", fontsize=10)
+    b.set_xlabel("training step")
+    b.set_ylabel("training loss minus the baseline")
+    b.set_xlim(0, 600)
+    b.set_xticks([0, 100, 200, 300, 400, 500])
+    b.set_ylim(-0.09, 0.15)
+    b.legend(loc="upper left", labelcolor=INK)
+    fig.suptitle("The coder inside training: prediction from the last step, rounding, drift rule", x=0.01, ha="left",
+                 fontweight="bold", fontsize=11)
+    fig.tight_layout(rect=(0, 0, 1, 0.95))
+    fig.savefig(FIG / "coder_in_loop.png", dpi=160)
     plt.close(fig)
 print("wrote", sorted(p.name for p in FIG.glob("*.png")))

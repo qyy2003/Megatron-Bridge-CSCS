@@ -1,7 +1,7 @@
 # Coding Dion's cross-datacenter traffic like video
 
-Experiment of 2026-12-03 on Qwen3.5-0.8B (account `d135`, vCluster Daint). Jobs and every
-intermediate number are in `WORKLOG.md` §14; W&B runs are in project `qwen35-0.8b-cscs`.
+Experiment of 2026-12-03 and 2026-12-04 on Qwen3.5-0.8B (account `d135`, vCluster Daint). Jobs and
+every intermediate number are in `WORKLOG.md` §14 and §14b; W&B runs are in project `qwen35-0.8b-cscs`.
 
 **The question.** Dion's applied subspace overlaps the previous step's by 0.945. Can the two factors
 that cross between datacenters each step, B_i Q and B_i^T P (bf16 today), be coded like video:
@@ -11,26 +11,36 @@ it matters less?
 
 **How it was answered.** One run recorded what Dion sends (a trace), so that every coding idea
 could be tried offline. Six more runs rounded the factors during training, to find how much coding
-error the loss tolerates. Two last runs test a rule that removes the drift between the
-datacenters' momenta.
+error the loss tolerates. Two runs test a rule that removes the drift between the datacenters'
+momenta. On 2026-12-04 the whole coder (prediction, rounding, drift rule) was put into the training
+loop and its bits were measured in two runs; a third run repeats the baseline with another seed.
+
+**Correction of 2026-12-04.** The first version of this report said 0.7–1.8 bits per value at the
+error the loss tolerates. Measured in training it is **2.4–2.6 bits** (section 6 explains the
+difference). The loss results are unchanged.
 
 ## Answer in short
 
 1. **The loss does not see a coding error of 7% of every column of every factor.**
    - Rounding both factors to steps of 1/4 of each column's rms (7.2% rms error) changes the
-     validation loss at step 500 by +0.002. Two runs without rounding differ by 0.004.
+     validation loss at step 500 by +0.002. Runs without rounding differ by 0.002–0.004 (longer
+     averaging interval; another model seed).
    - At 14% the loss is 0.014 worse, at 29% 0.055 worse (half of the Dion–Muon gap, 0.108).
    - Today's bf16 is an error of 0.23%.
 2. **Only the first factor needs that precision.**
    - P = B_i Q at 29% with R = B_i^T P at 7% is as bad as both at 29% (+0.062).
    - R at 29% with P at 7% costs +0.006, at the edge of the rerun difference.
-3. **At these errors the traffic needs about 0.7–1.8 bits per value instead of 16.**
-   - Both factors at 7%: 1.3–1.8 bits (9–12× less). P at 7% and R at 29%: 0.7–1.1 bits (15–22×).
-   - This needs three things: uniform steps per column, prediction from the last step, and an
-     entropy coder. It also needs the drift under control (points 5 and 6): with 200+ steps of drift the
-     same codings need 2.0–2.8 bits.
-   - Without prediction it is 3.6 bits (4.5×). At today's accuracy it is 6.0–6.7 bits (2.4–2.7×).
-   - The bits are entropies measured on the trace. No coder was built.
+3. **At these errors the traffic needs about 2.5 bits per value instead of 16** (measured in
+   training, section 6).
+   - Both factors at 7%: 2.6 bits (6.1× less). P at 7% and R at 14%: 2.4 bits (6.6×).
+   - The loss with the coder on: 3.0314 and 3.0351, against 3.0325 for the baseline and 3.0306 for
+     the baseline with another seed.
+   - This needs four things: uniform steps per column, prediction from the last step, an entropy
+     coder, and the drift rule of point 6.
+   - Without prediction the same rounding needs about 4 bits (4×).
+   - The trace analysis had given 1.3–1.8 bits. That number was for a step √2 coarser than the one
+     tested in training, and its low end holds only in the first 90 steps.
+   - The bits are entropies of the quantizer's symbols. No bit stream was written.
 4. **Prediction from the last step works, with a floor.**
    - P = B_i Q: the last step leaves 3% of the summed factor's energy at steps 40–89 and 13% from
      step 250 on. No receiver can do better: the rest is this step's own gradient.
@@ -54,6 +64,11 @@ datacenters' momenta.
 7. **An entropy coder is needed, and one step per column is the right group.**
    - P's entries are heavy-tailed along the MLP's hidden units. Fixed-length codes need 2–4 bits
      more than an entropy-coded uniform step for the same error.
+8. **What limits the coder is this step's own gradient, not the predictor** (section 6).
+   - After the first ~75 steps at least a quarter of each datacenter's B_i Q is new in every
+     step. No receiver can predict that part.
+   - So prediction saves 1.3 bits on B_i Q and 1.6 on B_i^T P (against about 4 bits without it),
+     less than the 2–2.5 of the first steps. Further savings must come from coarser steps.
 
 ## The runs
 
@@ -71,6 +86,9 @@ and data order, `DION_DIAG=25`.
 | R coarse | `DION_QUANT_P=0.25 DION_QUANT_R=1` | 5525008 |
 | consensus | `DION_CONSENSUS=1 DION_COMM_DTYPE=fp32` (factors summed in fp32), momenta averaged every 250 steps | 5525423 |
 | consensus + δ 1/4 | the same with `DION_QUANT=0.25` | 5525424 |
+| coder A | consensus + δ 1/4 with `DION_PREDICT=1`: prediction from the last step, bits measured | 5533173 |
+| coder B | as A with `DION_QUANT_P=0.25 DION_QUANT_R=0.5` | 5533174 |
+| C′, other seed | C′ with `rng.seed=4321` (model seed; same data order) | 5533175 |
 
 **Rounding in training (patch `dion/0004`).** Each datacenter rounds its own factor to steps of
 δ × the column's rms before the sum, with a shared-seed dither. The rms error is δ/√12 of every
@@ -83,9 +101,14 @@ step's gradient, both factors in fp32 before rounding, the summed factors as rec
 momentum and Q at the window start. `scripts/trace_codec.py` replays each matrix on both
 datacenters in fp64 (it matches the traced factors to 3e-4) and measures predictors and codings.
 
-**Reference for every percentage below: the summed factor.** The optimizer uses only the sum of the
-datacenters' factors, so residuals and errors are given as a share of the summed factor, not of
-each datacenter's own (which contains drift that cancels).
+**Reference for the percentages of sections 2 to 5: the summed factor.** The optimizer uses only the
+sum of the datacenters' factors, so the trace analysis gives residuals and errors as a share of the
+summed factor, not of each datacenter's own (which contains drift that cancels).
+
+**The training runs round each datacenter's own factor.** Their "7.2%" is 7.2% of the own factor's
+column. With two datacenters that agree, the own factor is half the sum and the two rounding errors
+are independent, so this is 5.1% of the summed factor (7.2%/√2). With drift it is more: up to 10%
+late in the runs without the drift rule.
 
 ## Results
 
@@ -210,7 +233,10 @@ Today's traffic is 16 bits per value.
   residual; then the bits fall to zero.
 - **Prediction is worth about 2 bits per value** (1.8–2.8), at every error level.
 - **Drift costs about 1 bit per value** with prediction (2.82 vs 1.76) and 1.5 bits without.
-- **At the 7.2% that the loss tolerates: 1.3–1.8 bits with the last step, 9–12× below bf16.**
+- **At 7.2% of the summed factor: 1.3–1.8 bits with the last step.** This is not the error that was
+  tested in training. The tested rounding (7.2% of each own factor) is 5.1% of the sum, half a bit
+  more: 1.8–2.3 bits. The black points in the figure are the bits measured in training at that
+  error (section 6).
 
 **Split precision: P at 7.2%, R at 29%** (the loss was +0.006 for this split):
 
@@ -307,26 +333,111 @@ Ranges are over the four trace segments.
   it gives the weak columns an error of 23–48% instead of 1.9%. From step 225 on the columns have
   similar energy and there is nothing to save.
 
+### 6. The coder inside the training loop (2026-12-04)
+
+**What was built (patch `dion/0006`, `DION_PREDICT=1`).** Each datacenter sends, for both factors,
+only the rounded difference to a prediction that the receiver can also compute:
+
+- **B_i Q** is predicted from the last step's two decoded factors of the same datacenter, moved to
+  this step's basis (Q changed), minus what the last step's error feedback and drift rule removed.
+- **B_i^T P** is predicted from this step's decoded B_i Q on span(Q), and from the last step's
+  factor outside it.
+- **The step of a column** is δ × the rms of the predicted column, so the rounding error is the
+  same share of every column as in the rounding runs.
+- **The loop is closed:** predictions use the rounded factors, as a real receiver would.
+- **The bits** are the entropy of the rounded symbols, measured in the run every 25 steps for all
+  101 matrices. No bit stream is written.
+
+![The coder in training](figures/coder_in_loop.png)
+
+| Run | Val 250 | Val 500 (minus C′) | Bits per value, mean of steps 100–500 | B_i Q | B_i^T P | Against bf16 |
+|---|---|---|---|---|---|---|
+| C′ | 4.343 | 3.0325 | 16 | 16 | 16 | 1× |
+| C′, other model seed | 4.347 | 3.0306 (−0.002) | 16 | 16 | 16 | 1× |
+| consensus + δ 1/4, no prediction | 4.343 | 3.0324 (−0.000) | not measured (unit test: 4.05) | | | 4× |
+| **coder A: both at 7.2%** | 4.356 | **3.0314 (−0.001)** | **2.63** | 2.73 | 2.42 | **6.1×** |
+| **coder B: P 7.2%, R 14%** | 4.352 | **3.0351 (+0.003)** | **2.42** | 2.76 | 1.70 | **6.6×** |
+
+Training loss minus C′'s, mean over the steps given:
+
+| Run | 26–50 | 101–200 | 201–300 | 301–400 | 401–500 |
+|---|---|---|---|---|---|
+| C′, other model seed | −0.032 | +0.004 | +0.003 | +0.002 | −0.003 |
+| coder A | −0.024 | +0.007 | +0.007 | +0.007 | +0.001 |
+| coder B | −0.015 | +0.007 | +0.006 | +0.015 | +0.004 |
+
+- **The loss with the coder is the baseline's.** A is inside the seed-to-seed difference at every
+  point of the run. B is at its edge (+0.015 over steps 301–400, +0.003 at the end).
+- **Seed noise, measured for the first time:** another model seed moves the training loss by
+  0.002–0.004 from step 100 on, and by 0.03 in the first 50 steps. The early lead of the rounded
+  runs in section 1 is therefore no larger than seed noise.
+- **The bits rise during the first 100 steps and then stay flat:** A 2.14 (step 25), 2.60 (100),
+  2.73 (250), 2.66 (500).
+- **The drift rule holds with the coder on:** the ratio for P stays below 1.022 in both runs.
+- **Step time is unchanged** (7.58 s and 7.46 s; C′ 7.49 s). The run emulates the coder; it does not
+  measure a real coder's time.
+
+**Why 2.6 bits and not 1.3–1.8.**
+
+1. **The trace analysis used a coarser step than the training runs** (0.5 bit). Its "7.2%" is a
+   share of the summed factor; the training runs' "7.2%" is a share of each own factor, which is
+   5.1% of the sum. For the same step the trace gives 1.8 bits at steps 40–89 and 2.3 at steps
+   251–274, against 2.2–2.4 and 2.5 measured.
+2. **The low end was a number of the first 90 steps.** The part of B_i Q that no receiver can know
+   is this step's own gradient. It is 4% of the own factor at steps 40–89 and 25% from step 225 on
+   (the floor of section 2, there given as 2% and 12–13% of the sum).
+3. **The closed loop costs 0.2–0.4 bit.** The run predicts from rounded factors, with a regularized
+   inverse, and counts all 101 matrices.
+
+Share of each own factor that the prediction leaves (run A):
+
+| Shape | B_i Q, step 50 | B_i Q, step 250 | B_i Q, step 500 | B_i^T P, step 50 | B_i^T P, step 500 | Bits at 500 (B_i Q / B_i^T P) |
+|---|---|---|---|---|---|---|
+| MLP fc1 | 0.04 | 0.51 | 0.24 | 0.02 | 0.03 | 2.84 / 2.00 |
+| MLP fc2 | 0.03 | 0.53 | 0.24 | 0.02 | 0.12 | 2.49 / 2.67 |
+| GDN in_proj | 0.05 | 0.53 | 0.28 | 0.02 | 0.04 | 2.62 / 2.14 |
+| attention QKV+gate | 0.04 | 1.17 | 0.66 | 0.06 | 0.04 | 2.93 / 2.33 |
+| output projection | 0.03 | 0.43 | 0.33 | 0.05 | 0.08 | 2.86 / 2.52 |
+
+- **B_i^T P stays predictable** (3–12% left), because this step's B_i Q was just sent.
+- **B_i Q does not.** From step 100 on the prediction leaves 20–70% of it; the floor is 25%.
+- **Attention QKV+gate is the weak case:** the prediction leaves 0.7–1.2 of the factor between
+  steps 175 and 475, so it is at times worse than no prediction. The trace replay left 0.44 for the
+  one such matrix that was traced. The cause is not known. It costs little (2.9 bits against 2.5–2.8
+  for the other shapes).
+- **Early in training B_i^T P of the nearly rank-deficient matrices costs up to 4.3 bits** (QKV at
+  step 50): the weak columns get a small step and an unpredictable residual. It is gone by step 200.
+
+**What is not verified.**
+
+- **No real coder.** A real arithmetic coder needs a few percent more than the entropy; encoding
+  and decoding time is not measured.
+- **Rounding without prediction was not measured on real factors at this step.** The "about 4
+  bits" is 4.05 from the unit test and 3.9–4.2 from the trace.
+- **Coarser steps under the drift rule.** A step √2 larger (7.2% of the sum, as the trace analysis
+  assumed) should give about 2.1 bits, and with R at 14% about 1.9. Not run.
+- **One seed per coder run, 500 steps, all LR warmup, 0.8B, two datacenters.**
+
 ## The five ideas, one by one
 
 | Idea | Verdict | Evidence |
 |---|---|---|
 | 1. Key frames off the critical path | Useful, as the reset of the drift | 1.0 bit per value under 200+ steps of drift, 0.3 right after an averaging. A key frame is a full buffer: 3.5 steps of factor traffic for MLP fc1 |
-| 2. Refer to the key frame and the last frame | Yes; the last frame does most of it | Last frame: about 2 bits. Key frame: adds for R, and for P under drift |
+| 2. Refer to the key frame and the last frame | Yes; the last frame does most of it | Last frame: 1.3–1.6 bits measured in training (about 2 on the trace). Key frame: adds for R, and for P under drift |
 | 3. More than quantization; choose the group | One step per column; the transform is the basis change, which is free | Basis change halves P's residual; row × column scales help fixed-length codes only |
 | 4. Lossless entropy coder | Needed | 2–4 bits against fixed-length codes on P |
-| 5. Loss is tolerated; some parts matter more | Yes: P needs 7%, R can take 29% | P coarse +0.062, R coarse +0.006. Between directions there is nothing to gain after step 225: all columns have similar energy |
+| 5. Loss is tolerated; some parts matter more | Yes: P needs 7%, R can take 14% | P coarse +0.062, R at 29% +0.006 but 0.02 behind during the run, R at 14% +0.003. Between directions there is nothing to gain after step 225: all columns have similar energy |
 
 ## Caveats
 
-- **No coder was built.** Bits are entropies of quantizer symbols; a real coder adds a little and
-  must be fast. Coded streams cannot be summed by an all-reduce: the exchange becomes send, decode,
-  sum.
-- **Predictions are open loop:** they use the exact earlier factors. A real coder predicts from
-  decoded factors. At 7.2% error that adds 0.5% of energy to a residual of 13% (P) or 2.6% (R), at
-  most 0.1 bit.
-- **The rounded training runs did not predict.** They round the factor directly, with dither. A
-  predictive coder with the same step has the same or a smaller error.
+- **No bit stream was written.** Bits are entropies of quantizer symbols; a real coder adds a little
+  and must be fast. Coded streams cannot be summed by an all-reduce: the exchange becomes send,
+  decode, sum.
+- **The trace predictions (sections 2 and 3) are open loop:** they use the exact earlier factors.
+  The coder runs of section 6 are closed loop; they needed 0.2–0.4 bit more than the trace at the
+  same step.
+- **The rounded training runs of section 1 did not predict.** They round the factor directly, with
+  dither. The coder runs have the same error per column and the same loss.
 - **One seed per run, 500 steps, all LR warmup, 0.8B, two datacenters, rank 1/4.** The floor of P
   rose from 2% to 13% within these 500 steps; where it settles later is unknown, and with it the
   value of prediction.
@@ -334,21 +445,27 @@ Ranges are over the four trace segments.
 - **The key frame's own traffic is not counted** in the bits.
 - **The consensus replay in the windows from 225 and 450** starts from buffers that had drifted
   for 200+ steps, so its bits there are an upper bound.
-- **Cost:** 25.7 node-hours by elapsed time: nine 500-step runs on 2 nodes (23.9), four smokes
-  (1.6), unit tests and analysis jobs (0.6). The user's budget was 30.
+- **Cost:** 34.5 node-hours by elapsed time. First round 25.7 (budget 30): nine 500-step runs on
+  2 nodes (23.9), four smokes (1.6), unit tests and analysis jobs (0.6). Second round 8.8 (budget
+  15): three 500-step runs (8.2), one smoke (0.6).
 
 ## Recommendations
 
 1. **Use the consensus rule** (`DION_CONSENSUS=1`, factors summed in fp32) whenever the factors are
    coded more coarsely than bf16. It costs nothing and was neutral for the loss.
-2. **Build the coder into the training loop as an emulation**: last-step prediction from decoded
-   factors, steps of 1/4 of the column rms for P and 1 for R, entropy measured in the run. One 0.8B
-   run confirms bits and loss together (about 3 node-hours). Expected: about 1 bit per value.
-3. **Then repeat on 9B, past warmup** (2,000 steps): does the 7% tolerance hold, and where does P's
-   floor settle?
-4. **Leave key frames for last.** With consensus on, what remains for them is the drift outside the
-   exchanged subspaces (ratio 1.1–1.3 after 250 steps).
-5. **A second seed** for C′ and the R-coarse run would say whether +0.006 is real.
+2. **Done on 2026-12-04: the coder in the training loop** (section 6). 2.6 bits per value at an
+   unchanged loss, not the 1 bit expected here.
+3. **Try coarser steps with the drift rule on** (two 0.8B runs, about 6 node-hours): P at δ 0.35
+   with R at 0.35 and at 0.5. Expected 2.1 and 1.9 bits. The rounding runs without the rule suggest
+   the loss tolerates it (their error reached 10% of the sum late in the run at +0.002), but it is
+   not tested.
+4. **Then repeat on 9B, past warmup** (2,000 steps): does the 7% tolerance hold, and where does P's
+   floor settle? The floor decides the bits.
+5. **Leave key frames for last.** With consensus on, what remains for them is the drift outside the
+   exchanged subspaces (ratio 1.1–1.3 after 250 steps). They cannot lower P's floor.
+6. **Look at attention QKV+gate's B_i Q** (prediction at times worse than none) on the trace, with
+   the loop's own predictor. A per-matrix switch between predicted and direct coding would cap the
+   loss.
 
 ## Files
 
@@ -362,5 +479,7 @@ Ranges are over the four trace segments.
 - `scripts/summarize.py`, `scripts/make_figures.py`: tables and figures.
 - Trace (73 GB, scratch, not backed up): `$MBCSCS_CAP/traces/train-q35-0.8b-…-max500-trace`.
 - Patches: `patches/optional/dion/megatron-lm/0003-dion-trace.patch`,
-  `0004-dion-quantized-factors.patch`, `0005-dion-consensus.patch`; unit tests `tests/test_dion.py`
-  §7–9 (54 checks).
+  `0004-dion-quantized-factors.patch`, `0005-dion-consensus.patch`,
+  `0006-dion-predictive-coding.patch`; unit tests `tests/test_dion.py` §7–10 (61 checks).
+- Per-shape bits and prediction quality of the coder runs: `<run>/logs/dion_diag.jsonl`
+  (`dion/bits_p`, `bits_r`, `rho_p`, `rho_r`); all matrices together in `data/diag_runs.csv`.

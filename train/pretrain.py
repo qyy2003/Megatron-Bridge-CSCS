@@ -559,7 +559,8 @@ class DionDiagCallback:
     agree). ``on_train_step_end`` gathers the per-shape sums of all ranks; the last rank (W&B) logs
     the means over matrices as ``dion/<metric>/<m>x<n>`` and ``dion/<metric>/all`` (overlap_1,
     overlap_k, served, top_r, served_over_top_r, and with patch dion/0003 the cancellation ratios
-    cancel_p, cancel_r, cancel_b; definitions in dion.py), appends them to ``path``
+    cancel_p, cancel_r, cancel_b, and with patch dion/0006 and rounded factors bits_p, bits_r,
+    bits (both factors by their sizes), rho_p, rho_r; definitions in dion.py), appends them to ``path``
     and prints one line. Every instance holds the same values, so each matrix counts once per
     instance, which leaves the means unchanged.
     """
@@ -600,11 +601,26 @@ class DionDiagCallback:
         fields = min(len(v) for v in sums.values())
         sums["all"] = [sum(v[i] for v in sums.values()) for i in range(fields)]
         metrics: dict[str, float] = {}
+        coded_total = [0.0] * 6
         for key, v in sums.items():
             n, ov1, ovk, nk, served, top = v[:6]
             if n and len(v) >= 9:  # patch dion/0003
                 for name, x in zip(("cancel_p", "cancel_r", "cancel_b"), v[6:9]):
                     metrics[f"dion/{name}/{key}"] = x / n
+            if len(v) >= 14 and v[13] and key != "all":  # patch dion/0006: rounded factors
+                bits_p, bits_r, rho_p, rho_r = (x / v[13] for x in v[9:13])
+                m_, n_ = (int(x) for x in key.split("x"))
+                metrics[f"dion/bits_p/{key}"], metrics[f"dion/bits_r/{key}"] = bits_p, bits_r
+                metrics[f"dion/rho_p/{key}"], metrics[f"dion/rho_r/{key}"] = rho_p, rho_r
+                metrics[f"dion/bits/{key}"] = (m_ * bits_p + n_ * bits_r) / (m_ + n_)
+                # all matrices: by the number of values sent (the rank is the same share of min(m, n))
+                weight = v[13] * min(m_, n_)
+                coded_total[0] += weight * (m_ * bits_p + n_ * bits_r)
+                coded_total[1] += weight * (m_ + n_)
+                coded_total[2] += weight * m_ * bits_p
+                coded_total[3] += weight * m_
+                coded_total[4] += weight * n_ * bits_r
+                coded_total[5] += weight * n_
             if n:
                 metrics[f"dion/overlap_1/{key}"] = ov1 / n
                 metrics[f"dion/served/{key}"] = served / n
@@ -612,6 +628,12 @@ class DionDiagCallback:
                 metrics[f"dion/served_over_top_r/{key}"] = served / top if top else 0.0
             if nk:
                 metrics[f"dion/overlap_k/{key}"] = ovk / nk
+        if coded_total[1]:
+            metrics["dion/bits/all"] = coded_total[0] / coded_total[1]
+            metrics["dion/bits_p/all"] = coded_total[2] / coded_total[3]
+            metrics["dion/bits_r/all"] = coded_total[4] / coded_total[5]
+            logger.info("dion coder step %d: %.3f bits per value (B Q %.3f, B^T P %.3f)", step,
+                        metrics["dion/bits/all"], metrics["dion/bits_p/all"], metrics["dion/bits_r/all"])
         logger.info("dion diagnostics step %d (%d matrix-instances): overlap_1 %.4f overlap_k %s served %.4f top_r %.4f%s",
                     step, sums["all"][0], metrics["dion/overlap_1/all"],
                     f"{metrics['dion/overlap_k/all']:.4f}" if "dion/overlap_k/all" in metrics else "n/a",

@@ -114,6 +114,10 @@
 #                              of the column). DION_QUANT_P / DION_QUANT_R set B Q and B^T P apart;
 #                              DION_QUANT_DITHER [1]: shared-seed dither (unbiased error). Run name
 #                              "-quant<d>" or "-quantP<d>R<d>", "-nodither"
+#   DION_PREDICT [0]           1: round the difference between each factor and a prediction from the last
+#                              step instead of the factor itself (patch dion/0006; needs DION_QUANT*).
+#                              With DION_DIAG the entropy of the rounded symbols is logged as
+#                              "dion/bits*" (bits per value an ideal coder needs). Run name "-pred"
 #   DION_CONSENSUS [0]         share in (0, 1] of each datacenter's deviation from the mean Dion momentum,
 #                              on the subspaces exchanged in the step, removed from its momentum every
 #                              step (patch dion/0005): no extra traffic, the update is unchanged, the
@@ -213,6 +217,8 @@ done
 case $DION_QUANT_DITHER in 0|1) ;; *) echo "DION_QUANT_DITHER must be 0 or 1"; exit 1 ;; esac
 DION_CONSENSUS=${DION_CONSENSUS:-0}
 awk -v x="$DION_CONSENSUS" 'BEGIN { exit !(x ~ /^[0-9.]+$/ && x + 0 >= 0 && x + 0 <= 1) }' || { echo "DION_CONSENSUS must be in [0, 1]"; exit 1; }
+DION_PREDICT=${DION_PREDICT:-0}
+case $DION_PREDICT in 0|1) ;; *) echo "DION_PREDICT must be 0 or 1"; exit 1 ;; esac
 DION_QUANT_ON=0
 if awk -v p="$DION_QUANT_P" -v r="$DION_QUANT_R" 'BEGIN { exit !(p + 0 > 0 || r + 0 > 0) }'; then DION_QUANT_ON=1; fi
 case $DION_COMM_DTYPE in bf16|fp32) ;; *) echo "DION_COMM_DTYPE must be bf16 or fp32"; exit 1 ;; esac
@@ -223,8 +229,8 @@ awk -v x="$DION_RANDOM" 'BEGIN { exit !(x + 0 >= 0 && x + 0 < 1) }' || { echo "D
 [[ $DION_DIAG =~ ^[0-9]+$ ]] || { echo "DION_DIAG must be a number of steps"; exit 1; }
 [[ -z $DION_TRACE || $DION_TRACE =~ ^[1-9][0-9]*:[1-9][0-9]*(,[1-9][0-9]*:[1-9][0-9]*)*$ ]] \
     || { echo "DION_TRACE must be first:steps[,first:steps...]"; exit 1; }
-if [ "$OPTIMIZER" != dion-zero1 ] && { [ -n "$DION_DRAIN" ] || [ "$DION_RANDOM" != 0 ] || [ "$DION_DIAG" != 0 ] || [ -n "$DION_TRACE" ] || [ "$DION_QUANT_ON" = 1 ] || [ "$DION_CONSENSUS" != 0 ]; }; then
-    echo "DION_DRAIN / DION_RANDOM / DION_DIAG / DION_TRACE / DION_QUANT / DION_CONSENSUS need OPTIMIZER=dion-zero1"; exit 1
+if [ "$OPTIMIZER" != dion-zero1 ] && { [ -n "$DION_DRAIN" ] || [ "$DION_RANDOM" != 0 ] || [ "$DION_DIAG" != 0 ] || [ -n "$DION_TRACE" ] || [ "$DION_QUANT_ON" = 1 ] || [ "$DION_CONSENSUS" != 0 ] || [ "$DION_PREDICT" != 0 ]; }; then
+    echo "DION_DRAIN / DION_RANDOM / DION_DIAG / DION_TRACE / DION_QUANT / DION_CONSENSUS / DION_PREDICT need OPTIMIZER=dion-zero1"; exit 1
 fi
 for set in ${PATCHES//,/ }; do
     [ -d "$WORKDIR/patches/optional/$set" ] || { echo "PATCHES: no patch set patches/optional/$set"; exit 1; }
@@ -350,6 +356,10 @@ if [ "$OPTIMIZER" != adam ]; then
         if [ -n "$DION_DRAIN" ]; then OVERRIDES+=(optimizer.dion_drain=$DION_DRAIN); fi
         if [ "$DION_RANDOM" != 0 ]; then OVERRIDES+=(optimizer.dion_random_fraction=$DION_RANDOM); fi
         if [ "$DION_CONSENSUS" != 0 ]; then OVERRIDES+=(optimizer.dion_consensus=$DION_CONSENSUS); fi
+        if [ "$DION_PREDICT" = 1 ]; then
+            [ "$DION_QUANT_ON" = 1 ] || { echo "DION_PREDICT=1 needs DION_QUANT / DION_QUANT_P / DION_QUANT_R"; exit 1; }
+            OVERRIDES+=(optimizer.dion_predict=true)
+        fi
         if [ -n "${DION_CONSENSUS_RIDGE:-}" ]; then OVERRIDES+=(optimizer.dion_consensus_ridge=$DION_CONSENSUS_RIDGE); fi
         if [ "$DION_QUANT_ON" = 1 ]; then
             OVERRIDES+=(optimizer.dion_quant_delta_p=$DION_QUANT_P optimizer.dion_quant_delta_r=$DION_QUANT_R
@@ -479,6 +489,7 @@ if [ "$OPTIMIZER" = dion-zero1 ]; then
         if [ "$DION_QUANT_P" = "$DION_QUANT_R" ]; then OPT_TAG+="-quant$DION_QUANT_P"; else OPT_TAG+="-quantP${DION_QUANT_P}R${DION_QUANT_R}"; fi
         if [ "$DION_QUANT_DITHER" = 0 ]; then OPT_TAG+="-nodither"; fi
     fi
+    if [ "$DION_PREDICT" = 1 ]; then OPT_TAG+="-pred"; fi
     if [ "$DION_CONSENSUS" != 0 ]; then OPT_TAG+="-cons$DION_CONSENSUS"; fi
 fi
 if [ "$SPEC_MODE" != ns ]; then

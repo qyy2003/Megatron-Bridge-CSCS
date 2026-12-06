@@ -1,9 +1,9 @@
-# Handover: state on 2026-12-03 and how to restart
+# Handover: state on 2026-12-06 and how to restart
 
 This file gives a person or a coding agent everything needed to continue the project, also on a
 new account or cluster. Read it first. Then use the other documents for detail.
 
-**Current state (2026-12-03).**
+**Current state (2026-12-06).**
 - Jobs run on account **`d135`, vCluster Daint** (`SBATCH_ACCOUNT` in `config.sh`). The project
   `prep23` (Clariden) expired on 2026-11-01. Daint has the same GH200 nodes, image and file systems,
   and measured the same step times. Its `debug` partition allows 30 min, 10 nodes and one running
@@ -11,10 +11,11 @@ new account or cluster. Read it first. Then use the other documents for detail.
 - GPU time on `d135` is rationed by the user in node-hours per day. Cost runs at nodes × WALLTIME
   (the worst case), and report the spend.
 - No experiment is in progress. The last one (coding Dion's cross-datacenter traffic, §4 and
-  `analysis/2026-12-03-dion-codec/REPORT.md`) is finished and written up; its patches are not
-  committed yet.
+  `analysis/2026-12-03-dion-codec/REPORT.md`) is finished and written up. Its first round is
+  commit `75872d2`; the second round of 2026-12-04 (patch `dion/0006`, the coder in the training
+  loop, WORKLOG §14b) is not committed yet.
 - The project is backed up daily to the `d135` store (§2). The tokenized data on iopsstor is not:
-  it was last read on 2026-12-03 (by 500-step runs, which touch only part of it) and files are
+  it was last read on 2026-12-04 (by 500-step runs, which touch only part of it) and files are
   deleted after 14 days without use.
 
 | Document | What it holds |
@@ -154,14 +155,20 @@ python3.11 data/build_blend.py --train-tokens 1e12
 - Next: a per-module rank (MLP 1/2, attention 1/8) and a run past warmup.
 - The Daint rerun reproduced the October run C to 0.002.
 
-**Coding Dion's cross-datacenter traffic like video: 0.8B trace and rounding experiment**
-(`analysis/2026-12-03-dion-codec/REPORT.md`, WORKLOG §14)
+**Coding Dion's cross-datacenter traffic like video: 0.8B trace, rounding and coder experiment**
+(`analysis/2026-12-03-dion-codec/REPORT.md`, WORKLOG §14 and §14b)
 - The loss does not see a rounding error of 7% of every column of the factors (+0.002 at step 500;
-  reruns differ by 0.004); 14% costs 0.014, 29% costs 0.055. Only P = B_i Q needs the precision: R at
-  29% with P at 7% costs +0.006.
-- At those errors an entropy-coded uniform quantizer with prediction from the last step needs
-  0.7–1.8 bits per value instead of bf16's 16 (9–22× less), measured as entropies on a trace. No
-  coder is built.
+  reruns and a second model seed differ by 0.002–0.004); 14% costs 0.014, 29% costs 0.055. Only
+  P = B_i Q needs the precision: R at 29% with P at 7% costs +0.006.
+- The coder in the training loop (`DION_PREDICT=1`, patch `dion/0006`: prediction from the last
+  step's decoded factors, rounded difference, drift rule; an emulation that measures the entropy of
+  the symbols, no bit stream): **2.6 bits per value instead of bf16's 16 (6.1×) with both factors
+  at 7%, validation 3.0314; 2.4 bits (6.6×) with R at 14%, validation 3.0351** (C′ 3.0325, C′ with
+  another seed 3.0306).
+- The trace analysis had said 0.7–1.8 bits. It used a step √2 coarser than the training runs (its
+  7% is of the summed factor, theirs of each own factor), and its low end was a number of the
+  first 90 steps: later at least a quarter of each B_i Q is this step's own gradient, which no
+  receiver can predict.
 - The datacenters' momenta drift apart: each factor is 3.3× its share of the sum after 250 steps
   without averaging. That does not change the loss at bf16 but costs ~1 bit per value for coarse
   codings.
@@ -169,8 +176,9 @@ python3.11 data/build_blend.py --train-tokens 1e12
   Verified in training with the momenta averaged every 250 steps: ratio ≤ 1.02 instead of 3.5,
   validation 3.0314 (with 7% rounding 3.0324; C′ 3.0325). It needs the factors summed in fp32
   (`DION_COMM_DTYPE=fp32`).
-- Next: the coder as an in-loop emulation (prediction from decoded factors, entropy measured in
-  the run), then 9B past warmup.
+- Next: coarser steps with the drift rule on (δ 0.35 for P; expected ~2 bits, loss untested),
+  then 9B past warmup. Open: the prediction of B_i Q for attention QKV+gate is at times worse than
+  none (REPORT §6).
 
 ## 5. Done: 0.8B subspace-turnover experiment (WORKLOG §13) and spectral experiment (WORKLOG §8)
 
@@ -242,5 +250,5 @@ env $COMMON OPTIMIZER=muon-zero1 MUON_SPECTRAL=polar ./launch.sh train 2 1T     
 | `patches/{megatron-bridge,megatron-lm}` | Always-on patches |
 | `patches/optional/` | Optional sets: `muon-zero1`, `dion`, `muon-spectral`; see `patches/optional/README.md` |
 | `tools/` | Snapshot build, flaky-node list, HF prefetch, network summaries, `throughput_table.py` |
-| `tests/` | Dion (incl. drain / random / diagnostics / trace / rounded factors / consensus; 54 checks) and Muon-spectral unit tests (`SNAP=<snapshot> sbatch tests/run_dion_tests.sbatch`, 1 node; build a snapshot with `tools/build_code_snapshot.sh`) |
+| `tests/` | Dion (incl. drain / random / diagnostics / trace / rounded factors / consensus / predictive coding; 61 checks) and Muon-spectral unit tests (`SNAP=<snapshot> sbatch tests/run_dion_tests.sbatch`, 1 node; build a snapshot with `tools/build_code_snapshot.sh`) |
 | `analysis/` | One folder per campaign: `REPORT.md`, `data/`, `figures/`, `scripts/` |
