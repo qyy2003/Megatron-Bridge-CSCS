@@ -79,6 +79,14 @@
 #   CRASH_RETRIES [2]   train mode: after a crashed job (NCCL timeout, GPU error, ...) resubmit from the last
 #                       checkpoint, at most this many times without a new checkpoint in between
 #   WALLTIME PARTITION MAX_RESUBMITS [200] EXP_SUFFIX
+#   EXIT_MARGIN_MINS [train: 15, else 0 = off]  the job saves and exits at the first step end after
+#                       (Slurm end time - this), read from squeue at every training launch (job_body.sh
+#                       --exit-deadline). It only lowers train.exit_duration_in_mins (WALLTIME - 15 or EXTRA),
+#                       which counts from Megatron's start, 3-30 min after the job's start (job 5593872)
+#   EXIT_SIGNAL_SECS [train: 600, else 0 = off]  second safety net: #SBATCH --signal=USR1@<secs>; rank_wrapper.sh
+#                       forwards USR1 to the trainer, whose exit-signal handler saves at the next step end and
+#                       exits. By hand: scancel --signal=USR1 <job> (save and stop now). Only for snapshots whose
+#                       rank_wrapper.sh forwards it (an older one would die of USR1 and take the step down)
 #   OPTIMIZER [adam]    adam (recipe: distributed AdamW, ZeRO-1) | muon: Megatron-Core's layer-wise
 #                       distributed Muon (dist_muon; Muon for weight matrices, Adam for embeddings,
 #                       norms, router) with Kimi-K2's settings (momentum 0.95, Nesterov, spectral scaling,
@@ -131,18 +139,89 @@
 #                       update. ns = Newton-Schulz (Muon); with an exact SVD, rescaled to Muon's update
 #                       RMS: polar (all singular values 1), power:<p> (singular values ** p; 1 = normalized
 #                       gradient), top:<f> (top f of the singular directions only, the rest dropped).
-#                       Run name "-spec-<mode><param>"
+#                       damp:<f>:<a> = Newton-Schulz as in ns, with the step along the top f of the
+#                       momentum's singular directions multiplied by a; the rest unchanged, no rescaling.
+#                       adapt:<gain>:<floor> = Newton-Schulz with a step factor per matrix and rank bin
+#                       of the momentum's singular directions (largest, to 1, 2, 5, 10, 25, 50, 100%),
+#                       steered online: the next gradient gives the slope of the loss along the step's
+#                       directions; a bin whose slope is negative on average (the step went beyond the
+#                       optimum) shrinks by up to exp(-gain) per step, a positive one grows back, within
+#                       [floor, 1]. gain 0 only measures. Log (per step, matrix shape and bin) and
+#                       controller state: <run>/logs/spectral_adapt (a restart continues from the
+#                       state). MUON_ADAPT_STEP0 [0] = iteration of the checkpoint a first start
+#                       resumes from (labels the log), MUON_ADAPT_BETA [0.9] = decay of the slope sums,
+#                       MUON_ADAPT_CEIL [1] = highest factor (above 1 a bin that keeps descending after
+#                       its steps may get a longer step than Muon's; run name "...x<floor>to<ceil>").
+#                       MUON_ADAPT_EVERY [1] = measurement stagger K, gain 0 only: each matrix part is
+#                       measured on every K-th step (1/K of the parts per step), so the monitor's
+#                       memory and time are 1/K (for 9B / 35B-A3B); run name "-ev<K>" when K != 1.
+#                       bl:<k> = Newton-Schulz with a sliding-mode boundary layer (BoundaryLayerAdapter): the
+#                       step along each singular direction of the momentum is min(Muon's step, k x the
+#                       deadbeat step sigma / ((1 - mu) H)), H = curvature per matrix and rank bin from an
+#                       out-of-sample secant; k = 1 deadbeat, stable below 1.345. Same log directory and
+#                       columns as adapt (+ f_lt1, hhat, secant sums); MUON_ADAPT_STEP0 / MUON_ADAPT_BETA apply.
+#                       analysis/2026-12-09-muon-boundary-layer/README.md. Run name "-spec-bl<k>".
+#                       bl needs the extra patch set muon-boundary-layer (on top of muon-spectral), which
+#                       bl:<k> adds by itself and no other run may get (listing it in PATCHES is refused).
+#                       Run name "-spec-<mode><param>" (damp, adapt: "-spec-<mode><f>x<a>")
 #   FINAL_EVAL [1; 0 with MAX_STEPS]  1 = Bridge's validation + test passes after the run's last step
 #                       (a MAX_STEPS run already evaluates at its last step with EVAL_INTERVAL=MAX_STEPS)
 #   MAX_STEPS           stop the run at this step while the batch-size schedule and the LR schedule stay
 #                       those of the full token budget (a short run identical to the start of the long
 #                       one); train runs get "-max<N>" in their name, so they never share the full run's
 #                       checkpoints
+#   GRADSTAT [0]        1 = muon-zero1 with GLOBAL_DP>1 only (patch set xdc-gradstat): every step, per-matrix
+#                       statistics of the gradients that cross between the datacenters (both sides' norms
+#                       and inner product, sign and profile agreement, inner products with the reduced
+#                       gradients of 1/2/4/8 steps before and with the momentum, how well earlier steps'
+#                       row x column and per-element energy predict this step's) to
+#                       <run>/logs/gradstat/stats_r<rank>_s<step>.npz. Training is unchanged. Run name
+#                       "-gradstat". It keeps 8 past gradients + copies per matrix: too much memory for 35B-A3B.
+#                       norms = norm-only mode (fits 35B-A3B: no copies, no history): every datacenter
+#                       writes, per parameter segment of its shards, |own gradient|^2 before the
+#                       cross-datacenter all-reduce and |reduced gradient|^2 after it (global layer and
+#                       expert numbers in the names), and the routers' tokens per expert, to
+#                       <run>/logs/gradnorms/norms_r<rank>_s<step>.npz. Run name "-gnorms".
+#                       both = 1 and norms together (validation). Run name "-gradstat-gnorms"
+#   GRADSTAT_TRACE []   with GRADSTAT=1, "first:steps[,first:steps...]": in these windows of iterations
+#                       every datacenter writes its own gradient of every Muon matrix, as sent (bf16;
+#                       2.6 GB per step for 0.8B with two datacenters), and at the first step of a
+#                       window and the step after it the momenta and reduced gradients, to
+#                       $MBCSCS_CAP/traces/<run name> (not backed up to the store)
+#   XDC_CODEC []        muon-zero1 with GLOBAL_DP=2 only (patch set xdc-codec): emulate a compressed exchange
+#                       of the Muon gradients between the two datacenters. B:<alpha> = quantization in the
+#                       singular basis of the shared Nesterov-like matrix with a step per rank bin from the
+#                       Newton-Schulz gain, capped at the bin's noise; E:<alpha> = dithered uniform
+#                       quantization, step alpha x rms (analysis/2026-12-09-xdc-gradient-codec). Each
+#                       datacenter's gradient of every Muon matrix is replaced by its decoded message before
+#                       the cross-datacenter all-reduce; other parameters are exchanged exactly. The first
+#                       step after a start is exchanged exactly (warm-up). Per-step diagnostics (bits per
+#                       value, gradient and update errors against an exact shadow momentum, bias) to
+#                       <run>/logs/xdc_codec/xdc_r<rank>.csv and one line per step in the job log.
+#                       XDC_CODEC_DIAG_EVERY [5] (one-step error and d_noise), XDC_CODEC_GAIN_EVERY [10]
+#                       (B: gain measurement). XDC_CODEC_EF [0] 1 = error feedback: each datacenter adds its
+#                       residual (what it did not send) to the next step's gradient before encoding.
+#                       Run name "-xdc<scheme><alpha>[ef]"
+#   SAVE_STEPS []       comma-separated iterations: checkpoint exactly there and nowhere else (pretrain.py
+#                       --save-steps; overrides SAVE_INTERVAL at run time). Add EXTRA checkpoint.most_recent_k=-1
+#                       or the recipe's most_recent_k (3) deletes the older ones
+#   LOOKAHEAD []        comma-separated steps S (TP=PP=CP=1, GLOBAL_DP=1, MAX_STEPS >= max S + 2): one-step
+#                       lookahead (train/lookahead.py; analysis/2026-12-11-adam-vs-muon-early README 9) at the
+#                       end of step S+1 from theta_S: real / sign / NS / power:0.5 / momentum candidate updates
+#                       at several step sizes, actual vs first-order LM-loss change on batch S+1 and held-out
+#                       batch S+2, then training goes on unchanged. CSVs in <run>/logs/lookahead/.
+#                       LOOKAHEAD_EVAL_SEQS [128] sequences per evaluation batch
 #   PATCHES             optional patch sets for this job only, comma-separated:
 #                       patches/optional/<set>/{megatron-bridge,megatron-lm}/*.patch, applied after the
 #                       always-on patches. Each combination gets its own code snapshot and the run its own
 #                       name ("-p<set>"), so jobs with different sets can be queued together
-#   EXTRA               more KEY=VALUE overrides, e.g. EXTRA="optimizer.weight_decay=0.05"
+#   SRC_SNAPSHOT []     reuse an existing snapshot of train/ tools/ conf/ patches/ (name src-<hash> or its
+#                       path under $MBCSCS_IOPS/code), job body included, instead of snapshotting the
+#                       working tree: continues a run on exactly its code, no hand-edited script. Its
+#                       pretrain.py must accept the arguments this launch.sh passes
+#   EXTRA              more KEY=VALUE overrides, e.g. EXTRA="optimizer.weight_decay=0.05"
+#   DEPENDENCY []      passed to sbatch --dependency (e.g. afterok:<job id>); sbatch has no environment
+#                      variable for it. SBATCH_NO_REQUEUE=1 in the environment submits with requeue off
 set -euo pipefail
 
 WORKDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -194,11 +273,50 @@ case $MUON_SPECTRAL in
     ns) SPEC_MODE=ns; SPEC_PARAM=0 ;;
     polar) SPEC_MODE=polar; SPEC_PARAM=0 ;;
     power:*|top:*) SPEC_MODE=${MUON_SPECTRAL%%:*}; SPEC_PARAM=${MUON_SPECTRAL#*:} ;;
-    *) echo "MUON_SPECTRAL must be ns, polar, power:<p> or top:<f>"; exit 1 ;;
+    damp:*:*|adapt:*:*) SPEC_MODE=${MUON_SPECTRAL%%:*}; SPEC_PARAM=${MUON_SPECTRAL#*:}; SPEC_FACTOR=${SPEC_PARAM#*:}; SPEC_PARAM=${SPEC_PARAM%%:*} ;;
+    bl:*) SPEC_MODE=bl; SPEC_PARAM=${MUON_SPECTRAL#bl:}
+          awk -v k="$SPEC_PARAM" 'BEGIN { exit !(k ~ /^[0-9]*\.?[0-9]+([eE][-+]?[0-9]+)?$/ && k + 0 > 0) }' \
+              || { echo "MUON_SPECTRAL=bl:<k> needs a number k > 0, got '$SPEC_PARAM'"; exit 1; } ;;
+    *) echo "MUON_SPECTRAL must be ns, polar, power:<p>, top:<f>, damp:<f>:<a>, adapt:<gain>:<floor> or bl:<k>"; exit 1 ;;
 esac
 if [ "$SPEC_MODE" != ns ]; then
     case $OPTIMIZER in muon|muon-zero1) ;; *) echo "MUON_SPECTRAL needs OPTIMIZER=muon or muon-zero1"; exit 1 ;; esac
     IMPLIED_SETS="$IMPLIED_SETS muon-spectral"
+    # mode bl lives in its own set on top of muon-spectral (2026-12-10): no other run gets its code
+    [ "$SPEC_MODE" != bl ] || IMPLIED_SETS="$IMPLIED_SETS muon-boundary-layer"
+fi
+[[ ",$PATCHES," != *,muon-boundary-layer,* ]] \
+    || { echo "PATCHES: do not list muon-boundary-layer; MUON_SPECTRAL=bl:<k> adds it (after muon-spectral), nothing else may use it"; exit 1; }
+MUON_ADAPT_EVERY=${MUON_ADAPT_EVERY:-1}
+[[ $MUON_ADAPT_EVERY =~ ^[1-9][0-9]*$ ]] || { echo "MUON_ADAPT_EVERY must be an integer >= 1"; exit 1; }
+if [ "$MUON_ADAPT_EVERY" != 1 ]; then
+    [ "$SPEC_MODE" = adapt ] || { echo "MUON_ADAPT_EVERY needs MUON_SPECTRAL=adapt:0:<floor>"; exit 1; }
+    awk -v g="$SPEC_PARAM" 'BEGIN { exit !(g + 0 == 0) }' || { echo "MUON_ADAPT_EVERY > 1 needs gain 0 (MUON_SPECTRAL=adapt:0:<floor>)"; exit 1; }
+fi
+GRADSTAT=${GRADSTAT:-0}; GRADSTAT_TRACE=${GRADSTAT_TRACE:-}
+case $GRADSTAT in 0|1|norms|both) ;; *) echo "GRADSTAT must be 0, 1, norms or both"; exit 1 ;; esac
+GRADSTAT_FULL=0; GRADSTAT_NORMS=0
+case $GRADSTAT in 1) GRADSTAT_FULL=1 ;; norms) GRADSTAT_NORMS=1 ;; both) GRADSTAT_FULL=1; GRADSTAT_NORMS=1 ;; esac
+[[ -z $GRADSTAT_TRACE || $GRADSTAT_TRACE =~ ^[1-9][0-9]*:[1-9][0-9]*(,[1-9][0-9]*:[1-9][0-9]*)*$ ]] \
+    || { echo "GRADSTAT_TRACE must be first:steps[,first:steps...]"; exit 1; }
+if [ "$GRADSTAT" != 0 ]; then
+    { [ "$OPTIMIZER" = muon-zero1 ] && (( GLOBAL_DP > 1 )); } || { echo "GRADSTAT=$GRADSTAT needs OPTIMIZER=muon-zero1 and GLOBAL_DP>1"; exit 1; }
+    IMPLIED_SETS="$IMPLIED_SETS xdc-gradstat"
+fi
+if [ -n "$GRADSTAT_TRACE" ] && [ "$GRADSTAT_FULL" != 1 ]; then
+    echo "GRADSTAT_TRACE needs GRADSTAT=1 or both"; exit 1
+fi
+XDC_CODEC=${XDC_CODEC:-}; XDC_CODEC_DIAG_EVERY=${XDC_CODEC_DIAG_EVERY:-5}; XDC_CODEC_GAIN_EVERY=${XDC_CODEC_GAIN_EVERY:-10}
+XDC_CODEC_EF=${XDC_CODEC_EF:-0}
+[[ $XDC_CODEC_EF =~ ^[01]$ ]] || { echo "XDC_CODEC_EF must be 0 or 1"; exit 1; }
+[ "$XDC_CODEC_EF" = 0 ] || [ -n "$XDC_CODEC" ] || { echo "XDC_CODEC_EF=1 needs XDC_CODEC"; exit 1; }
+if [ -n "$XDC_CODEC" ]; then
+    [[ $XDC_CODEC =~ ^[BE]:[0-9]*\.?[0-9]+$ ]] || { echo "XDC_CODEC must be B:<alpha> or E:<alpha>, got '$XDC_CODEC'"; exit 1; }
+    { [ "$OPTIMIZER" = muon-zero1 ] && (( GLOBAL_DP == 2 )); } || { echo "XDC_CODEC needs OPTIMIZER=muon-zero1 and GLOBAL_DP=2"; exit 1; }
+    [ "$GRADSTAT" = 0 ] || { echo "XDC_CODEC and GRADSTAT patch the same lines (patch sets xdc-codec, xdc-gradstat): use one"; exit 1; }
+    [[ $XDC_CODEC_DIAG_EVERY =~ ^[1-9][0-9]*$ && $XDC_CODEC_GAIN_EVERY =~ ^[1-9][0-9]*$ ]] \
+        || { echo "XDC_CODEC_DIAG_EVERY and XDC_CODEC_GAIN_EVERY must be integers >= 1"; exit 1; }
+    IMPLIED_SETS="$IMPLIED_SETS xdc-codec"
 fi
 DION_SCALE=${DION_SCALE:-1}
 for set in $IMPLIED_SETS; do
@@ -209,6 +327,8 @@ DION_COMM_DTYPE=${DION_COMM_DTYPE:-bf16}
 DION_SYNC_CHECK=${DION_SYNC_CHECK:-0}
 DION_DRAIN=${DION_DRAIN:-}; DION_RANDOM=${DION_RANDOM:-0}; DION_DIAG=${DION_DIAG:-0}
 DION_TRACE=${DION_TRACE:-}
+SAVE_STEPS=${SAVE_STEPS:-}; LOOKAHEAD=${LOOKAHEAD:-}; LOOKAHEAD_EVAL_SEQS=${LOOKAHEAD_EVAL_SEQS:-128}
+if [ -n "$LOOKAHEAD" ] && (( GLOBAL_DP != 1 )); then echo "LOOKAHEAD needs GLOBAL_DP=1"; exit 1; fi
 DION_QUANT=${DION_QUANT:-0}; DION_QUANT_P=${DION_QUANT_P:-$DION_QUANT}; DION_QUANT_R=${DION_QUANT_R:-$DION_QUANT}
 DION_QUANT_DITHER=${DION_QUANT_DITHER:-1}
 for x in "$DION_QUANT_P" "$DION_QUANT_R"; do
@@ -293,9 +413,13 @@ case $MODE in
         OVERRIDES+=(validation.eval_interval=${EVAL_INTERVAL:-500} validation.eval_iters=$EVAL_ITERS)
         CKPT=save_load; RESUBMIT=true; MAX_RESUBMITS=${MAX_RESUBMITS:-200}
         SUMMARIZE=0
+        EXIT_MARGIN_MINS=${EXIT_MARGIN_MINS:-15}; EXIT_SIGNAL_SECS=${EXIT_SIGNAL_SECS:-600}
         ;;
     *) echo "$USAGE"; exit 1 ;;
 esac
+EXIT_MARGIN_MINS=${EXIT_MARGIN_MINS:-0}; EXIT_SIGNAL_SECS=${EXIT_SIGNAL_SECS:-0}
+[[ $EXIT_MARGIN_MINS =~ ^[0-9]+$ && $EXIT_SIGNAL_SECS =~ ^[0-9]+$ ]] \
+    || { echo "EXIT_MARGIN_MINS and EXIT_SIGNAL_SECS must be non-negative integers"; exit 1; }
 
 ################ Sanity checks (cheap, before anything is queued) ################
 WORLD=$((NODES * 4))
@@ -348,6 +472,12 @@ if [ "$OPTIMIZER" != adam ]; then
                 comm_overlap.overlap_param_gather=false)
     [ "$OPTIMIZER" = muon ] || OVERRIDES+=(ddp.use_layer_wise_param_layout=true)
     [ "$SPEC_MODE" = ns ] || OVERRIDES+=(optimizer.muon_spectral_mode=$SPEC_MODE optimizer.muon_spectral_param=$SPEC_PARAM)
+    case $SPEC_MODE in damp|adapt) OVERRIDES+=(optimizer.muon_spectral_factor=$SPEC_FACTOR) ;; esac
+    case $SPEC_MODE in adapt|bl) OVERRIDES+=(optimizer.muon_spectral_log_dir=RUN_DIR/logs/spectral_adapt
+                                            optimizer.muon_spectral_step0=${MUON_ADAPT_STEP0:-0}
+                                            optimizer.muon_spectral_beta=${MUON_ADAPT_BETA:-0.9}) ;; esac
+    [ "$SPEC_MODE" != adapt ] || OVERRIDES+=(optimizer.muon_spectral_ceil=${MUON_ADAPT_CEIL:-1}
+                                             optimizer.muon_spectral_every=$MUON_ADAPT_EVERY)
     if [ "$OPTIMIZER" = dion-zero1 ]; then
         (( TP == 1 && ETP == 1 )) || { echo "OPTIMIZER=dion-zero1 needs TP=1 and ETP=1 (whole matrices per rank)"; exit 1; }
         OVERRIDES+=(optimizer.muon_extra_scale_factor=$DION_SCALE)
@@ -373,6 +503,8 @@ if (( GLOBAL_DP > 1 )); then
     (( DP % GLOBAL_DP == 0 && EXPT_DP % GLOBAL_DP == 0 )) \
         || { echo "GLOBAL_DP=$GLOBAL_DP must divide DP=$DP and expert DP=$EXPT_DP"; exit 1; }
     OVERRIDES+=(ddp.num_distributed_optimizer_instances=$GLOBAL_DP)
+    if [ "$GRADSTAT_FULL" = 1 ]; then OVERRIDES+=(ddp.record_pre_inter_instance_grads=true); fi
+    if [ "$GRADSTAT_NORMS" = 1 ]; then OVERRIDES+=(ddp.record_pre_inter_instance_sqnorms=true); fi
 fi
 if [ -n "$VPP" ]; then
     (( PP > 1 )) || { echo "VPP needs PP > 1"; exit 1; }
@@ -495,7 +627,13 @@ fi
 if [ "$SPEC_MODE" != ns ]; then
     OPT_TAG+="-spec-$SPEC_MODE"
     if [ "$SPEC_MODE" != polar ]; then OPT_TAG+="$SPEC_PARAM"; fi
+    case $SPEC_MODE in damp|adapt) OPT_TAG+="x$SPEC_FACTOR" ;; esac
+    if [ "$SPEC_MODE" = adapt ] && [ "${MUON_ADAPT_CEIL:-1}" != 1 ]; then OPT_TAG+="to$MUON_ADAPT_CEIL"; fi
+    if [ "$MUON_ADAPT_EVERY" != 1 ]; then OPT_TAG+="-ev$MUON_ADAPT_EVERY"; fi
 fi
+if [ "$GRADSTAT_FULL" = 1 ]; then OPT_TAG+="-gradstat"; fi
+if [ "$GRADSTAT_NORMS" = 1 ]; then OPT_TAG+="-gnorms"; fi
+if [ -n "$XDC_CODEC" ]; then OPT_TAG+="-xdc${XDC_CODEC/:/}"; [ "$XDC_CODEC_EF" = 1 ] && OPT_TAG+="ef"; fi
 PTAG=""   # optional patch sets in the run name, except those the OPTIMIZER implies
 for set in ${PATCHES//,/ }; do
     [[ " $IMPLIED_SETS " == *" $set "* ]] && continue
@@ -549,13 +687,31 @@ fi
 # train/rank_wrapper.sh once made a running job start its training a second time).
 SRC_FILES=$(cd "$WORKDIR" && find train tools conf patches -type f ! -name '*.pyc' ! -path '*/__pycache__/*' | LC_ALL=C sort)
 SRC=$MBCSCS_IOPS/code/src-$(cd "$WORKDIR" && echo "$SRC_FILES" | xargs sha256sum | sha256sum | cut -c1-12)
-if [ ! -d "$SRC" ]; then
+if [ -n "${SRC_SNAPSHOT:-}" ]; then   # reuse an older snapshot (and its job body, below)
+    SRC=$MBCSCS_IOPS/code/${SRC_SNAPSHOT##*/}
+    [ -f "$SRC/train/job_body.sh" ] || { echo "SRC_SNAPSHOT: no code snapshot at $SRC"; exit 1; }
+    echo "SRC_SNAPSHOT: reusing $SRC"
+    if [ "$SPEC_MODE" = bl ] && [ ! -d "$SRC/patches/optional/muon-boundary-layer" ]; then
+        # snapshots of 2026-12-09 have mode bl inside their muon-spectral set, older ones none
+        grep -qs BoundaryLayerAdapter "$SRC"/patches/optional/muon-spectral/megatron-lm/*.patch \
+            || { echo "SRC_SNAPSHOT: $SRC has no mode bl"; exit 1; }
+        PATCHES=$(echo ",$PATCHES," | sed 's/,muon-boundary-layer,/,/; s/^,//; s/,$//')
+        echo "SRC_SNAPSHOT: no set muon-boundary-layer there (bl is in its muon-spectral); patch sets: $PATCHES"
+    fi
+elif [ ! -d "$SRC" ]; then
     mkdir -p "$MBCSCS_IOPS/code"
     SRC_TMP=$(mktemp -d "$MBCSCS_IOPS/code/.src-tmp-XXXXXX")
     (cd "$WORKDIR" && echo "$SRC_FILES" | tar -c -T -) | tar -x -C "$SRC_TMP"
     find "$SRC_TMP" -type f -exec chmod a-w {} +   # accidental edits fail loudly
     chmod 755 "$SRC_TMP"
     mv -T "$SRC_TMP" "$SRC" 2>/dev/null || rm -rf "$SRC_TMP"   # another launch made it first
+fi
+# Exit deadline and pre-limit signal need the job body / rank wrapper / pretrain.py of 2026-12-10 or
+# later: an older rank_wrapper.sh has no handler, so USR1 would kill it and srun the whole step.
+if ! grep -qs exit-deadline "$SRC/train/job_body.sh" || ! grep -qs EXIT_SIGNAL "$SRC/train/rank_wrapper.sh"; then
+    (( EXIT_MARGIN_MINS + EXIT_SIGNAL_SECS > 0 )) \
+        && echo "SRC_SNAPSHOT: $SRC predates the exit deadline and signal: train.exit_duration_in_mins only"
+    EXIT_MARGIN_MINS=0; EXIT_SIGNAL_SECS=0
 fi
 
 TRAIN_ARGS=(--recipe "${RECIPE:-$DEFAULT_RECIPE}"
@@ -565,9 +721,22 @@ TRAIN_ARGS=(--recipe "${RECIPE:-$DEFAULT_RECIPE}"
 for o in "${OVERRIDES[@]}"; do TRAIN_ARGS+=("${o//RUN_DIR/$RUN_DIR}"); done
 if [ "$DION_DIAG" != 0 ]; then TRAIN_ARGS+=(--dion-diag-interval "$DION_DIAG"); fi
 if [ -n "$DION_TRACE" ]; then TRAIN_ARGS+=(--dion-trace "$DION_TRACE" --dion-trace-dir "$MBCSCS_CAP/traces/$EXP_NAME"); fi
+if [ "$GRADSTAT_FULL" = 1 ]; then TRAIN_ARGS+=(--gradstat-dir "$RUN_DIR/logs/gradstat"); fi
+if [ "$GRADSTAT_NORMS" = 1 ]; then TRAIN_ARGS+=(--gradstat-norms-dir "$RUN_DIR/logs/gradnorms"); fi
+if [ -n "$GRADSTAT_TRACE" ]; then TRAIN_ARGS+=(--gradstat-trace "$GRADSTAT_TRACE" --gradstat-trace-dir "$MBCSCS_CAP/traces/$EXP_NAME"); fi
+if [ -n "$SAVE_STEPS" ]; then TRAIN_ARGS+=(--save-steps "$SAVE_STEPS"); fi
+if [ -n "$LOOKAHEAD" ]; then
+    TRAIN_ARGS+=(--lookahead "$LOOKAHEAD" --lookahead-dir "$RUN_DIR/logs/lookahead" --lookahead-eval-seqs "$LOOKAHEAD_EVAL_SEQS")
+fi
+if [ -n "$XDC_CODEC" ]; then
+    TRAIN_ARGS+=(--xdc-codec "$XDC_CODEC" --xdc-codec-dir "$RUN_DIR/logs/xdc_codec"
+                 --xdc-codec-diag-every "$XDC_CODEC_DIAG_EVERY" --xdc-codec-gain-every "$XDC_CODEC_GAIN_EVERY")
+    [ "$XDC_CODEC_EF" = 1 ] && TRAIN_ARGS+=(--xdc-codec-ef)
+fi
 
 if [ "${DRYRUN:-0}" = 1 ]; then
     NODES=1; PARTITION=debug; WALLTIME=00:15:00; NETLOG=0; NSYS=0; RESUBMIT=false; SUMMARIZE=0
+    EXIT_MARGIN_MINS=0; EXIT_SIGNAL_SECS=0
     SCRIPT="$WORKDIR/logs/${JOB_NAME}.sbatch"
     # The dry run resolves the config for the real world size on a single node.
     export WORLD_SIZE=$WORLD
@@ -589,6 +758,7 @@ cat <<EOF
 #SBATCH --error=${WORKDIR}/logs/%x-%j.log
 #SBATCH $([ "$MODE" = train ] && echo --requeue || echo --no-requeue)
 #SBATCH --open-mode=append
+$( (( EXIT_SIGNAL_SECS > 0 )) && echo "#SBATCH --signal=USR1@${EXIT_SIGNAL_SECS}" || echo "# no pre-limit signal (EXIT_SIGNAL_SECS=0)")
 #
 # Generated by launch.sh on $(date -Iseconds) -- self-contained, resubmittable as is.
 
@@ -618,18 +788,21 @@ MAX_RESUBMITS=$MAX_RESUBMITS
 EXCLUDE_FLAKY=$EXCLUDE_FLAKY
 PATCHES=$(printf %q "$PATCHES")
 CRASH_RETRIES=${CRASH_RETRIES:-2}
+EXIT_MARGIN_MINS=$EXIT_MARGIN_MINS
+EXIT_SIGNAL=$( (( EXIT_SIGNAL_SECS > 0 )) && echo USR1 || true)
 TRAIN_ITERS=$STEPS
 BATCH_SCHEDULE=$BATCH_SCHEDULE
 FINAL_EVAL=${FINAL_EVAL:-$([ -n "${MAX_STEPS:-}" ] && echo 0 || echo 1)}
 WANDB_PROJECT=$(printf %q "${WANDB_PROJECT:-}")
 WANDB_ENTITY=$(printf %q "${WANDB_ENTITY:-}")
 WANDB_MODE=$(printf %q "${WANDB_MODE:-}")
+WANDB_ON=$([ -n "${WANDB_API_KEY:-}" ] && echo 1 || echo 0)
 EOF
 [ -n "${NCCL_DEBUG:-}" ] && echo "export NCCL_DEBUG=$NCCL_DEBUG"
 [ -n "${NCCL_DEBUG_SUBSYS:-}" ] && echo "export NCCL_DEBUG_SUBSYS=$NCCL_DEBUG_SUBSYS"
 [ -n "${WORLD_SIZE:-}" ] && echo "export WORLD_SIZE=$WORLD_SIZE RANK=0"
 printf 'TRAIN_ARGS=('; printf ' %q' "${TRAIN_ARGS[@]}"; printf ' )\n\n'
-cat "$WORKDIR/train/job_body.sh"
+cat "$SRC/train/job_body.sh"   # = the working tree's, unless SRC_SNAPSHOT
 } > "$SCRIPT"
 chmod +x "$SCRIPT"
 bash -n "$SCRIPT"
@@ -640,8 +813,18 @@ echo "  scripts: $SRC"
 echo "  layout : nodes=$NODES world=$WORLD TP=$TP PP=$PP CP=$CP EP=$EP DP=$DP MBS=$MBS GBS=$GBS seq=$SEQ_LEN"
 echo "  W&B project: ${WANDB_PROJECT:-none}"
 echo "  logging: NETLOG=$NETLOG NSYS=$NSYS W&B=$([ -n "${WANDB_API_KEY:-}" ] && echo "on${WANDB_MODE:+ ($WANDB_MODE)}" || { [ "${WANDB_MODE:-}" = offline ] && echo "offline (no key)" || echo off; })"
+echo "  exit   : $( (( EXIT_MARGIN_MINS > 0 )) && echo "save + exit at the first step end after Slurm end - ${EXIT_MARGIN_MINS} min" || echo "train.exit_duration_in_mins only"); $( (( EXIT_SIGNAL_SECS > 0 )) && echo "USR1 at Slurm end - ${EXIT_SIGNAL_SECS} s" || echo "no signal")"
+# logs/<job>.sbatch is rewritten by every launch with the same name (5595680's rewrite with --time=02:00:00
+# made a worker take 5593872's 2:10 limit for 2:00 and "extend" it to 2:06 with scontrol, which can only
+# lower it). Each submitted job keeps its own copy, logs/<job>-<id>.sbatch.
+ACTIVE=$(squeue -h -u "$USER" -n "$JOB_NAME" -o %i 2>/dev/null | paste -sd, - || true)
+[ -n "$ACTIVE" ] && echo "  note   : job(s) $ACTIVE with this name are queued/running; their own scripts are" \
+    "logs/${JOB_NAME}-<id>.sbatch (or \$RUN_DIR/logs/sbatch-<id>.sh), their live limit: squeue -j <id> -o '%l %e'"
 if [ "${SUBMIT:-1}" = 1 ]; then
     FLAKY=$([ "$EXCLUDE_FLAKY" = 1 ] && "$WORKDIR/tools/flaky_nodes.sh" || true)
     [ -n "$FLAKY" ] && echo "  exclude: $(scontrol show hostnames "$FLAKY" | wc -l) nodes that recently dropped out of Slurm"
-    sbatch ${FLAKY:+--exclude="$FLAKY"} "$SCRIPT"
+    OUT=$(sbatch ${FLAKY:+--exclude="$FLAKY"} ${DEPENDENCY:+--dependency="$DEPENDENCY"} "$SCRIPT") || { echo "$OUT"; exit 1; }
+    echo "$OUT"
+    JID=${OUT##* }
+    if [[ $JID =~ ^[0-9]+$ ]]; then cp "$SCRIPT" "${SCRIPT%.sbatch}-$JID.sbatch"; fi
 fi

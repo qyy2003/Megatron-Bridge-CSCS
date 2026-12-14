@@ -31,6 +31,8 @@ RUNS = [
     ("consensus + δ 1/4 (fp32 sums)", "fp32comm-x2-quant0.25-cons1-gdp2-max500-codec", 5525424, 0.25, 0.25, 250),
     ("coder: P 7.2%, R 7.2%", "fp32comm-x2-quant0.25-pred-cons1-gdp2-max500-codec", 5533173, 0.25, 0.25, 250),
     ("coder: P 7.2%, R 14%", "fp32comm-x2-quantP0.25R0.5-pred-cons1-gdp2-max500-codec", 5533174, 0.25, 0.5, 250),
+    ("coder: P 10%, R 10%", "fp32comm-x2-quant0.35-pred-cons1-gdp2-max500-codec", 5545219, 0.35, 0.35, 250),
+    ("coder: P 10%, R 14%", "fp32comm-x2-quantP0.35R0.5-pred-cons1-gdp2-max500-codec", 5545220, 0.35, 0.5, 250),
     ("C′ with model seed 4321", "x2-gdp2-max500-seed4321", 5533175, 0.0, 0.0, 100),
 ]
 STEPS = (50, 100, 200, 300, 400, 500)

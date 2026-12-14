@@ -1,0 +1,9 @@
+eval0,t,name,kind,m,n,s2,c,O2,dn2,G2,gn2,d_medium2,d_polar2,beta_P1,beta_P2,hop_bins,hop_rel_bins,seconds
+494,494,module.module.decoder.layers.0.self_attention.out_proj.weight,self_attention.out_proj,1024,2048,2048,1,1098.1795,359.58801,0.0021084339,0.00028603078,0.00035326951,5.8671841,-0.10772264,-3.8352908,7,8,
+494,495,module.module.decoder.layers.0.self_attention.out_proj.weight,self_attention.out_proj,1024,2048,2048,1,1098.2797,360.88394,0.0017406875,0.00024525086,0.00036395535,5.971637,-0.23897712,-1.8925289,6,8,
+494,496,module.module.decoder.layers.0.self_attention.out_proj.weight,self_attention.out_proj,1024,2048,2048,1,1100.0281,352.94921,0.0017131092,0.00018818086,0.00037555252,5.3453303,-0.50114947,-3.4541365,7,8,
+494,497,module.module.decoder.layers.0.self_attention.out_proj.weight,self_attention.out_proj,1024,2048,2048,1,1062.8929,350.97133,0.0053565025,0.00029345568,0.00023285631,14.047112,-0.58635848,-9.2674648,7,8,5.7
+494,494,module.module.decoder.layers.1.self_attention.in_proj.weight,self_attention.in_proj,1024,8224,8224,1,1090.06,298.45643,6.0119755e-05,1.5584759e-05,0.00044511322,3.7884226,-0.56680964,-3.6486439,7,8,
+494,495,module.module.decoder.layers.1.self_attention.in_proj.weight,self_attention.in_proj,1024,8224,8224,1,1088.7815,294.01926,5.8458671e-05,1.5330302e-05,0.00043934843,3.7244293,-0.54857558,-3.6948758,7,8,
+494,496,module.module.decoder.layers.1.self_attention.in_proj.weight,self_attention.in_proj,1024,8224,8224,1,1098.0627,294.76303,6.922388e-05,1.5241609e-05,0.00041682538,4.2249622,-0.67157084,-3.8295602,7,8,
+494,497,module.module.decoder.layers.1.self_attention.in_proj.weight,self_attention.in_proj,1024,8224,8224,1,1090.3806,299.89793,6.3637576e-05,1.5979246e-05,0.00044124164,3.8203385,-0.58848273,-4.2175108,7,8,17.9

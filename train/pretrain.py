@@ -25,6 +25,7 @@ import json
 import math
 import logging
 import os
+import signal
 import socket
 import sys
 import time
@@ -34,6 +35,11 @@ from pathlib import Path
 logger = logging.getLogger("mbcscs.pretrain")
 
 DEFAULT_RECIPE = "qwen35_text_35b_a3b_pretrain_8gpu_gb200_bf16_config"
+# /proc/meminfo, /proc/*/status, smaps_rollup and NUMA-node meminfo say "kB" but mean KiB (1024 B).
+# The netlog and W&B memory values are GB = 1e9 bytes. Until 2026-12-08 they were KiB / 1e6, i.e.
+# 2.4 % too low; records written since carry "host_mem_unit" (see NetTrafficCallback).
+KIB_TO_GB = 1024 / 1e9
+MEM_UNIT = "GB (1e9 bytes)"
 CXI_TELEMETRY = "/sys/class/cxi/{dev}/device/telemetry/{counter}"
 CXI_BYTE_COUNTERS = ("hni_sts_tx_ok_octets", "hni_sts_rx_ok_octets")
 
@@ -61,6 +67,46 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
                         help="Windows 'first:steps[,first:steps...]' of training iterations in which Dion "
                              "writes its trace of single matrices (patch dion/0003) to --dion-trace-dir.")
     parser.add_argument("--dion-trace-dir", default="", help="Directory of the Dion trace files.")
+    parser.add_argument("--gradstat-dir", default="",
+                        help="Every step, write statistics of the gradients that cross between optimizer "
+                             "instances (patch set xdc-gradstat, needs ddp.record_pre_inter_instance_grads) "
+                             "to this directory.")
+    parser.add_argument("--gradstat-trace", default="",
+                        help="first:steps[,first:steps...]: in these windows of iterations also write every "
+                             "instance's own gradients of all Muon matrices to --gradstat-trace-dir.")
+    parser.add_argument("--gradstat-trace-dir", default="", help="Directory of the gradient trace files.")
+    parser.add_argument("--gradstat-norms-dir", default="",
+                        help="Norm-only mode of xdc-gradstat (needs ddp.record_pre_inter_instance_sqnorms): "
+                             "every step every instance writes |own gradient|^2 and |reduced gradient|^2 "
+                             "per parameter segment, and the tokens per expert, to this directory.")
+    parser.add_argument("--xdc-codec", default="",
+                        help="SCHEME:ALPHA (B or E, step size alpha): emulate a compressed exchange of the Muon "
+                             "gradients between the two optimizer instances (patch set xdc-codec).")
+    parser.add_argument("--xdc-codec-dir", default="", help="Per-step codec diagnostics (xdc_r<rank>.csv).")
+    parser.add_argument("--xdc-codec-diag-every", type=int, default=5,
+                        help="One-step update error and d_noise every N coded steps.")
+    parser.add_argument("--xdc-codec-gain-every", type=int, default=10,
+                        help="Scheme B: re-measure the Newton-Schulz gains every N coded steps.")
+    parser.add_argument("--xdc-codec-ef", action="store_true",
+                        help="Error feedback: each instance adds its residual to the next gradient before encoding.")
+    parser.add_argument("--exit-deadline", type=float, default=0.0,
+                        help="UNIX time (job_body.sh: Slurm end time - EXIT_MARGIN_MINS): save and exit at the first "
+                             "step end after it. Lowers train.exit_duration_in_mins, which counts from Megatron's "
+                             "start, never raises it.")
+    parser.add_argument("--exit-signal", default="",
+                        help="Signal name (e.g. USR1): Megatron's exit signal handler saves and exits at the next step "
+                             "end once any rank receives it (train.exit_signal_handler).")
+    parser.add_argument("--save-steps", default="",
+                        help="Comma-separated iterations: save a checkpoint exactly there and nowhere else "
+                             "(overrides checkpoint.save_interval at run time; keep checkpoint.most_recent_k=-1).")
+    parser.add_argument("--lookahead", default="",
+                        help="Comma-separated steps S: one-step lookahead measurement (train/lookahead.py) at the "
+                             "end of step S+1 from theta_S; needs train_iters >= max(S) + 2.")
+    parser.add_argument("--lookahead-dir", default="", help="Output directory of --lookahead (rank 0 CSVs).")
+    parser.add_argument("--lookahead-eval-seqs", type=int, default=128,
+                        help="Sequences of each evaluation batch (A' from batch S+1, B' from batch S+2).")
+    parser.add_argument("--lookahead-alphas", default="0.5,1,2,4", help="Step multiples (all matrices).")
+    parser.add_argument("--lookahead-kind-alphas", default="1,4", help="Step multiples (one matrix kind at a time).")
     parser.add_argument("--dry-run", action="store_true", help="Resolve and print the config, then exit.")
     args, rest = parser.parse_known_args(argv)
     overrides = []
@@ -269,7 +315,10 @@ class NetTrafficCallback:
 
     The counters are the NIC hardware totals (NCCL + Lustre + everything else on the node).
     Each record also carries host memory: the node's MemAvailable / Shmem and this rank's
-    VmRSS / VmHWM (GB), to catch host-memory growth before the kernel OOM-kills a rank.
+    VmRSS / VmHWM, to catch host-memory growth before the kernel OOM-kills a rank. All memory
+    values (``host_mem_gb`` in the file, ``node/*_GB`` in W&B) are GB = 1e9 bytes, converted from
+    the kernel's KiB; the record says so in ``host_mem_unit``. Records without that key (before
+    2026-12-08) hold KiB / 1e6: multiply by 1.024 for GB.
     """
 
     def __init__(self, log_dir: str) -> None:
@@ -302,8 +351,8 @@ class NetTrafficCallback:
     @staticmethod
     def _children_private_gb() -> dict[str, float]:
         """Private dirty memory of this rank's child processes (dataloader workers, checkpoint
-        writers). Their per-prefix attention-mask caches once ran the nodes out of host memory
-        (see dataset.create_attention_mask in the profile); constant since that fix.
+        writers), in GB (1e9 bytes). Their per-prefix attention-mask caches once ran the nodes out
+        of host memory (see dataset.create_attention_mask in the profile); constant since that fix.
         """
         pids: set[str] = set()
         try:
@@ -312,16 +361,16 @@ class NetTrafficCallback:
                     pids.update(f.read().split())
         except OSError:
             return {}
-        kb = 0
+        kib = 0
         for pid in pids:
             try:
                 with open(f"/proc/{pid}/smaps_rollup") as f:
                     for line in f:
                         if line.startswith("Private_Dirty:"):
-                            kb += int(line.split()[1])
+                            kib += int(line.split()[1])  # "kB" = KiB
             except OSError:
                 pass
-        return {"workers_private": round(kb / 1e6, 2), "workers": len(pids)}
+        return {"workers_private": round(kib * KIB_TO_GB, 2), "workers": len(pids)}
 
     @staticmethod
     def _gpu_memory_gb() -> dict[str, float]:
@@ -339,10 +388,10 @@ class NetTrafficCallback:
 
     @staticmethod
     def _gpu_hbm_free_gb() -> dict[str, float]:
-        """Lowest free HBM over the node's GPUs. On GH200 each GPU's memory is a CPU-less NUMA
-        node (4/12/20/28) and CUDA allocations show up there as used memory, so this covers every
-        rank of the node, also the expert-parallel ranks that get the busiest experts (dropless
-        MoE: their activations grow with routing imbalance), unlike the counters above."""
+        """Lowest free HBM over the node's GPUs, in GB (1e9 bytes). On GH200 each GPU's memory is a
+        CPU-less NUMA node (4/12/20/28) and CUDA allocations show up there as used memory, so this
+        covers every rank of the node, also the expert-parallel ranks that get the busiest experts
+        (dropless MoE: their activations grow with routing imbalance), unlike the counters above."""
         free = []
         for node in _gpu_numa_nodes():
             try:
@@ -350,13 +399,14 @@ class NetTrafficCallback:
                     for line in f:
                         parts = line.split()
                         if len(parts) >= 4 and parts[2] == "MemFree:":
-                            free.append(int(parts[3]) / 1e6)  # kB -> GB
+                            free.append(int(parts[3]) * KIB_TO_GB)  # "kB" = KiB -> GB
             except OSError:
                 pass
         return {"gpu_hbm_min_free": round(min(free), 2)} if free else {}
 
     @staticmethod
     def _host_memory_gb() -> dict[str, float]:
+        """Node MemAvailable / Shmem and this rank's VmRSS / VmHWM, in GB (1e9 bytes)."""
         out: dict[str, float] = {}
         for path, keys in (("/proc/meminfo", ("MemAvailable", "Shmem")), ("/proc/self/status", ("VmRSS", "VmHWM"))):
             try:
@@ -364,7 +414,7 @@ class NetTrafficCallback:
                     for line in f:
                         key, _, rest = line.partition(":")
                         if key in keys:
-                            out[key] = round(int(rest.split()[0]) / 1e6, 2)  # kB -> GB
+                            out[key] = round(int(rest.split()[0]) * KIB_TO_GB, 2)  # "kB" = KiB -> GB
             except OSError:
                 pass
         return out
@@ -386,7 +436,8 @@ class NetTrafficCallback:
         mem = {**self._host_memory_gb(), **self._children_private_gb(), **self._gpu_memory_gb(),
                **self._gpu_hbm_free_gb()}
         if self.fh is not None:
-            rec = {"iter": self.step, "t0_ns": self.t0, "t1_ns": t1, "nic_tx_rx_bytes": delta, "host_mem_gb": mem}
+            rec = {"iter": self.step, "t0_ns": self.t0, "t1_ns": t1, "nic_tx_rx_bytes": delta, "host_mem_gb": mem,
+                   "host_mem_unit": MEM_UNIT}
             self.fh.write(json.dumps(rec) + "\n")
         wb = context.state.wandb_logger
         if wb is not None:
@@ -444,10 +495,11 @@ class BatchSizeStepCallback:
     the new batch size from ``consumed_train_samples`` and captures its graphs for it.
     """
 
-    def __init__(self, marker: str) -> None:
+    def __init__(self, marker: str, restart: bool = True) -> None:
         from megatron.bridge.utils.common_utils import get_rank_safe
 
         self.marker = marker
+        self.restart = restart  # False without checkpoint.save/load: reaching a step is an error
         self.rank = get_rank_safe()
 
     def on_train_step_end(self, context) -> None:
@@ -462,6 +514,9 @@ class BatchSizeStepCallback:
         upcoming = calc._get_batch_size_for_samples(ts.consumed_train_samples + current)
         if upcoming == current or ts.step + 1 >= train_cfg.train_iters:
             return
+        if not self.restart:
+            raise SystemExit(f"batch-size step {current} -> {upcoming} after iteration {ts.step + 1} needs "
+                             "checkpoint.save and checkpoint.load (the restart resumes)")
         train_cfg.exit_interval = ts.step + 1
         if self.rank == 0:
             info = {"iteration": ts.step + 1, "consumed_samples": ts.consumed_train_samples + current,
@@ -687,6 +742,249 @@ class DionTraceCallback:
         self.dion.request_trace(None)
 
 
+class GradStatCallback:
+    """Statistics and trace of the cross-instance gradients (optional patch set xdc-gradstat).
+
+    Every rank asks megatron.core.optimizer.xdc_gradstat to record the step that is about to run.
+    Instance 0 then writes per-matrix statistics of every step to ``stats_dir``. ``windows`` is
+    ``first:steps[,first:steps...]`` in training iterations (1-based, as logged): in a window
+    every instance writes its own gradients, as sent, to ``trace_dir``; at the first step of a
+    window and at the step after its last one, instance 0 also writes the momenta before the
+    step and the reduced gradients, so a window can be replayed and the replay checked.
+    With ``norms_dir`` every instance writes the norm-only records of every step there.
+    """
+
+    def __init__(self, stats_dir: str, windows: str, trace_dir: str, norms_dir: str = "") -> None:
+        from megatron.core.optimizer import xdc_gradstat
+
+        self.mod = xdc_gradstat
+        self.stats_dir = stats_dir or None
+        self.trace_dir = trace_dir or None
+        self.norms_dir = norms_dir or None
+        self.windows = []
+        for part in windows.split(",") if windows else []:
+            first, steps = (int(x) for x in part.split(":"))
+            if first < 1 or steps < 1:
+                raise SystemExit(f"--gradstat-trace: bad window {part!r} (first:steps, both >= 1)")
+            self.windows.append((first, first + steps))
+
+    def on_train_step_start(self, context) -> None:
+        step = context.state.train_state.step + 1
+        window = next((w for w in self.windows if w[0] <= step < w[1]), None)
+        buffers = any(step in w for w in self.windows)  # first step of a window, first after it
+        if window is not None and step == window[0]:
+            import torch.distributed as dist
+
+            if dist.get_rank() == 0:
+                logger.info("gradient trace: iterations %d-%d -> %s", window[0], window[1] - 1, self.trace_dir)
+        self.mod.request(step, stats_dir=self.stats_dir, trace_dir=self.trace_dir,
+                         trace=window is not None, buffers=buffers, norms_dir=self.norms_dir)
+
+    def on_train_end(self, context) -> None:
+        self.mod.request(None)
+        self.mod.flush()
+
+
+class XdcCodecCallback:
+    """Emulated compressed cross-datacenter exchange of the Muon gradients (optional patch set xdc-codec).
+
+    ``spec`` is ``SCHEME:ALPHA``. The codec is switched on here, before training, so the first
+    exchange already keeps the own gradients it needs (that step is exchanged exactly); every rank
+    tells it the iteration about to run (dither seeds, log rows).
+    """
+
+    def __init__(self, spec: str, out_dir: str, diag_every: int, gain_every: int, ef: bool = False) -> None:
+        from megatron.core.optimizer import xdc_codec
+
+        scheme, _, alpha = spec.partition(":")
+        try:
+            alpha_f = float(alpha)
+        except ValueError:
+            raise SystemExit(f"--xdc-codec: expected SCHEME:ALPHA, got {spec!r}")
+        xdc_codec.configure(scheme, alpha_f, out_dir or None, diag_every, gain_every, ef=ef)
+        self.mod = xdc_codec
+        # Planned stops (exit timer, exit signal, batch-size step) leave train() through sys.exit
+        # without on_train_end: flush the buffered CSV rows at interpreter exit as well (finish()
+        # writes only the rows not yet flushed, so a second call is a no-op).
+        import atexit
+
+        atexit.register(xdc_codec.finish)
+
+    def on_train_step_start(self, context) -> None:
+        self.mod.set_step(context.state.train_state.step + 1)
+
+    def on_train_end(self, context) -> None:
+        self.mod.finish()
+
+
+def exit_minutes(deadline: float, start_time: float, current: float | None) -> float:
+    """``train.exit_duration_in_mins`` that stops training at the first step end after ``deadline``.
+
+    Megatron's exit timer counts from its own start (``state.start_time``), which comes 3-30 min
+    after the job's start (container start, imports, iopsstor data stalls), so a fixed WALLTIME - k
+    can fire after the Slurm limit (job 5593872). The deadline is absolute; the result never exceeds
+    an explicit ``current`` value and is at least 0.01 (0 would switch the timer off).
+    """
+    mins = max((deadline - start_time) / 60.0, 0.01)
+    return min(mins, current) if current else mins
+
+
+class SaveStepsCallback:
+    """Checkpoint exactly at the listed iterations: sets ``checkpoint.save_interval`` before Bridge's
+    save check of each step (Bridge advances the step after this callback): N at a listed iteration N,
+    else 0 (no regular save, and no extra final save after the loop)."""
+
+    def __init__(self, steps: str) -> None:
+        self.steps = {int(s) for s in steps.split(",") if s.strip()}
+
+    def on_train_step_end(self, context) -> None:
+        n = context.state.train_state.step + 1
+        context.state.cfg.checkpoint.save_interval = n if n in self.steps else 0
+
+
+class ExitDeadline:
+    """Sets the exit timer from an absolute deadline once Megatron's start time is known."""
+
+    def __init__(self, deadline: float) -> None:
+        self.deadline = deadline
+
+    def on_train_start(self, context) -> None:
+        st = context.state
+        cur = st.cfg.train.exit_duration_in_mins
+        new = exit_minutes(self.deadline, st.start_time, cur)
+        st.cfg.train.exit_duration_in_mins = new
+        logger.info("exit timer: %.1f min after Megatron's start (%s), i.e. at the first step end after %s "
+                    "(--exit-deadline %s; train.exit_duration_in_mins was %s)", new,
+                    time.strftime("%H:%M:%S", time.localtime(st.start_time)),
+                    time.strftime("%H:%M:%S", time.localtime(st.start_time + 60 * new)),
+                    time.strftime("%H:%M:%S", time.localtime(self.deadline)), cur)
+
+
+_LIBC = None
+
+
+def _libc():
+    global _LIBC
+    if _LIBC is None:
+        import ctypes
+
+        _LIBC = ctypes.CDLL(None, use_errno=True)
+    return _LIBC
+
+
+def c_signal_handler(sig: int) -> int | None:
+    """Address of the handler the kernel has for ``sig`` (0 = SIG_DFL, 1 = SIG_IGN); None if unknown.
+
+    Python's ``signal.getsignal`` only reports its own table, not a handler a C library installed.
+    """
+    try:
+        import ctypes
+
+        buf = ctypes.create_string_buffer(512)  # >= sizeof(struct sigaction); the handler comes first
+        if _libc().sigaction(sig, None, buf) != 0:
+            return None
+        return ctypes.c_void_p.from_buffer(buf).value or 0
+    except Exception:
+        return None
+
+
+def describe_address(addr: int | None) -> str:
+    """``SIG_DFL``/``SIG_IGN``, or the address with its symbol and library (dladdr)."""
+    if addr is None or addr in (0, 1):
+        return {None: "unknown", 0: "SIG_DFL", 1: "SIG_IGN"}[addr]
+    try:
+        import ctypes
+
+        class DlInfo(ctypes.Structure):
+            _fields_ = [("fname", ctypes.c_char_p), ("fbase", ctypes.c_void_p),
+                        ("sname", ctypes.c_char_p), ("saddr", ctypes.c_void_p)]
+
+        info = DlInfo()
+        if _libc().dladdr(ctypes.c_void_p(addr), ctypes.byref(info)):
+            return f"{addr:#x} ({(info.sname or b'?').decode()} in {(info.fname or b'?').decode()})"
+    except Exception:
+        pass
+    return f"{addr:#x}"
+
+
+def describe_handler(h) -> str:
+    if h is None:
+        return "None (not installed from Python)"
+    if h in (signal.SIG_DFL, signal.SIG_IGN):
+        return signal.Handlers(h).name
+    return f"{getattr(h, '__module__', '?')}.{getattr(h, '__qualname__', repr(h))}"
+
+
+class ExitSignalGuard:
+    """Keeps the exit signal working for the whole run.
+
+    Job 5596507: USR1 reached the trainer (rank_wrapper.sh forwarded it to the Python pid), but
+    Bridge's flag was never set and training ran on to the deadline. Bridge installs its handler
+    when the config is set on its global state, before the process groups, data loaders, W&B and
+    the first collectives exist. At train start and after every step this guard checks the
+    signal's disposition, logs what replaced or blocked Bridge's handler (a Python handler, or a
+    C-level owner found with dladdr), and installs a handler that sets Bridge's own flag
+    (``state.signal_handler``), so ``checkpoint_and_decide_exit`` (after ``on_train_step_end``)
+    saves and exits at that step end. Second path, independent of signal delivery:
+    rank_wrapper.sh appends to ``request_file`` ($EXIT_REQUEST_FILE) when the signal arrives.
+    """
+
+    def __init__(self, sig: int, request_file: str = "") -> None:
+        self.sig = sig
+        self.name = signal.Signals(sig).name
+        self.request_file = request_file
+        self.flag = None  # Bridge's DistributedSignalHandler (its _signal_received is the flag)
+        self.c_addr = None  # kernel-side handler right after our install (Python's C trampoline)
+        self.seen: dict[str, int] = {}
+        self.rank = os.environ.get("RANK", os.environ.get("SLURM_PROCID", "?"))
+        self.handler = self._handler  # one bound method: each attribute access makes a new one
+
+    def _handler(self, signum, frame) -> None:
+        self.flag._signal_received = True
+        # os.write, not print/logging: the handler may interrupt a print in progress (reentrant call).
+        os.write(2, f"[exit signal] rank {self.rank}: {self.name} received {time.strftime('%H:%M:%S')}, "
+                    "save and exit at the next step end\n".encode())
+
+    def _install(self) -> None:
+        signal.signal(self.sig, self.handler)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, [self.sig])
+        self.c_addr = c_signal_handler(self.sig)
+
+    def _state(self) -> tuple[str, str, bool]:
+        return (describe_handler(signal.getsignal(self.sig)), describe_address(c_signal_handler(self.sig)),
+                self.sig in signal.pthread_sigmask(signal.SIG_BLOCK, []))
+
+    def on_train_start(self, context) -> None:
+        self.flag = context.state.signal_handler
+        py, c, blocked = self._state()
+        self._install()
+        logger.info("exit signal %s at train start: Python handler %s, kernel handler %s, %s in the main thread, "
+                    "flag %s; installed the guard's handler (kernel %s), checked after every step; request file %s",
+                    self.name, py, c, "BLOCKED" if blocked else "not blocked", self.flag._signal_received,
+                    describe_address(self.c_addr), self.request_file or "none")
+
+    def on_train_step_end(self, context) -> None:
+        problems = []
+        if signal.getsignal(self.sig) is not self.handler:
+            problems.append(f"Python handler is {describe_handler(signal.getsignal(self.sig))}")
+        c = c_signal_handler(self.sig)
+        if c != self.c_addr:
+            problems.append(f"kernel handler is {describe_address(c)}, not {describe_address(self.c_addr)}")
+        if self.sig in signal.pthread_sigmask(signal.SIG_BLOCK, []):
+            problems.append("blocked in the main thread")
+        if problems:
+            key = "; ".join(problems)
+            n = self.seen[key] = self.seen.get(key, 0) + 1
+            if n <= 3 or n % 100 == 0:
+                logger.warning("exit signal %s after step %d: %s (%d times): re-installed", self.name,
+                               context.state.train_state.step, key, n)
+            self._install()
+        if self.request_file and not self.flag._signal_received and os.path.exists(self.request_file):
+            self.flag._signal_received = True
+            logger.warning("exit request file %s exists (rank_wrapper.sh received %s): save and exit at this "
+                           "step end (step %d)", self.request_file, self.name, context.state.train_state.step)
+
+
 class FinalEvalSwitch:
     """Optionally skip Bridge's validation and test passes after the last training step.
 
@@ -789,6 +1087,11 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s: %(message)s")
     args, overrides = parse_args(argv)
     cfg = build_config(args, overrides)
+    if args.exit_signal:
+        # Before pretrain(): Bridge installs the handler when the config is set on its global state.
+        name = args.exit_signal.upper()
+        cfg.train.exit_signal_handler = True
+        cfg.train.exit_signal = signal.Signals[name if name.startswith("SIG") else "SIG" + name]
 
     if args.dry_run:
         # Same validation the real run performs before initializing (parallel sizes, batch
@@ -815,10 +1118,34 @@ def main(argv: list[str] | None = None) -> None:
         callbacks.register("on_train_step_start", net.on_train_step_start)
         callbacks.register("on_train_step_end", net.on_train_step_end)
     callbacks.register("on_train_end", FinalEvalSwitch(bool(args.final_eval)).on_train_end)
+    if args.exit_deadline > 0:
+        callbacks.register("on_train_start", ExitDeadline(args.exit_deadline).on_train_start)
+    if args.exit_signal:
+        guard = ExitSignalGuard(cfg.train.exit_signal, os.environ.get("EXIT_REQUEST_FILE", ""))
+        callbacks.register("on_train_start", guard.on_train_start)
+        callbacks.register("on_train_step_end", guard.on_train_step_end)
+    raw_forward_step = forward_step
     data_wait = DataWaitTimer()
     callbacks.register("on_train_step_start", data_wait.on_train_step_start)
     callbacks.register("on_train_step_end", data_wait.on_train_step_end)
     forward_step = data_wait.wrap(forward_step)
+    if args.save_steps:
+        if not cfg.checkpoint.save:
+            raise SystemExit("--save-steps needs checkpoint.save")
+        callbacks.register("on_train_step_end", SaveStepsCallback(args.save_steps).on_train_step_end)
+    if args.lookahead:
+        from lookahead import Lookahead, parse_floats
+
+        steps = [int(s) for s in args.lookahead.split(",") if s.strip()]
+        if not args.lookahead_dir:
+            raise SystemExit("--lookahead needs --lookahead-dir")
+        if cfg.train.train_iters < max(steps) + 2:
+            raise SystemExit(f"--lookahead {args.lookahead} needs train_iters >= {max(steps) + 2}")
+        look = Lookahead(steps, args.lookahead_dir, raw_forward_step, args.lookahead_eval_seqs,
+                         parse_floats(args.lookahead_alphas), parse_floats(args.lookahead_kind_alphas))
+        callbacks.register("on_train_step_start", look.on_train_step_start)
+        callbacks.register("on_train_step_end", look.on_train_step_end)
+        forward_step = look.wrap(forward_step)  # outermost: sees training's own data iterator
     if args.train_time_log:
         tt = TrainTimeCallback(args.train_time_log, data_wait)
         callbacks.register("on_train_start", tt.on_train_start)
@@ -834,10 +1161,24 @@ def main(argv: list[str] | None = None) -> None:
         trace = DionTraceCallback(args.dion_trace, args.dion_trace_dir)
         callbacks.register("on_train_step_start", trace.on_train_step_start)
         callbacks.register("on_train_end", trace.on_train_end)
+    if args.gradstat_dir or args.gradstat_trace or args.gradstat_norms_dir:  # before the batch-size step callback
+        if args.gradstat_trace and not args.gradstat_trace_dir:
+            raise SystemExit("--gradstat-trace needs --gradstat-trace-dir")
+        gradstat = GradStatCallback(args.gradstat_dir, args.gradstat_trace, args.gradstat_trace_dir,
+                                    args.gradstat_norms_dir)
+        callbacks.register("on_train_step_start", gradstat.on_train_step_start)
+        callbacks.register("on_train_step_end", lambda context: gradstat.mod.request(None))
+        callbacks.register("on_train_end", gradstat.on_train_end)
+    if args.xdc_codec:  # before the batch-size step callback, which may exit
+        codec = XdcCodecCallback(args.xdc_codec, args.xdc_codec_dir, args.xdc_codec_diag_every,
+                                 args.xdc_codec_gain_every, args.xdc_codec_ef)
+        callbacks.register("on_train_step_start", codec.on_train_step_start)
+        callbacks.register("on_train_end", codec.on_train_end)
     if args.batch_step_marker and cfg.train.step_batch_size_schedule:
-        if not (cfg.checkpoint.save and cfg.checkpoint.load):
-            raise SystemExit("--batch-step-marker needs checkpoint.save and checkpoint.load (the restart resumes)")
-        callbacks.register("on_train_step_end", BatchSizeStepCallback(args.batch_step_marker).on_train_step_end)
+        # Without save/load (e.g. a no-save smoke test) the run may start but must not reach a step.
+        restart = bool(cfg.checkpoint.save and cfg.checkpoint.load)
+        callbacks.register("on_train_step_end",
+                           BatchSizeStepCallback(args.batch_step_marker, restart).on_train_step_end)
 
     pretrain(cfg, forward_step, callbacks=callbacks)
 

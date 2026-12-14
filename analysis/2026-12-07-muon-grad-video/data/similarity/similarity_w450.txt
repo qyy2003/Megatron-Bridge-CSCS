@@ -1,0 +1,99 @@
+trace window 450-497, analysed steps [451, 459, 467, 475, 483, 491], basis: singular vectors of the momentum before each step
+bands of singular directions by rank; diagonal = left and right directions of the same band
+
+all: whole matrix cos_ab 0.8985  cos_l1 -0.7664  cos_gm -0.4602
+  band (left = right)         e_a      e_m   cos_ab   cos_l1   cos_gm
+  top 1%                   0.5323   0.6001   0.9955  -0.9013  -0.7302
+  1-10%                    0.0242   0.2008   0.8373  -0.7362  -0.4387
+  10-50%                   0.0102   0.1550   0.4367  -0.4010  -0.1610
+  50-100%                  0.0033   0.0441   0.2497  -0.2355  -0.0781
+  off-diagonal + outside   0.4300
+
+eh_proj: whole matrix cos_ab 0.9456  cos_l1 -0.8204  cos_gm -0.5436
+  band (left = right)         e_a      e_m   cos_ab   cos_l1   cos_gm
+  top 1%                   0.5930   0.6699   0.9981  -0.9419  -0.7766
+  1-10%                    0.0407   0.2124   0.9248  -0.7869  -0.4585
+  10-50%                   0.0114   0.1025   0.6050  -0.4621  -0.1474
+  50-100%                  0.0022   0.0151   0.3863  -0.2829  -0.0458
+  off-diagonal + outside   0.3527
+
+mlp.linear_fc1: whole matrix cos_ab 0.8205  cos_l1 -0.7350  cos_gm -0.3739
+  band (left = right)         e_a      e_m   cos_ab   cos_l1   cos_gm
+  top 1%                   0.2620   0.4438   0.9973  -0.9597  -0.8401
+  1-10%                    0.0220   0.2476   0.9453  -0.9119  -0.7416
+  10-50%                   0.0080   0.2259   0.4893  -0.5361  -0.3715
+  50-100%                  0.0033   0.0828   0.2799  -0.3208  -0.1931
+  off-diagonal + outside   0.7046
+
+mlp.linear_fc2: whole matrix cos_ab 0.8997  cos_l1 -0.7994  cos_gm -0.4924
+  band (left = right)         e_a      e_m   cos_ab   cos_l1   cos_gm
+  top 1%                   0.5551   0.4852   0.9974  -0.9503  -0.8501
+  1-10%                    0.0192   0.1999   0.8934  -0.7878  -0.4765
+  10-50%                   0.0125   0.2360   0.4736  -0.4217  -0.1708
+  50-100%                  0.0057   0.0789   0.2807  -0.2521  -0.0697
+  off-diagonal + outside   0.4075
+
+mtp_model_layer.mlp.linear_fc1: whole matrix cos_ab 0.9542  cos_l1 -0.8593  cos_gm -0.5275
+  band (left = right)         e_a      e_m   cos_ab   cos_l1   cos_gm
+  top 1%                   0.6062   0.6762   0.9975  -0.9648  -0.7449
+  1-10%                    0.0297   0.1754   0.9608  -0.8505  -0.5651
+  10-50%                   0.0043   0.1148   0.6259  -0.4968  -0.1462
+  50-100%                  0.0008   0.0335   0.3784  -0.2410   0.0447
+  off-diagonal + outside   0.3590
+
+mtp_model_layer.mlp.linear_fc2: whole matrix cos_ab 0.9611  cos_l1 -0.8787  cos_gm -0.5913
+  band (left = right)         e_a      e_m   cos_ab   cos_l1   cos_gm
+  top 1%                   0.7220   0.7454   0.9972  -0.9533  -0.7633
+  1-10%                    0.0294   0.1397   0.9355  -0.7404  -0.3747
+  10-50%                   0.0049   0.0915   0.5162  -0.3743  -0.0338
+  50-100%                  0.0013   0.0234   0.2367  -0.1331   0.0203
+  off-diagonal + outside   0.2424
+
+mtp_model_layer.self_attention.linear_proj: whole matrix cos_ab 0.9732  cos_l1 -0.8679  cos_gm -0.6310
+  band (left = right)         e_a      e_m   cos_ab   cos_l1   cos_gm
+  top 1%                   0.6946   0.8105   0.9966  -0.9522  -0.8005
+  1-10%                    0.0266   0.1267   0.9432  -0.7756  -0.4403
+  10-50%                   0.0035   0.0539   0.6157  -0.4772  -0.0561
+  50-100%                  0.0008   0.0089   0.4204  -0.3271   0.0331
+  off-diagonal + outside   0.2746
+
+mtp_model_layer.self_attention.linear_qkv: whole matrix cos_ab 0.9353  cos_l1 -0.8361  cos_gm -0.4784
+  band (left = right)         e_a      e_m   cos_ab   cos_l1   cos_gm
+  top 1%                   0.5480   0.6518   0.9979  -0.9565  -0.7317
+  1-10%                    0.0303   0.2163   0.8856  -0.7439  -0.3838
+  10-50%                   0.0111   0.1170   0.4008  -0.3255  -0.0852
+  50-100%                  0.0017   0.0149   0.2529  -0.1754   0.0254
+  off-diagonal + outside   0.4089
+
+self_attention.in_proj: whole matrix cos_ab 0.8347  cos_l1 -0.6847  cos_gm -0.3926
+  band (left = right)         e_a      e_m   cos_ab   cos_l1   cos_gm
+  top 1%                   0.4364   0.5688   0.9904  -0.8068  -0.7035
+  1-10%                    0.0211   0.2250   0.6935  -0.6119  -0.3476
+  10-50%                   0.0100   0.1586   0.3053  -0.2926  -0.1025
+  50-100%                  0.0026   0.0475   0.1276  -0.1161  -0.0371
+  off-diagonal + outside   0.5299
+
+self_attention.linear_proj: whole matrix cos_ab 0.9574  cos_l1 -0.8091  cos_gm -0.4821
+  band (left = right)         e_a      e_m   cos_ab   cos_l1   cos_gm
+  top 1%                   0.6092   0.8167   0.9964  -0.9106  -0.6428
+  1-10%                    0.0286   0.1373   0.8857  -0.7235  -0.3662
+  10-50%                   0.0056   0.0418   0.5030  -0.3850  -0.0688
+  50-100%                  0.0008   0.0043   0.2923  -0.2351  -0.0129
+  off-diagonal + outside   0.3558
+
+self_attention.linear_qkv: whole matrix cos_ab 0.9591  cos_l1 -0.8437  cos_gm -0.6094
+  band (left = right)         e_a      e_m   cos_ab   cos_l1   cos_gm
+  top 1%                   0.6619   0.7523   0.9976  -0.9377  -0.8162
+  1-10%                    0.0233   0.1729   0.8766  -0.7640  -0.4139
+  10-50%                   0.0069   0.0685   0.4779  -0.4280  -0.0937
+  50-100%                  0.0006   0.0063   0.2989  -0.2679  -0.0197
+  off-diagonal + outside   0.3073
+
+self_attention.out_proj: whole matrix cos_ab 0.8529  cos_l1 -0.6166  cos_gm -0.3720
+  band (left = right)         e_a      e_m   cos_ab   cos_l1   cos_gm
+  top 1%                   0.5019   0.6353   0.9885  -0.7634  -0.5830
+  1-10%                    0.0321   0.2007   0.6870  -0.5648  -0.3269
+  10-50%                   0.0180   0.1387   0.3728  -0.3373  -0.1089
+  50-100%                  0.0066   0.0253   0.2114  -0.1945  -0.0385
+  off-diagonal + outside   0.4415
+

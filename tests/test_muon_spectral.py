@@ -1,14 +1,21 @@
-"""Unit tests of the muon-spectral patch set (spectral_update in emerging_optimizers.py), 1 GPU.
+"""Unit tests of the muon-spectral patch set (spectral_update, damp_top_directions and
+SpectralStepAdapter in emerging_optimizers.py), 1 GPU.
 
     SNAP=<snapshot with muon-zero1,muon-spectral> TEST=tests/test_muon_spectral.py NPROC=1 sbatch tests/run_dion_tests.sbatch
+
+The measurement stagger (2026-12-08) is checked against tests/muon_spectral_adapter_v1.py, a copy of the
+adapter before it. Mode "bl" (BoundaryLayerAdapter) is in its own set since 2026-12-10, with its tests (the former
+section (f)) in tests/test_muon_boundary_layer.py; this file runs on muon-spectral without that set.
 """
 import math
+import os
 import sys
+import tempfile
 import time
 
 import torch
 
-from megatron.core.optimizer.emerging_optimizers import spectral_update
+from megatron.core.optimizer.emerging_optimizers import SpectralStepAdapter, damp_top_directions, spectral_update
 from emerging_optimizers.orthogonalized_optimizers.muon_utils import newton_schulz
 
 FAILED = []
@@ -71,6 +78,387 @@ for m, n in ((512, 256), (256, 512), (300, 300)):
         proj = u[:, :r] @ (u[:, :r].T @ top.double() @ vh[:r].T) @ vh[:r]
         check(f"top 1/4 {tag}: lies in the gradient's top-r singular subspace",
               float((proj - top.double()).norm() / top.norm()) < 1e-3)
+        # damp: Newton-Schulz with the step along the gradient's top directions multiplied by a factor
+        rd = math.ceil(0.01 * k)
+        damped = damp_top_directions(ns, g, 0.01, 0.25)
+        cn = torch.einsum("ik,ij,kj->k", u, ns.double(), vh)  # u_i^T X v_i of every singular direction
+        cd = torch.einsum("ik,ij,kj->k", u, damped.double(), vh)
+        check(f"damp 1% x0.25 {tag}: top r={rd} directions scaled by 0.25",
+              float((cd[:rd] / cn[:rd] - 0.25).abs().max()) < 1e-3, f"(ratios {[round(float(x), 4) for x in (cd[:rd] / cn[:rd])[:3]]})")
+        check(f"damp 1% x0.25 {tag}: other directions unchanged",
+              float((cd[rd:] - cn[rd:]).abs().max()) < 1e-3 * float(cn.abs().max()),
+              f"(max change {float((cd[rd:] - cn[rd:]).abs().max()):.1e})")
+        removed = (ns - damped).double()
+        proj = u[:, :rd] @ (u[:, :rd].T @ removed @ vh[:rd].T) @ vh[:rd]
+        check(f"damp 1% x0.25 {tag}: only the top-r subspace changes",
+              float((proj - removed).norm() / removed.norm()) < 1e-3)
+        check(f"damp factor 1 {tag}: unchanged", float((damp_top_directions(ns, g, 0.01, 1.0) - ns).abs().max()) < 1e-5)
+# adapt: per-rank step factors steered by the slope after each step (SpectralStepAdapter)
+for m, n in ((512, 256), (256, 512), (300, 300)):
+    tag = f"{m}x{n}"
+    k = min(m, n)
+    nest = torch.randn(m, n, device=dev) + 3.0 * torch.randn(m, 8, device=dev) @ torch.randn(8, n, device=dev)
+    ns = newton_schulz(nest, steps=5)
+    u, sv, vh = torch.linalg.svd(nest.double(), full_matrices=False)
+    p_ns = torch.einsum("ik,ij,kj->k", u, ns.double(), vh)  # Newton-Schulz factor per direction
+    idx = SpectralStepAdapter.bin_index(k, dev)
+    nb = int(idx.max()) + 1
+    check(f"adapt {tag}: bins", nb == 8 and int((idx == 0).sum()) == 1 and int((idx <= 1).sum()) == math.ceil(0.01 * k)
+          and int((idx <= 4).sum()) == math.ceil(0.10 * k) and bool((idx[1:] >= idx[:-1]).all()))
+
+    # gain 0: measures only. The slopes it sums are <g2, direction i of the previous update>.
+    ad = SpectralStepAdapter(0.0, 0.05, beta=0.0)
+    out = ad.update("w", ns, nest, torch.randn(m, n, device=dev))
+    check(f"adapt gain 0 {tag}: update returned as is", out is ns)
+    g2 = torch.randn(m, n, device=dev)
+    out = ad.update("w", ns, nest, g2)
+    a = p_ns * torch.einsum("ik,ij,kj->k", u, g2.double(), vh)
+    want_a = torch.zeros(nb, dtype=torch.float64, device=dev).index_add_(0, idx, a)
+    want_d = torch.zeros(nb, dtype=torch.float64, device=dev).index_add_(0, idx, a.abs())
+    st = ad.parts["w"]
+    check(f"adapt gain 0 {tag}: slopes after the step per bin",
+          float((st["num"] - want_a).abs().max()) < 1e-6 * float(want_d.max()) and float((st["den"] - want_d).abs().max()) < 1e-6 * float(want_d.max()),
+          f"max err {float((st['num'] - want_a).abs().max()):.2e} of {float(want_d.max()):.2e}")
+    check(f"adapt gain 0 {tag}: factors stay 1", out is ns and float(st["logc"].abs().max()) == 0.0)
+
+    # every direction uphill after the step (fresh gradient = -momentum): all factors drop by exp(-gain)
+    ad = SpectralStepAdapter(0.5, 0.05, beta=0.0)
+    ad.update("w", ns, nest, g2)
+    out = ad.update("w", ns, nest, -nest)
+    check(f"adapt {tag}: all uphill -> every factor exp(-gain)",
+          float((ad.parts["w"]["logc"] + 0.5).abs().max()) < 1e-9 and float((out - math.exp(-0.5) * ns).abs().max()) < 1e-4,
+          f"max diff {float((out - math.exp(-0.5) * ns).abs().max()):.2e}")
+    out = ad.update("w", ns, nest, nest)  # all still downhill: back up, capped at 1
+    check(f"adapt {tag}: all downhill -> factors back to 1", float(ad.parts["w"]["logc"].abs().max()) == 0.0 and out is ns)
+    up = SpectralStepAdapter(0.5, 0.05, beta=0.0, ceil=2.0)  # with a ceiling above 1 the step may also grow
+    up.update("w", ns, nest, g2)
+    out = up.update("w", ns, nest, nest)
+    check(f"adapt {tag}: ceiling 2, all downhill -> every factor exp(gain)",
+          float((up.parts["w"]["logc"] - 0.5).abs().max()) < 1e-9 and float((out - math.exp(0.5) * ns).abs().max()) < 2e-4)
+    out = up.update("w", ns, nest, nest)
+    check(f"adapt {tag}: ceiling 2 holds", float((up.parts["w"]["logc"] - math.log(2.0)).abs().max()) < 1e-12
+          and float((out - 2.0 * ns).abs().max()) < 3e-4)
+
+    # only the top 10% uphill: only those bins shrink, the update changes only along those directions
+    r10 = math.ceil(0.10 * k)
+    sign = torch.ones(k, dtype=torch.float64, device=dev)
+    sign[:r10] = -1.0
+    g_mixed = ((u * (sv * sign)) @ vh).float()
+    ad = SpectralStepAdapter(0.5, 0.05, beta=0.0)
+    ad.update("w", ns, nest, g2)
+    out = ad.update("w", ns, nest, g_mixed)
+    c_out = torch.einsum("ik,ij,kj->k", u, out.double(), vh) / p_ns
+    check(f"adapt {tag}: top 10% uphill -> those directions x exp(-gain), others unchanged",
+          float((c_out[:r10] - math.exp(-0.5)).abs().max()) < 1e-3 and float((c_out[r10:] - 1).abs().max()) < 1e-3,
+          f"top {float(c_out[:r10].min()):.4f}..{float(c_out[:r10].max()):.4f}, rest {float(c_out[r10:].min()):.4f}..{float(c_out[r10:].max()):.4f}")
+    for _ in range(20):
+        out = ad.update("w", ns, nest, g_mixed)
+    check(f"adapt {tag}: factors stop at the floor", abs(float(ad.parts["w"]["logc"].min()) - math.log(0.05)) < 1e-12
+          and float(ad.parts["w"]["logc"][5:].abs().max()) == 0.0)
+
+
+# ---------------------------------------------------------------------------------------------
+# Measurement stagger (MUON_ADAPT_EVERY = K, config muon_spectral_every; 2026-12-08)
+# ---------------------------------------------------------------------------------------------
+from muon_spectral_adapter_v1 import SpectralStepAdapter as AdapterV1  # the adapter before the stagger
+
+tmp_st = tempfile.mkdtemp()
+NUM = ("after", "abs_after", "before_in", "sum_c", "min_c")
+INT = ("matrices", "dirs", "uphill", "dirs_after", "mats_after")
+
+
+def read_log(path):
+    """{(step, rows, cols, part, bin): row dict with numbers} of an adapt_r*.csv."""
+    lines = open(path).read().splitlines()
+    head = lines[0].split(",")
+    out = {}
+    for line in lines[1:]:
+        r = dict(zip(head, line.split(",")))
+        key = tuple(int(r[k]) for k in ("step", "rows", "cols", "part", "bin"))
+        out[key] = {k: (float(v) if k in NUM else int(v)) for k, v in r.items() if k in NUM + INT}
+    return head, out
+
+
+SHAPES = ((96, 64), (64, 160), (80, 80), (48, 64), (48, 64))  # the last two: same shape, other part labels
+STEPS = 10
+gen = torch.Generator(device=dev).manual_seed(1)
+INPUTS = []  # per step and part: (nest, grad, Newton-Schulz update of nest)
+for t in range(STEPS):
+    row = []
+    for m, n in SHAPES:
+        nest = torch.randn(m, n, device=dev, generator=gen) + 2.0 * (
+            torch.randn(m, 4, device=dev, generator=gen) @ torch.randn(4, n, device=dev, generator=gen))
+        row.append((nest, torch.randn(m, n, device=dev, generator=gen), newton_schulz(nest, steps=5)))
+    INPUTS.append(row)
+
+
+def run_adapter(ad, labels=None, held=None):
+    """Feed INPUTS through an adapter; returns (all outputs identical objects, outputs, held per step)."""
+    same, outs, held_log = True, [], []
+    for t in range(STEPS):
+        for j, (nest, grad, upd) in enumerate(INPUTS[t]):
+            out = ad.update(("p", j), upd, nest, grad, label=j if labels is None else labels[j])
+            same = same and out is upd
+            outs.append(out)
+        ad.end_step()
+        if hasattr(ad, "held_bytes"):
+            held_log.append(([ad.parts[("p", j)]["vecs"] is not None for j in range(len(SHAPES))], ad.held_bytes()))
+    if ad.log_file is not None:
+        ad.log_file.close()
+    return same, outs, held_log
+
+
+def rel(a, b, scale):
+    return abs(a - b) / max(abs(scale), 1e-300)
+
+
+# (a) K = 1 logs what the adapter before the stagger logged (directions now kept in fp32: the slopes
+#     after the step may differ in the 7th digit; everything else is the same computation)
+_, _, _ = run_adapter(AdapterV1(0.0, 0.1, log_dir=os.path.join(tmp_st, "v1")))
+ad_k1 = SpectralStepAdapter(0.0, 0.1, log_dir=os.path.join(tmp_st, "k1"))
+same1, _, held1 = run_adapter(ad_k1)
+_, v1 = read_log(os.path.join(tmp_st, "v1", "adapt_r000.csv"))
+head1, k1 = read_log(os.path.join(tmp_st, "k1", "adapt_r000.csv"))
+check("stagger K=1: log header = old columns + dirs_after,mats_after",
+      ",".join(head1) == "step,rows,cols,part,bin,matrices,dirs,after,abs_after,before_in,uphill,sum_c,min_c,dirs_after,mats_after")
+worst = {"after": 0.0, "before_in": 0.0, "exact": 0}
+up_diff = 0
+for key, old in v1.items():
+    new = k1.get(key)
+    if new is None:
+        worst["exact"] += 1
+        continue
+    worst["exact"] += sum(old[k] != new[k] for k in ("matrices", "dirs", "sum_c", "min_c"))
+    up_diff += abs(old["uphill"] - new["uphill"])
+    worst["after"] = max(worst["after"], rel(old["after"], new["after"], old["abs_after"]),
+                         rel(old["abs_after"], new["abs_after"], old["abs_after"]))
+    worst["before_in"] = max(worst["before_in"], rel(old["before_in"], new["before_in"], old["before_in"]))
+check("stagger K=1: same lines, matrices, dirs, factors as before", len(v1) == len(k1) == STEPS * len(SHAPES) * 8 and worst["exact"] == 0,
+      f"({len(v1)} / {len(k1)} lines, {worst['exact']} differences)")
+check("stagger K=1: before_in as before (same fp64 computation)", worst["before_in"] < 1e-12, f"(max rel. diff {worst['before_in']:.1e})")
+check("stagger K=1: after, abs_after as before to fp32 directions", worst["after"] < 1e-5 and up_diff <= 1,
+      f"(max diff {worst['after']:.1e} of the bin's abs_after; uphill counts differ by {up_diff} in total)")
+check("stagger K=1: dirs_after / mats_after = directions / matrices scored (all but step 1)",
+      all(r["dirs_after"] == (0 if s == 1 else k1[(s - 1, m, n, p, b)]["dirs"]) and r["mats_after"] == (0 if s == 1 else 1)
+          for (s, m, n, p, b), r in k1.items()))
+check("stagger K=1 gain 0: every returned update is the input tensor itself", same1)
+check("stagger K=1: every part holds its directions (fp32) and update between steps",
+      all(all(flags) for flags, _ in held1) and all(st["vecs"].dtype == torch.float32 and st["update"].dtype == torch.float32
+                                                    for st in ad_k1.parts.values()))
+# K = 1 with a gain: the controller path is the one of before (factors and updates to fp32 directions)
+adv1, adk1 = AdapterV1(0.5, 0.05, beta=0.0), SpectralStepAdapter(0.5, 0.05, beta=0.0)
+_, outs_v1, _ = run_adapter(adv1)
+_, outs_k1, _ = run_adapter(adk1)
+dlogc = max(float((adv1.parts[("p", j)]["logc"] - adk1.parts[("p", j)]["logc"]).abs().max()) for j in range(len(SHAPES)))
+dout = max(float((a - b).abs().max() / b.abs().max()) for a, b in zip(outs_k1, outs_v1))
+check("stagger K=1 gain 0.5: same factors and updates as before", dlogc < 1e-6 and dout < 1e-5,
+      f"(max |d log c| {dlogc:.1e}, max rel. update diff {dout:.1e}, factors moved: {float(adk1.parts[('p', 0)]['logc'].min()):.3f})")
+
+# (b) K = 3: each part measured once per 3 steps, with the slopes K = 1 gives on those steps
+K = 3
+ad3 = SpectralStepAdapter(0.0, 0.1, log_dir=os.path.join(tmp_st, "k3"), every=K)
+same3, _, held3 = run_adapter(ad3)
+head3, k3 = read_log(os.path.join(tmp_st, "k3", "adapt_r000.csv"))
+bad = []
+armed_count = {}
+for s in range(1, STEPS + 1):
+    for j, (m, n) in enumerate(SHAPES):
+        kdir = min(m, n)
+        armed, scored = (s + j) % K == 0, s > 1 and (s - 1 + j) % K == 0
+        for b in range(8):
+            r, ref = k3.get((s, m, n, j, b)), k1[(s, m, n, j, b)]
+            if not (armed or scored):
+                if r is not None:
+                    bad.append(f"line at step {s} part {j} although neither armed nor scored")
+                continue
+            if r is None:
+                bad.append(f"no line at step {s} part {j}")
+                continue
+            if armed:
+                armed_count[j, s] = 1
+                if not (r["matrices"] == 1 and r["dirs"] == ref["dirs"] and r["sum_c"] == ref["sum_c"] and r["min_c"] == ref["min_c"]
+                        and r["before_in"] == ref["before_in"]):
+                    bad.append(f"armed step {s} part {j} bin {b}: {r} vs K=1 {ref}")
+            elif not (r["matrices"] == 0 and r["dirs"] == 0 and r["before_in"] == 0 and r["sum_c"] == 0 and math.isinf(r["min_c"])):
+                bad.append(f"not armed step {s} part {j} bin {b}: {r}")
+            if scored:
+                if not (r["after"] == ref["after"] and r["abs_after"] == ref["abs_after"] and r["uphill"] == ref["uphill"]
+                        and r["dirs_after"] == k1[(s - 1, m, n, j, b)]["dirs"] and r["mats_after"] == 1):
+                    bad.append(f"scored step {s} part {j} bin {b}: {r} vs K=1 {ref}")
+            elif not (r["after"] == 0 and r["abs_after"] == 0 and r["uphill"] == 0 and r["dirs_after"] == 0 and r["mats_after"] == 0):
+                bad.append(f"not scored step {s} part {j} bin {b}: {r}")
+check(f"stagger K={K}: a part is armed on (step + j) % {K} == 0 and scored the step after, nothing else",
+      not bad, f"({len(bad)} problems{': ' + bad[0] if bad else ''})")
+once = all(sum(armed_count.get((j, s), 0) for s in range(s0, s0 + K)) == 1
+           for j in range(len(SHAPES)) for s0 in range(1, STEPS - K + 2))
+check(f"stagger K={K}: every part measured exactly once in every {K} consecutive steps", once)
+check(f"stagger K={K} gain 0: every returned update is the input tensor itself", same3)
+held_ok, sizes = True, []
+for s, (flags, (vb, ub, nheld)) in enumerate(held3, start=1):
+    want = [(s + j) % K == 0 for j in range(len(SHAPES))]
+    want_v = sum(min(m, n) ** 2 * 4 for (m, n), w in zip(SHAPES, want) if w)
+    want_u = sum(m * n * 4 for (m, n), w in zip(SHAPES, want) if w)
+    held_ok = held_ok and flags == want and (vb, ub, nheld) == (want_v, want_u, sum(want))
+    sizes.append(vb + ub)
+check(f"stagger K={K}: only the armed parts hold tensors (freed after scoring); bytes = k^2 x 4 + m x n x 4",
+      held_ok, f"(bytes per step {sizes[:4]}..., K=1: {held1[-1][1][0] + held1[-1][1][1]})")
+check(f"stagger K={K}: kept directions fp32, kept update in its own dtype",
+      all(st["vecs"] is None or (st["vecs"].dtype == torch.float32 and st["update"].dtype == torch.float32) for st in ad3.parts.values()))
+adb = SpectralStepAdapter(0.0, 0.1, every=2)
+nest, grad, upd = INPUTS[0][0]
+ub16 = upd.bfloat16()
+outb = adb.update("w", ub16, nest, grad)  # step 1, part 0: (1 + 0) % 2 != 0 -> not armed
+adb.end_step()
+outb2 = adb.update("w", ub16, nest, grad)  # step 2: armed
+check("stagger: a bf16 update is kept as bf16, directions as fp32, returned as is",
+      outb is ub16 and outb2 is ub16 and adb.parts["w"]["update"].dtype == torch.bfloat16 and adb.parts["w"]["vecs"].dtype == torch.float32)
+
+# (c) several matrices in one shape group: dirs_after / mats_after count the scored ones
+SAME = (0, 1, 2, 2, 2)  # parts 2, 3, 4 share a label; 3 and 4 also share the shape (48 x 64)
+adg = SpectralStepAdapter(0.0, 0.1, log_dir=os.path.join(tmp_st, "group"), every=2)
+run_adapter(adg, labels=SAME)
+_, kg = read_log(os.path.join(tmp_st, "group", "adapt_r000.csv"))
+ok = True
+for s in range(2, STEPS + 1):
+    scored = [j for j in (3, 4) if (s - 1 + j) % 2 == 0]
+    armed = [j for j in (3, 4) if (s + j) % 2 == 0]
+    for b in range(8):
+        r = kg.get((s, 48, 64, 2, b))
+        if r is None:
+            ok = False
+            continue
+        ok = ok and r["mats_after"] == len(scored) and r["matrices"] == len(armed)
+        ok = ok and r["dirs_after"] == sum(k1[(s - 1, 48, 64, j, b)]["dirs"] for j in scored)
+        ok = ok and r["dirs"] == sum(k1[(s, 48, 64, j, b)]["dirs"] for j in armed)
+check("stagger K=2: group of two 48x64 matrices: dirs_after / mats_after and dirs / matrices count scored / armed parts", ok)
+
+# (d) refusals
+for args, kw, name in (((0.05, 0.1), {"every": 3}, "gain > 0 with K = 3"), ((0.0, 0.1), {"every": 0}, "K = 0"),
+                       ((0.0, 0.1), {"every": 2.5}, "K = 2.5")):
+    try:
+        SpectralStepAdapter(*args, **kw)
+        check(f"stagger: {name} refused", False)
+    except ValueError:
+        check(f"stagger: {name} refused", True)
+d_state = os.path.join(tmp_st, "state")
+ads = SpectralStepAdapter(0.5, 0.05, beta=0.0, log_dir=d_state)
+for _ in range(2):
+    ads.update("w", INPUTS[0][0][2], INPUTS[0][0][0], -INPUTS[0][0][0])
+    ads.end_step()
+ads.save()
+ads.log_file.close()
+try:
+    bad_ad = SpectralStepAdapter(0.0, 0.1, log_dir=d_state, every=3)
+    bad_ad.update("w", INPUTS[0][0][2], INPUTS[0][0][0], INPUTS[0][0][1])
+    check("stagger: a saved state with factors != 1 is refused with K = 3", False)
+except RuntimeError:
+    check("stagger: a saved state with factors != 1 is refused with K = 3", True)
+
+# (e) the optimizer: TensorParallelMuon with adapt gain 0, K = 3 (QKV split into parts) trains bit-identically to plain Muon
+from megatron.core.optimizer.emerging_optimizers import TensorParallelMuon
+
+
+def muon_run(**kw):
+    torch.manual_seed(5)
+    ps = [torch.nn.Parameter(torch.randn(96, 64, device=dev)), torch.nn.Parameter(torch.randn(64, 160, device=dev)),
+          torch.nn.Parameter(torch.randn(192, 128, device=dev))]
+    ps[2].is_qkv = True  # 2 query groups x (64 q + 16 k + 16 v) rows
+    opt = TensorParallelMuon(ps, lr=0.01, split_qkv=True, is_qkv_fn=lambda p: getattr(p, "is_qkv", False),
+                             qkv_split_shapes=[64, 16, 16], **kw)
+    g = torch.Generator(device=dev).manual_seed(6)
+    for _ in range(7):
+        for p in ps:
+            p.grad = torch.randn(p.shape, device=dev, generator=g)
+        opt.step()
+    return ps, opt
+
+
+plain_ps, _ = muon_run()
+d_opt = os.path.join(tmp_st, "opt")
+adapt_ps, adapt_opt = muon_run(spectral_mode="adapt", spectral_param=0.0, spectral_factor=0.1, spectral_log_dir=d_opt, spectral_every=3)
+adapt_opt.spectral_adapter.log_file.close()
+check("stagger, TensorParallelMuon adapt:0 K=3: weights bit-identical to plain Muon after 7 steps",
+      all(torch.equal(a, b) for a, b in zip(plain_ps, adapt_ps)),
+      f"(max diff {max(float((a - b).abs().max()) for a, b in zip(plain_ps, adapt_ps)):.1e})")
+_, kopt = read_log(os.path.join(d_opt, "adapt_r000.csv"))
+groups = sorted({(m, n, p) for (_, m, n, p, _) in kopt})
+check("stagger, TensorParallelMuon: 5 parts logged (2 matrices, Q / K / V of the QKV matrix as parts 0 / 1 / 2)",
+      groups == [(32, 128, 1), (32, 128, 2), (64, 160, -1), (96, 64, -1), (128, 128, 0)] and len(adapt_opt.spectral_adapter.order) == 5,
+      f"{groups}")
+try:
+    TensorParallelMuon([torch.nn.Parameter(torch.randn(8, 8, device=dev))], spectral_mode="damp", spectral_every=2)
+    check("stagger: muon_spectral_every with a mode other than adapt refused", False)
+except ValueError:
+    check("stagger: muon_spectral_every with a mode other than adapt refused", True)
+try:
+    TensorParallelMuon([torch.nn.Parameter(torch.randn(8, 8, device=dev))], spectral_mode="adapt", spectral_param=0.05,
+                       spectral_factor=0.1, spectral_every=2)
+    check("stagger: TensorParallelMuon adapt gain 0.05 with K = 2 refused", False)
+except ValueError:
+    check("stagger: TensorParallelMuon adapt gain 0.05 with K = 2 refused", True)
+
+
+def toy_loss(gain, floor, steps=1200, lr=0.02, noise=0.01, drift=0.0, log_dir="", stop=None, seed=0, scale=1.0):
+    """Muon with Nesterov on a quadratic with a few stiff directions (fixed basis), noisy gradients."""
+    gen = torch.Generator(device=dev).manual_seed(seed)
+    m, n, mu = 64, 128, 0.95
+    a_basis = torch.linalg.qr(torch.randn(m, m, device=dev, generator=gen, dtype=torch.float64))[0]
+    b_basis = torch.linalg.qr(torch.randn(n, n, device=dev, generator=gen, dtype=torch.float64))[0]
+    h = torch.full((m, n), 0.02, device=dev, dtype=torch.float64)
+    h[torch.arange(m), torch.arange(m)] = 200.0 / torch.arange(1, m + 1, device=dev, dtype=torch.float64)
+    x = 0.3 * torch.randn(m, n, device=dev, generator=gen, dtype=torch.float64)
+    vel = drift * torch.randn(m, n, device=dev, generator=gen, dtype=torch.float64)
+    mom = torch.zeros(m, n, device=dev)
+    ad = SpectralStepAdapter(gain, floor, log_dir=log_dir) if gain is not None else None
+    losses = []
+    for t in range(steps if stop is None else stop):
+        losses.append(float(0.5 * (h * x * x).sum()))
+        g = (a_basis @ (h * x + noise * torch.randn(m, n, device=dev, generator=gen, dtype=torch.float64)) @ b_basis.t()).float()
+        mom.lerp_(g, 1 - mu)
+        nest = g.lerp(mom, mu)
+        upd = newton_schulz(nest, steps=5) * scale
+        if ad is not None:
+            upd = ad.update("w", upd, nest, g)
+            ad.end_step()
+        x = x - lr * (a_basis.t() @ upd.double() @ b_basis) - vel
+    return sum(losses[-100:]) / 100, ad
+
+
+plain, _ = toy_loss(None, 1.0)
+half, _ = toy_loss(None, 1.0, scale=0.5)
+measured, ad0 = toy_loss(0.0, 0.05)
+adapted, ad1 = toy_loss(0.05, 0.05)
+r0 = ad0.parts["w"]["num"] / ad0.parts["w"]["den"]
+check("adapt toy: plain Muon ends hopping (top bins uphill after every step)", float(r0[0]) < -0.9 and float(r0[2]) < -0.9, f"r per bin {[round(float(v), 2) for v in r0]}")
+check("adapt toy: gain 0 = plain Muon", abs(measured - plain) < 1e-6 * plain, f"{measured:.6f} vs {plain:.6f}")
+check("adapt toy: the controller lowers the loss well below plain and below the half step", adapted < 0.4 * plain and adapted < half,
+      f"plain {plain:.4f}, half step {half:.4f}, adapt {adapted:.4f}, factors {[round(float(v), 2) for v in ad1.parts['w']['logc'].exp()]}")
+slow_plain, _ = toy_loss(None, 1.0, drift=0.0002)
+slow_quarter, _ = toy_loss(None, 1.0, drift=0.0002, scale=0.25)
+slow_adapt, ad2 = toy_loss(0.05, 0.05, drift=0.0002)
+check("adapt toy, moving optimum: not worse than plain where a quarter step falls behind", slow_adapt < 1.1 * slow_plain and slow_plain < slow_quarter,
+      f"plain {slow_plain:.4f}, quarter step {slow_quarter:.4f}, adapt {slow_adapt:.4f}, factors {[round(float(v), 2) for v in ad2.parts['w']['logc'].exp()]}")
+
+# log and state: a run stopped at step 600 and continued from the saved state equals the uninterrupted run
+tmp = tempfile.mkdtemp()
+full, ad_full = toy_loss(0.05, 0.05, steps=650, log_dir=os.path.join(tmp, "a"))
+_, ad_part = toy_loss(0.05, 0.05, stop=600, log_dir=os.path.join(tmp, "b"))
+ad_new = SpectralStepAdapter(0.05, 0.05, log_dir=os.path.join(tmp, "b"))
+ad_new.update("w", torch.zeros(64, 128, device=dev), torch.randn(64, 128, device=dev), torch.randn(64, 128, device=dev))
+check("adapt state: saved at step 600 and loaded", ad_new.step == 600 and float((ad_new.parts["w"]["logc"] - ad_part.parts["w"]["logc"]).abs().max()) < 1e-12
+      and float((ad_new.parts["w"]["num"] - ad_part.parts["w"]["num"]).abs().max()) < 1e-12)
+ad_part.log_file.close()
+ad_new.log_file.close()
+lines = open(os.path.join(tmp, "a", "adapt_r000.csv")).read().splitlines()
+check("adapt log: header + 8 bins per step", lines[0] == SpectralStepAdapter.FIELDS and len(lines) == 1 + 650 * 8 and lines[-1].startswith("650,64,128,-1,7,1,32,"),
+      f"{len(lines)} lines, last {lines[-1][:60]}")
+try:
+    bad = SpectralStepAdapter(0.05, 0.05, log_dir=os.path.join(tmp, "b"))
+    bad.update("w", torch.zeros(32, 128, device=dev), torch.randn(32, 128, device=dev), torch.randn(32, 128, device=dev))
+    check("adapt state: other matrix shapes are refused", False)
+except RuntimeError:
+    check("adapt state: other matrix shapes are refused", True)
+
 z = spectral_update(torch.zeros(64, 32, device=dev), "polar", 0.0)
 check("zero gradient -> zero update", float(z.abs().max()) == 0.0)
 b = spectral_update(torch.randn(256, 128, device=dev, dtype=torch.bfloat16), "power", 0.5)
@@ -78,9 +466,16 @@ check("bf16 input -> bf16 output, finite", b.dtype == torch.bfloat16 and bool(to
 
 # time per matrix (TF32 on, as in training) vs Newton-Schulz
 torch.backends.cuda.matmul.allow_tf32 = True
-for m, n in ((7168, 1024), (1024, 3584), (2048, 1024), (24576, 4096), (4096, 12288)):
+TIMED = SpectralStepAdapter(0.05, 0.05, log_dir=os.path.join(tmp, "timing"))
+# 0.8B: 7168x1024, 1024x3584, 2048x1024; 9B: 24576x4096 (MLP fc1), 4096x12288 (fc2), 12352x4096 (GDN in_proj),
+# 4096x4096; 35B-A3B: 1024x2048 / 2048x512 (one expert's fc1 / fc2), 12352x2048. "NS5+adapt" = armed and scored
+# every step (K = 1): the monitor's cost per part and measured step
+for m, n in ((7168, 1024), (1024, 3584), (2048, 1024), (24576, 4096), (4096, 12288), (12352, 4096), (4096, 4096),
+             (1024, 2048), (2048, 512), (12352, 2048)):
     g = torch.randn(m, n, device=dev)
-    for name, fn in (("spectral", lambda x: spectral_update(x, "power", 0.5)), ("NS5", lambda x: newton_schulz(x, steps=5))):
+    for name, fn in (("spectral", lambda x: spectral_update(x, "power", 0.5)), ("NS5", lambda x: newton_schulz(x, steps=5)),
+                     ("NS5+damp", lambda x: damp_top_directions(newton_schulz(x, steps=5), x, 0.01, 0.25)),
+                     ("NS5+adapt", lambda x: TIMED.update((x.size(0), x.size(1)), newton_schulz(x, steps=5), x, x))):
         fn(g)
         torch.cuda.synchronize()
         t0 = time.time()

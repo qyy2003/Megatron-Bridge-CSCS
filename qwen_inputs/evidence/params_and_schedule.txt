@@ -1,0 +1,17 @@
+expert params per MoE layer                805,306,368
+dense per linear-attention layer            37,394,624
+dense per full-attention layer              30,939,648
+MTP dense (layer + eh_proj + norms)         39,334,400
+embedding / output layer                   508,297,216 each
+params_expert (41 MoE layers)           33,017,561,088
+params_dense (unique)                    2,487,166,080
+params_total (unique)                   35,504,727,168
+check 3705060 stage 0 (21 layers)        calc  5,489,167,872  log  5,489,167,872  diff 0
+check 3705060 stage 1 (19 layers + MTP)  calc  5,760,685,696  log  5,760,685,696  diff 0
+check 3702547 stage 0 (20 layers)        calc  5,250,446,656  log  5,250,446,656  diff 0
+dense params held across the 2 stages (embedding replica counted twice): 2,995,463,296
+GBS 512: steps 1..3577
+GBS 1024: steps 3578..5365
+GBS 1536: steps 5366..6557
+GBS 2048: steps 6558..7452
+GBS 2560: steps 7453..99958

@@ -174,12 +174,60 @@ OPTIMIZER=muon-zero1 GLOBAL_DP=2 MAX_STEPS=500 WALLTIME=04:00:00 MAX_RESUBMITS=0
   Measured at 8 nodes: 3.0×/4.8× fewer
   cross-datacenter bytes per GPU (stage 0/1) at r=1/4 and faster steps than Muon (WORKLOG.md);
   unit tests: `SNAP=<snapshot> sbatch tests/run_dion_tests.sbatch` (61 checks).
-- `MUON_SPECTRAL=polar|power:<p>|top:<f>` (with `OPTIMIZER=muon|muon-zero1`, patch set `muon-spectral`): Muon's update
+- `MUON_SPECTRAL=polar|power:<p>|top:<f>|damp:<f>:<a>|adapt:<gain>:<floor>|bl:<k>` (with `OPTIMIZER=muon|muon-zero1`, patch set `muon-spectral`): Muon's update
   from an exact SVD with reweighted singular values, rescaled to Muon's update RMS (all equal, s**p, or only the top
-  fraction), to test which singular directions matter (WORKLOG §8).
+  fraction), to test which singular directions matter (WORKLOG §8). `damp:<f>:<a>` keeps Newton-Schulz and multiplies
+  the step along the top fraction `f` of the momentum's singular directions by `a` (WORKLOG §15).
+  `adapt:<gain>:<floor>` steers a step factor per matrix and rank bin during training from the slope of the loss
+  after each step (gain 0 only logs it; log and state in `<run>/logs/spectral_adapt`; `MUON_ADAPT_STEP0`,
+  `MUON_ADAPT_BETA`, `MUON_ADAPT_CEIL` in the launch.sh header). Useful from about step 1,000, harmful from
+  step 0: `analysis/2026-12-07-muon-grad-video/REPORT_PINGPONG.md`. `MUON_ADAPT_EVERY=<K>` (gain 0 only;
+  run name `-ev<K>`) staggers the measurement: each matrix part is measured on every K-th step, 1/K of the
+  parts per step, so the monitor's memory and time drop to 1/K (9B, 35B-A3B; two log columns `dirs_after`,
+  `mats_after` give the scored counts; bytes held and seconds per step are printed to the job log on a
+  process's steps 1–3 and 2K). Summary of the ping-pong front by step and rank:
+  `analysis/2026-12-08-pingpong-scaling/scripts/pingpong_front.py`.
+  `bl:<k>` (2026-12-09) is a sliding-mode boundary layer: the step along each singular direction of the
+  momentum is min(Muon's step, k x the deadbeat step sigma / ((1 - mu) H)), H = curvature per matrix and rank
+  bin from an out-of-sample secant (k = 1 deadbeat, stable below 1.345; same log directory and columns as
+  adapt plus f_lt1, hhat and the secant sums; run name `-spec-bl<k>`):
+  `analysis/2026-12-09-muon-boundary-layer/README.md`. Optional and without a lasting gain: its code is in
+  the extra patch set `muon-boundary-layer` on top of `muon-spectral`, which `bl:<k>` adds by itself and no
+  other run gets (listing it in `PATCHES` is refused); without it the build is the monitor's code
+  (2026-12-10, WORKLOG §18).
+- `GRADSTAT=1` (with `OPTIMIZER=muon-zero1` and `GLOBAL_DP>1`, patch set `xdc-gradstat`; training is unchanged,
+  the patch only reads): per Muon matrix and step, statistics of the gradient each datacenter sends (the copy is
+  taken between the reduce-scatter inside the datacenter and the all-reduce across datacenters): cosine of the two
+  datacenters' gradients, of the synced gradient with the ones 1, 2, 4, 8 steps earlier and with the momentum,
+  persistence of the row and column energies, code-length savings of variance models; written to
+  `<run>/logs/gradstat/stats_r<rank>_s<step>.npz` (+0.1–0.5 s per step at 0.8B).
+  `GRADSTAT_TRACE=first:steps,...` also writes every datacenter's gradients of all Muon matrices in these windows
+  to `$MBCSCS_CAP/traces/<run>` (2.07 GB per step at 0.8B) and the momenta at each window's first step and the
+  step after its last. Offline: `analysis/2026-12-07-muon-grad-video/scripts/` (`gradstat_summary.py`,
+  `check_trace.py`, `trace_similarity.py`, `trace_codec.py` = coding bench, `codec_summary.py`,
+  `report_tables.py`, `make_figures.py`); results in `analysis/2026-12-07-muon-grad-video/REPORT.md`
+  (WORKLOG §15). Unit test: `SNAP=<snapshot> TEST=tests/test_xdc_gradstat.py NPROC=1 sbatch tests/run_dion_tests.sbatch`
+  (55 checks).
+- `GRADSTAT=norms` (patch set `xdc-gradstat`, fits 35B-A3B): per parameter segment, each datacenter's |own
+  gradient|² before the cross-datacenter all-reduce and |reduced|² after it, plus the routers' tokens per expert,
+  to `<run>/logs/gradnorms/`. `GRADSTAT=both` = `1` + `norms` (validation). Analysis:
+  `analysis/2026-12-09-moe-pingpong-noise/`.
+- `XDC_CODEC=B:<alpha>|E:<alpha>` (muon-zero1, `GLOBAL_DP=2`, patch set `xdc-codec`; not with GRADSTAT) emulates a
+  compressed exchange of the Muon gradients between the datacenters (B = Muon-aware quantization in a shared
+  singular basis, E = dithered uniform). `XDC_CODEC_EF=1` adds error feedback. Diagnostics go to
+  `<run>/logs/xdc_codec/`; see `analysis/2026-12-09-xdc-gradient-codec/README.md` "In-loop".
+- `DEPENDENCY=afterok:<job>` is passed to `sbatch --dependency`. `SBATCH_NO_REQUEUE=1` in the environment submits
+  with requeue off.
 - `PATCHES=set1,set2` applies optional patch sets `patches/optional/<set>/` to this job only (its own
   code snapshot, so jobs with different sets can run at the same time); see
   `patches/optional/README.md`.
+- `SRC_SNAPSHOT=src-<hash>` reuses an existing snapshot of `train/ tools/ conf/ patches/` (and its
+  job body) instead of the working tree's. It continues a run on exactly its code without
+  hand-editing the generated script: hand-submitted scripts lost the W&B key, WORKLOG §16. The
+  snapshot's `pretrain.py` must accept the arguments the current `launch.sh` passes.
+- W&B for a job that ran without it: `python3 tools/wandb_backfill.py parse <job log> out.json
+  [--monitor <run dir>/logs/spectral_adapt] --project P --entity E --tag T` on the login node, then
+  `( source config.sh; sbatch tools/wandb_backfill.sbatch out.json ... )` uploads in the container.
 
 Results of the 8-node, 500-step comparison (Adam vs Muon vs Muon ZeRO-1 + GLOBAL_DP=2: loss, step
 time, network per step, who talks to whom on the dragonfly): `analysis/2026-10-21-adam-muon-gdp2/REPORT.md`.
@@ -215,8 +263,15 @@ sequences (**2.1M → 10.5M tokens per batch**) in 4 equal steps over the first 
 
 ### Job lifecycle in train mode (verified at 8 nodes on the real blend)
 
-- Jobs of `WALLTIME` (12 h); training stops 15 min before the limit with a checkpoint and the job
-  resubmits itself right away (Slurm's own copy of the running script, so later `launch.sh` calls
+- Jobs of `WALLTIME` (12 h); training stops at the first step end after (Slurm end time −
+  `EXIT_MARGIN_MINS` [15]) with a checkpoint. The end time is read from squeue at every training launch,
+  so the 3–30 min startup no longer delays the stop (`train.exit_duration_in_mins`, WALLTIME − 15 from
+  Megatron's start, remains as an upper bound; `EXIT_MARGIN_MINS=0` leaves only it). Second safety net:
+  `EXIT_SIGNAL_SECS` [600] adds `#SBATCH --signal=USR1@600`; `train/rank_wrapper.sh` forwards USR1 to the
+  trainer, whose exit-signal handler saves and exits after the current step (`EXIT_SIGNAL_SECS=0`: off).
+  `scancel --signal=USR1 <job>` saves and stops a running job by hand. Snapshots older than 2026-12-10
+  (`SRC_SNAPSHOT`) get neither; other modes default to 0. Each submitted script is kept as
+  `logs/<job>-<id>.sbatch`. The job then resubmits itself right away (Slurm's own copy of the running script, so later `launch.sh` calls
   cannot change a running experiment; the network logs are compressed only afterwards) until the
   token budget is reached. `MAX_RESUBMITS` [200] caps the chain. Every job runs `train/`, `tools/`,
   `conf/` and `patches/` from a read-only snapshot taken at submission.
@@ -323,6 +378,8 @@ the optimum moves toward an even split:
 | 22/18 | 17.99 / 18.04 / 21.88 | 8.2 GB (first stage) |
 | 23/17 | **16.99** / 17.62 / 21.24 | 6.6 GB (first stage) |
 
+(Free HBM as logged before the 2026-12-08 unit fix, KiB / 1e6: × 1.024 for GB.)
+
 21/19 is as fast as 23/17 over the run (18.67 vs 18.62 s) and faster in the latest window, and it
 leaves 11 GB on the fullest GPU instead of 6.6 GB: the busiest expert ranks need the most activation
 memory, so it is the default for `PP=2` (`Et*21|t*19mL`). Expect real steps to be slower than the
@@ -402,7 +459,9 @@ recipe's own hyper-parameters differ (seq 8192, LR 1.6e-3→1.6e-5, warmup 333, 
 - **Host memory** (since the lifecycle test ran a node out of host memory): netmon samples
   `/proc/meminfo` every second, every step logs the node's MemAvailable/Shmem and the rank's
   VmRSS/VmHWM (`steps/<host>.jsonl`, W&B `node/*_GB`), and the summary reports the minimum
-  MemAvailable per node.
+  MemAvailable per node. Units: GB = 1e9 bytes, converted from the kernel's "kB" (= KiB); step
+  records carry `"host_mem_unit"`. Records and summaries from before 2026-12-08 used KiB / 1e6,
+  2.4% low (× 1.024 for GB).
 - **nsys** (`NSYS=1`, optional): raw timeline of steps `NSYS_STEPS` (default 10:12) on ranks
   `NSYS_RANKS` (default 0) with CUDA + NVTX (NCCL's own NVTX ranges included), CUDA graphs
   traced per node. Collection only runs inside the window (cudaProfilerApi capture range);

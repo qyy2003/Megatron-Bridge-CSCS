@@ -1,0 +1,10 @@
+claim,verdict,check,measured,predicted,tol,mode,note
+P4a,PASS,base quadratic lag = mu^2/(1-mu),18,18.05,1.5,abs,
+P4a,PASS,sign gradient (p=0) lag = 12 (mu^(j+2) < 1/2),12,12,0.5,abs,
+P4a,INFO,matrix ns5: median lag of the update / of N (coords),"[nan, nan, 2]",,,info,
+P4a,INFO,matrix ns5_rot0.01: median lag of the update / of N (coords),"[2.5, 9, 7]",,,info,
+P4a,INFO,matrix polar: median lag of the update / of N (coords),"[nan, 15, 2]",,,info,
+P4a,INFO,matrix rot0.003: median lag of the update / of N (coords),"[37, 7, 3]",,,info,
+P4d1,INFO,"p1 sigma 0.001: B_noise/B, front","[nan, 0]",,,info,
+P4d2,PASS,"p1|s4e-06|fixed: fixed sigma and landscape holds the front, max |d uphill| 401-500 -> 1201-1300",0,0,0.05,abs,
+P4b,FAIL,"frozen landscape, oracle BL k=1: |after| rank 1 vs Muon (C7: 1-30%)",nan,"[0, 0.35]",,range,

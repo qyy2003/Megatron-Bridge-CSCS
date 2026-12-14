@@ -1,0 +1,49 @@
+group,variant,lanes,lag_mean,lag_median,overshoot_mean,overshoot_over_eta
+noise,noise rho=30: per-lane first passage,200,18.0,18.0,18.496268518068447,18.496268518068447
+noise,noise rho=30: lane-mean x and lane-mean sign(N),200,18.0,18.0,18.491268518068445,
+noise,noise rho=10: per-lane first passage,200,18.01,18.0,18.506268518068445,18.506268518068445
+noise,noise rho=10: lane-mean x and lane-mean sign(N),200,18.0,18.0,18.481268518068447,
+noise,noise rho=3: per-lane first passage,200,17.995,18.0,18.491268518068445,18.491268518068445
+noise,noise rho=3: lane-mean x and lane-mean sign(N),200,18.0,18.0,18.441268518068444,
+noise,noise rho=1: per-lane first passage,200,18.015,18.0,18.511268518068444,18.511268518068444
+noise,noise rho=1: lane-mean x and lane-mean sign(N),200,18.0,18.0,18.341268518068446,
+noise,noise rho=0.3: per-lane first passage,200,18.035,18.0,18.531268518068444,18.531268518068444
+noise,noise rho=0.3: lane-mean x and lane-mean sign(N),200,18.0,18.0,18.021268518068446,
+noise,noise rho=0.1: per-lane first passage,200,17.81,18.0,18.306268518068446,18.306268518068446
+noise,noise rho=0.1: lane-mean x and lane-mean sign(N),200,18.0,18.0,17.081268518068445,
+shape,base quadratic,64,18.0,18.0,18.50203125,18.50203125
+shape,power p=0 (g = sign(x)|x|^p),64,12.0,12.0,12.502031250000002,12.502031250000002
+shape,power p=0.25 (g = sign(x)|x|^p),64,13.5625,14.0,14.064531250000002,14.064531250000002
+shape,power p=0.5 (g = sign(x)|x|^p),64,15.03125,15.0,15.533281250000002,15.533281250000002
+shape,power p=2 (g = sign(x)|x|^p),64,23.703125,24.0,24.20515625,24.20515625
+shape,asym r=0.25 (overshoot side r x curvature),64,29.734375,30.0,30.23640625000001,30.23640625000001
+shape,asym r=0.5 (overshoot side r x curvature),64,23.421875,23.0,23.92390625,23.92390625
+shape,asym r=2 (overshoot side r x curvature),64,13.5,13.5,14.002031250000002,14.002031250000002
+shape,asym r=4 (overshoot side r x curvature),64,9.875,10.0,10.377031250000002,10.377031250000002
+shape,asym r=8 (overshoot side r x curvature),64,7.03125,7.0,7.533281250000002,7.533281250000002
+shape,asym r=16 (overshoot side r x curvature),64,4.84375,5.0,5.345781250000002,5.345781250000002
+shape,asym r=64 (overshoot side r x curvature),64,2.0625,2.0,2.5645312500000017,2.5645312500000017
+shape,"well r=4 l=5 (curvature r near 0, 1 far)",64,17.015625,17.0,17.51765625,17.51765625
+shape,"well r=16 l=5 (curvature r near 0, 1 far)",64,11.96875,12.0,12.470781250000002,12.470781250000002
+shape,"well r=4 l=20 (curvature r near 0, 1 far)",64,14.4375,14.0,14.939531250000002,14.939531250000002
+shape,"well r=16 l=20 (curvature r near 0, 1 far)",64,12.890625,13.0,13.392656250000002,13.392656250000002
+shape,"own clip C=5 (g = clip(x, -C, C))",64,12.234375,12.0,12.736406250000002,12.736406250000002
+shape,"own clip C=20 (g = clip(x, -C, C))",64,15.0625,15.0,15.564531250000002,15.564531250000002
+opt,"NS5 gain, |N|/F at crossing = 0.1",64,16.921875,17.0,16.310134363678884,16.310134363678884
+opt,"NS5 gain, |N|/F at crossing = 0.01",64,17.234375,17.0,15.428790890744645,15.428790890744645
+opt,"NS5 gain, |N|/F at crossing = 0.003",64,20.140625,20.0,12.8008203874429,12.8008203874429
+opt,"NS5 gain, |N|/F at crossing = 0.001",64,29.453125,29.0,3.7918533693878356,3.7918533693878356
+opt,"weight decay eta*lambda=1e-3, drift -0.2 c eta",64,18.296875,18.0,14.85317423019761,14.85317423019761
+opt,"weight decay eta*lambda=1e-3, drift -0.05 c eta",64,18.203125,18.0,17.579681273083217,17.579681273083217
+opt,"weight decay eta*lambda=1e-3, drift +0.05 c eta",64,18.046875,18.0,19.345441471612006,19.345441471612006
+opt,"weight decay eta*lambda=1e-3, drift +0.2 c eta",64,18.0,18.0,22.047490174958885,22.047490174958885
+opt,"warmup Tw=100, crossing mid-ramp (C2: 14.5)",64,14.46875,14.0,8.833437499999999,16.83046036984647
+opt,warmup Tw=100 + asym r=8,64,5.453125,5.0,3.2485937499999995,6.1895405585257155
+opt,warmup Tw=100 + power p=0.5,64,13.390625,13.0,8.122656249999999,15.476380634723103
+opt,"gain ramp kappa=t/100 (global clip relaxing), from rest",64,11.0625,11.0,11.564531250000002,11.564531250000002
+opt,"gain ramp kappa=t/300 (global clip relaxing), from rest",64,15.515625,16.0,16.017656249999987,16.017656249999987
+opt,"short approach from rest, x0 = 5 c eta, M0 = 0",64,3.609375,4.0,4.111406250000001,4.111406250000001
+opt,"short approach from rest, x0 = 10 c eta, M0 = 0",64,6.5625,7.0,7.064531250000001,7.064531250000001
+opt,"short approach from rest, x0 = 20 c eta, M0 = 0",64,10.609375,11.0,11.111406250000002,11.111406250000002
+opt,"short approach from rest, x0 = 40 c eta, M0 = 0",64,14.8125,15.0,15.314531250000002,15.314531250000002
+opt,"short approach from rest, x0 = 80 c eta, M0 = 0",64,17.453125,17.0,17.95515625,17.95515625

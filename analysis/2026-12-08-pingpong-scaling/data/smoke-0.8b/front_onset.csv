@@ -1,0 +1,73 @@
+label,model,kind,bin,name,onset_neg,first_neg,onset_hop,first_hop,raw_neg,raw_hop,last_step
+smoke-0.8b,0.8b,all,0,rank 1,,,,,,,30
+smoke-0.8b,0.8b,all,1,to 1%,,,,,,,30
+smoke-0.8b,0.8b,all,2,1-2%,,,,,,,30
+smoke-0.8b,0.8b,all,3,2-5%,,,,,,,30
+smoke-0.8b,0.8b,all,4,5-10%,,,,,,,30
+smoke-0.8b,0.8b,all,5,10-25%,,,,,,,30
+smoke-0.8b,0.8b,all,6,25-50%,,,,,,,30
+smoke-0.8b,0.8b,all,7,50-100%,,,,,,,30
+smoke-0.8b,0.8b,GDN in_proj,0,rank 1,,,,,,,30
+smoke-0.8b,0.8b,GDN in_proj,1,to 1%,,,,,,,30
+smoke-0.8b,0.8b,GDN in_proj,2,1-2%,,,,,,,30
+smoke-0.8b,0.8b,GDN in_proj,3,2-5%,,,,,,,30
+smoke-0.8b,0.8b,GDN in_proj,4,5-10%,,,,,,,30
+smoke-0.8b,0.8b,GDN in_proj,5,10-25%,,,,,,,30
+smoke-0.8b,0.8b,GDN in_proj,6,25-50%,,,,,,,30
+smoke-0.8b,0.8b,GDN in_proj,7,50-100%,,,,,,,30
+smoke-0.8b,0.8b,GDN out_proj + attn proj + eh_proj,0,rank 1,,,,,,,30
+smoke-0.8b,0.8b,GDN out_proj + attn proj + eh_proj,1,to 1%,,,,,,,30
+smoke-0.8b,0.8b,GDN out_proj + attn proj + eh_proj,2,1-2%,,,,,,,30
+smoke-0.8b,0.8b,GDN out_proj + attn proj + eh_proj,3,2-5%,,,,,,,30
+smoke-0.8b,0.8b,GDN out_proj + attn proj + eh_proj,4,5-10%,,,,,,,30
+smoke-0.8b,0.8b,GDN out_proj + attn proj + eh_proj,5,10-25%,,,,,,,30
+smoke-0.8b,0.8b,GDN out_proj + attn proj + eh_proj,6,25-50%,,,,,,,30
+smoke-0.8b,0.8b,GDN out_proj + attn proj + eh_proj,7,50-100%,,,,,,,30
+smoke-0.8b,0.8b,MLP fc1,0,rank 1,,,,,,,30
+smoke-0.8b,0.8b,MLP fc1,1,to 1%,,,,,,,30
+smoke-0.8b,0.8b,MLP fc1,2,1-2%,,,,,,,30
+smoke-0.8b,0.8b,MLP fc1,3,2-5%,,,,,,,30
+smoke-0.8b,0.8b,MLP fc1,4,5-10%,,,,,,,30
+smoke-0.8b,0.8b,MLP fc1,5,10-25%,,,,,,,30
+smoke-0.8b,0.8b,MLP fc1,6,25-50%,,,,,,,30
+smoke-0.8b,0.8b,MLP fc1,7,50-100%,,,,,,,30
+smoke-0.8b,0.8b,MLP fc2,0,rank 1,,,,,,,30
+smoke-0.8b,0.8b,MLP fc2,1,to 1%,,,,,,,30
+smoke-0.8b,0.8b,MLP fc2,2,1-2%,,,,,,,30
+smoke-0.8b,0.8b,MLP fc2,3,2-5%,,,,,,,30
+smoke-0.8b,0.8b,MLP fc2,4,5-10%,,,,,,,30
+smoke-0.8b,0.8b,MLP fc2,5,10-25%,,,,,,,30
+smoke-0.8b,0.8b,MLP fc2,6,25-50%,,,,,,,30
+smoke-0.8b,0.8b,MLP fc2,7,50-100%,,,,,,,30
+smoke-0.8b,0.8b,attn K,0,rank 1,,,,,,,30
+smoke-0.8b,0.8b,attn K,1,to 1%,,,,,,,30
+smoke-0.8b,0.8b,attn K,2,1-2%,,,,,,,30
+smoke-0.8b,0.8b,attn K,3,2-5%,,,,,,,30
+smoke-0.8b,0.8b,attn K,4,5-10%,,,,,,,30
+smoke-0.8b,0.8b,attn K,5,10-25%,,,,,,,30
+smoke-0.8b,0.8b,attn K,6,25-50%,,,,,,,30
+smoke-0.8b,0.8b,attn K,7,50-100%,,,,,,,30
+smoke-0.8b,0.8b,attn Q,0,rank 1,,,,,,,30
+smoke-0.8b,0.8b,attn Q,1,to 1%,,,,,,,30
+smoke-0.8b,0.8b,attn Q,2,1-2%,,,,,,,30
+smoke-0.8b,0.8b,attn Q,3,2-5%,,,,,,,30
+smoke-0.8b,0.8b,attn Q,4,5-10%,,,,,,,30
+smoke-0.8b,0.8b,attn Q,5,10-25%,,,,,,,30
+smoke-0.8b,0.8b,attn Q,6,25-50%,,,,,,,30
+smoke-0.8b,0.8b,attn Q,7,50-100%,,,,,,,30
+smoke-0.8b,0.8b,attn V,0,rank 1,,,,,,,30
+smoke-0.8b,0.8b,attn V,1,to 1%,,,,,,,30
+smoke-0.8b,0.8b,attn V,2,1-2%,,,,,,,30
+smoke-0.8b,0.8b,attn V,3,2-5%,,,,,,,30
+smoke-0.8b,0.8b,attn V,4,5-10%,,,,,,,30
+smoke-0.8b,0.8b,attn V,5,10-25%,,,,,,,30
+smoke-0.8b,0.8b,attn V,6,25-50%,,,,,,,30
+smoke-0.8b,0.8b,attn V,7,50-100%,,,,,,,30
+smoke-0.8b,0.8b,attn gate,0,rank 1,,,,,,,30
+smoke-0.8b,0.8b,attn gate,1,to 1%,,,,,,,30
+smoke-0.8b,0.8b,attn gate,2,1-2%,,,,,,,30
+smoke-0.8b,0.8b,attn gate,3,2-5%,,,,,,,30
+smoke-0.8b,0.8b,attn gate,4,5-10%,,,,,,,30
+smoke-0.8b,0.8b,attn gate,5,10-25%,,,,,,,30
+smoke-0.8b,0.8b,attn gate,6,25-50%,,,,,,,30
+smoke-0.8b,0.8b,attn gate,7,50-100%,,,,,,,30

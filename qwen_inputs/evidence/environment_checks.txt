@@ -1,0 +1,63 @@
+# Environment checks, 2026-11-19, from login node daint-ln002 (read only)
+## ls -la /sys/cray/pm_counters/ (login node daint-ln002; compute nodes not checked, no job submitted)
+total 0
+drwxr-xr-x 2 root root     0 Nov 19 11:01 .
+drwxr-xr-x 3 root root     0 Nov 19 11:01 ..
+-r--r--r-- 1 root root 65536 Nov 19 11:01 accel0_energy
+-r--r--r-- 1 root root 65536 Nov 19 11:01 accel0_power
+-r--r--r-- 1 root root 65536 Nov 19 11:01 accel0_power_cap
+-r--r--r-- 1 root root 65536 Nov 19 11:01 accel1_energy
+-r--r--r-- 1 root root 65536 Nov 19 11:01 accel1_power
+-r--r--r-- 1 root root 65536 Nov 19 11:01 accel1_power_cap
+-r--r--r-- 1 root root 65536 Nov 19 11:01 accel2_energy
+-r--r--r-- 1 root root 65536 Nov 19 11:01 accel2_power
+-r--r--r-- 1 root root 65536 Nov 19 11:01 accel2_power_cap
+-r--r--r-- 1 root root 65536 Nov 19 11:01 accel3_energy
+-r--r--r-- 1 root root 65536 Nov 19 11:01 accel3_power
+-r--r--r-- 1 root root 65536 Nov 19 11:01 accel3_power_cap
+-r--r--r-- 1 root root 65536 Nov 19 11:01 cpu0_energy
+-r--r--r-- 1 root root 65536 Nov 19 11:01 cpu0_power
+-r--r--r-- 1 root root 65536 Nov 19 11:01 cpu0_temp
+-r--r--r-- 1 root root 65536 Nov 19 11:01 cpu1_energy
+-r--r--r-- 1 root root 65536 Nov 19 11:01 cpu1_power
+-r--r--r-- 1 root root 65536 Nov 19 11:01 cpu1_temp
+-r--r--r-- 1 root root 65536 Nov 19 11:01 cpu2_energy
+-r--r--r-- 1 root root 65536 Nov 19 11:01 cpu2_power
+-r--r--r-- 1 root root 65536 Nov 19 11:01 cpu2_temp
+-r--r--r-- 1 root root 65536 Nov 19 11:01 cpu3_energy
+-r--r--r-- 1 root root 65536 Nov 19 11:01 cpu3_power
+-r--r--r-- 1 root root 65536 Nov 19 11:01 cpu3_temp
+-r--r--r-- 1 root root 65536 Nov 19 11:01 cpu_energy
+-r--r--r-- 1 root root 65536 Nov 19 11:01 cpu_power
+-r--r--r-- 1 root root 65536 Nov 19 11:01 energy
+-r--r--r-- 1 root root 65536 Nov 19 11:01 freshness
+-r--r--r-- 1 root root 65536 Nov 19 11:01 generation
+-r--r--r-- 1 root root 65536 Nov 19 11:01 power
+-r--r--r-- 1 root root 65536 Nov 19 11:01 power_cap
+-r--r--r-- 1 root root 65536 Nov 19 11:01 raw_scan_hz
+-r--r--r-- 1 root root 65536 Nov 19 11:01 startup
+-r--r--r-- 1 root root 65536 Nov 19 11:01 version
+## sacctmgr show clusters
+          alps-daint 
+## scontrol show config (energy accounting of this cluster)
+AcctGatherEnergyType    = acct_gather_energy/pm_counters
+AcctGatherNodeFreq      = 0 sec
+ClusterName             = alps-daint
+## sacct -M clariden -j 3705060 (empty: the Clariden accounting database is not reachable from Daint)
+JobID           Elapsed   NNodes ConsumedEnergyRaw 
+------------ ---------- -------- ----------------- 
+## sacct -j 3705060 on alps-daint returns an unrelated job of another account (job IDs are per cluster); output not copied
+## Slurm associations of yqin on this cluster
+alps-daint       root            
+alps-daint       d135            
+## all_reduce_perf in the training image
+squashfs-root/usr/local/bin/all_reduce_perf
+-rw-r-----+ 1 yqin prep23 32575324160 Okt 19 19:10 /capstor/scratch/cscs/yqin/mbcscs/images/nemo-26.08.01-alps-mbcscs.sqsh
+## nsys reports of the 8-node capture (job 3702414)
+total 1397156
+drwxr-x---+ 2 yqin prep23      4096 Okt 20 01:25 .
+drwxr-x---+ 3 yqin prep23      4096 Okt 19 23:30 ..
+-rw-r-----+ 1 yqin prep23 151371399 Okt 19 23:44 rank0_nid006272_3702414.1.nsys-rep
+-rw-r-----+ 1 yqin prep23 542314496 Okt 20 01:25 rank0_nid006272_3702414.1.sqlite
+-rw-r-----+ 1 yqin prep23 160984306 Okt 19 23:44 rank16_nid006278_3702414.1.nsys-rep
+-rw-r-----+ 1 yqin prep23 576000000 Okt 20 01:25 rank16_nid006278_3702414.1.sqlite

@@ -1,0 +1,449 @@
+# Patch: Muon with a sliding-mode boundary layer per singular direction (optional set "muon-boundary-layer",
+# applied after muon-spectral; launch.sh MUON_SPECTRAL=bl:<k> adds it, nothing else uses it)
+#
+# Problem:   Muon steps every singular direction of the Nesterov momentum by the same length, so directions near
+#            their optimum chatter (the ping-pong of WORKLOG §16). Test of a boundary layer against it (WORKLOG §18,
+#            analysis/2026-12-09-muon-boundary-layer/). Result: no lasting gain on 0.8B (validation at 1,000 =
+#            Muon's), so the code lives in its own set and the monitor (set muon-spectral, mode "adapt") stays as
+#            the production monitor runs used it.
+# What:      Mode "bl" (2026-12-09): BoundaryLayerAdapter (subclass of SpectralStepAdapter, same bins and log)
+#            scales Muon's step along each singular direction i of the Nesterov momentum N by
+#            f_i = min(1, k sigma_i / ((1 - mu) H_b lr o_i)) (sigma_i: N's singular value, o_i: Muon's update along
+#            the direction, lr from the parameter group; k = 1 deadbeat for Megatron's EMA momentum), H_b = curvature
+#            per matrix part and rank bin from an out-of-sample secant along the previous step's directions
+#            (instrumental variable = momentum before the gradient, capped by the least-squares secant; displacement
+#            includes decoupled weight decay). orthogonalize passes the group settings and the part's weights;
+#            Nesterov only. Eight log columns appended (f_lt1, hhat, hhat_parts, sec_dirs, dg_p, p_p, dg_z, p_z);
+#            the base class gets hooks (STATE, NROWS, _init_part, _extra_cols, **ctx) and is otherwise unchanged.
+#            With this set applied, orthogonalize also splits the QKV weights into parts in mode "adapt" (a copy
+#            nobody reads): launch.sh therefore refuses this set unless MUON_SPECTRAL=bl:<k>.
+#            muon-spectral + this set give the two files of the bl runs 5574626-5574629 (snapshot
+#            mb-c0e164ed2a_mlm-a0f793dfa4_p-aa83e8f809c2) byte for byte; split out of muon-spectral on 2026-12-10.
+#            Unit tests: tests/test_muon_boundary_layer.py.
+# Porting:   SpectralStepAdapter, TensorParallelMuon.__init__ and orthogonalize in
+#            megatron/core/optimizer/emerging_optimizers.py, as patched by muon-spectral.
+#
+# Applied to: Megatron-LM a0f793d + optional sets muon-zero1, muon-spectral
+diff --git a/megatron/core/optimizer/emerging_optimizers.py b/megatron/core/optimizer/emerging_optimizers.py
+--- a/megatron/core/optimizer/emerging_optimizers.py
++++ b/megatron/core/optimizer/emerging_optimizers.py
+@@ -273,6 +273,8 @@
+     FRACS = (0.01, 0.02, 0.05, 0.10, 0.25, 0.50, 1.0)
+     FIELDS = ("step,rows,cols,part,bin,matrices,dirs,after,abs_after,before_in,uphill,sum_c,min_c,"
+               "dirs_after,mats_after")
++    STATE = ("logc", "num", "den")  # per-part tensors saved in the state file
++    NROWS = 10  # per-step log sums per shape group (rows of _acc)
+ 
+     def __init__(self, gain: float, floor: float, beta: float = 0.9, log_dir: str = "",
+                  step0: int = 0, save_every: int = 50, ceil: float = 1.0, every: int = 1) -> None:
+@@ -335,12 +337,14 @@
+                   "num": torch.zeros(nb, dtype=torch.float64, device=update.device),
+                   "den": torch.zeros(nb, dtype=torch.float64, device=update.device),
+                   "vecs": None, "update": None}
++            self._init_part(st, update)
+             if self.loaded is not None:
+                 saved = self.loaded[len(self.order)] if len(self.order) < len(self.loaded) else None
+                 if saved is None or tuple(saved["shape"]) != (m, n):
+                     raise RuntimeError(f"adapt state in {self.log_dir} does not match the matrices of this run")
+-                for name in ("logc", "num", "den"):
+-                    st[name].copy_(saved[name])
++                for name in self.STATE:
++                    if name in saved:
++                        st[name].copy_(saved[name])
+                 if self.every > 1 and bool(st["logc"].ne(0).any()):
+                     raise RuntimeError(f"adapt state in {self.log_dir} has step factors != 1; a stagger needs factors 1")
+             self.parts[key] = st
+@@ -362,10 +366,17 @@
+         group = (update.size(0), update.size(1), label)
+         acc = self.acc.get(group)
+         if acc is None:
+-            acc = self.acc[group] = torch.zeros(10, nb, dtype=torch.float64, device=update.device)
++            acc = self.acc[group] = torch.zeros(self.NROWS, nb, dtype=torch.float64, device=update.device)
+             acc[7].fill_(float("inf"))
+         return acc
+ 
++    def _init_part(self, st: Dict[str, Any], update: torch.Tensor) -> None:
++        """Extra per-part state of a subclass (created before a saved state is loaded into it)."""
++
++    def _extra_cols(self, acc: torch.Tensor, b: int) -> str:
++        """Extra log columns of a subclass for bin ``b`` (rows NROWS of the base and up)."""
++        return ""
++
+     def held_bytes(self) -> tuple:
+         """Bytes of the directions and updates kept between two steps, and the parts holding them."""
+         vb = ub = n = 0
+@@ -378,11 +389,11 @@
+ 
+     @torch.no_grad()
+     def update(self, key: Any, update: torch.Tensor, nest: torch.Tensor, grad: torch.Tensor,
+-               label: int = -1) -> torch.Tensor:
++               label: int = -1, **ctx: Any) -> torch.Tensor:
+         """Return ``update`` (made from ``nest``) with the per-rank step factors applied.
+ 
+         ``grad`` is this step's gradient: it scores the previous measured step of the same matrix
+-        first.
++        first. ``ctx`` (learning rate, momentum, weights) is used by BoundaryLayerAdapter only.
+         """
+         st = self._part(key, update, label)
+         armed = (self.step + 1 + st["j"]) % self.every == 0  # self.step + 1: the step being taken
+@@ -456,7 +467,7 @@
+                     self.log_file.write(
+                         f"{self.step},{m},{n},{label},{b},{int(acc[5, b])},{int(acc[6, b])},{acc[0, b]:.6e},"
+                         f"{acc[1, b]:.6e},{acc[2, b]:.6e},{int(acc[3, b])},{acc[4, b]:.6f},{acc[7, b]:.6f},"
+-                        f"{int(acc[8, b])},{int(acc[9, b])}\n")
++                        f"{int(acc[8, b])},{int(acc[9, b])}{self._extra_cols(acc, b)}\n")
+             self.log_file.flush()
+             if self.step % self.save_every == 0:
+                 self.save()
+@@ -474,7 +485,7 @@
+         if not self.log_dir:
+             return
+         parts = [{"shape": self.parts[k]["shape"], "label": self.parts[k]["label"],
+-                  **{name: self.parts[k][name].cpu() for name in ("logc", "num", "den")}} for k in self.order]
++                  **{name: self.parts[k][name].cpu() for name in self.STATE}} for k in self.order]
+         path = os.path.join(self.log_dir, f"state_{self.tag}.pt")
+         torch.save({"step": self.step, "parts": parts}, path + ".tmp")
+         os.replace(path + ".tmp", path)
+@@ -483,6 +494,205 @@
+                        os.path.join(self.log_dir, f"state_{self.tag}_s{self.step:07d}.pt"))
+ 
+ 
++class BoundaryLayerAdapter(SpectralStepAdapter):
++    """Sliding-mode boundary layer for Muon (spectral_mode "bl", launch.sh MUON_SPECTRAL=bl:<k>).
++
++    Muon moves every singular direction e_i = u_i v_i^T of its Nesterov momentum N by the same length, like a relay
++    (sign) controller, so a direction near its optimum chatters across it. Here the step along e_i is lr o_i f_i with
++
++        f_i = min(1, k kappa sigma_i / (H_b lr o_i)),   kappa = 1 / (1 - mu),
++
++    i.e. min(Muon's step, k times the deadbeat step kappa sigma_i / H_b). sigma_i = <N, e_i> is N's singular value,
++    o_i = <O, e_i> Muon's update along e_i (Newton-Schulz's ~1 times Muon's scale), so lr o_i is Muon's step length
++    along e_i, and H_b is the curvature of the loss along the directions of e_i's rank bin b (the adapt bins). f is
++    applied one-sided on the smaller side like the adapt factors (O -> O V diag(f) V^T). f <= 1: the worst case is
++    plain Muon. f = 1 where H_b is not estimated yet or not positive; if every f is 1 the update is returned as is.
++
++    kappa. The momentum is an EMA (emerging_optimizers: M <- mu M + (1 - mu) G, N = (1 - mu) G + mu M), so sigma_i
++    is in gradient units with DC gain 1. Inside the layer the loop along a direction of curvature h is linear,
++    x' = x - (a / h) N with a = k kappa; in (x, M_prev / h) its matrix [[1 - a (1 - mu^2), -a mu^2], [1 - mu, mu]]
++    has trace (1 + mu)(1 - b) and determinant mu (1 - b), b = a (1 - mu). b = 1 makes it nilpotent (deadbeat: any
++    state reaches the optimum after two steps); it is stable for 0 < b < 2 (1 + mu) / (1 + 2 mu) (1.345 at
++    mu = 0.95). kappa = 1 / (1 - mu) makes b = k (with the buffer convention M <- mu M + G it would be kappa = 1).
++    Reading sigma_i as the slope (kappa = 1 here) would give b = (1 - mu) k: |z| = 0.95 per step at k = 1.
++
++    H_b, out of sample. The directions S_{t-1} of N_{t-1} (larger-side vectors U and smaller-side vectors V, fp32)
++    are kept two steps. On step t: the slopes s_i = <G_t, e_i>, the displacement during step t
++    p_i = -lr_t <O_t applied, e_i> - d <W_t, e_i> (d W_t = weight decay of the step: d = lr wd when decoupled), and
++    the momentum before G_t, z_i = <M_{t-1}, e_i> = (<N_t, e_i> - (1 - mu^2) s_i) / mu^2. On step t + 1:
++    dg_i = <G_{t+1}, e_i> - s_i. Per part and bin, sums over the bin's directions averaged over steps with decay
++    beta: OLS = sum dg p / sum p^2 and IV = sum dg z / sum p z. OLS is biased high: G_t's noise moves both s_i and,
++    through N_t, p_i (errors in variables; one direction in pure noise +15% at k = 1, +65% at k = 0.5). z is fixed
++    before G_t and G_{t+1}, so IV is unbiased. H_b = min(IV, OLS) where IV > 0 (OLS's bias is one-sided, so a larger
++    IV is noise of a weak instrument), else OLS.
++
++    Log adapt_r<rank>.csv: the adapt columns (after, abs_after, uphill: slope after the step along direction i of
++    Muon's update, as the gain-0 monitor; before_in; sum_c, min_c: sum and minimum of f) and f_lt1 (directions with
++    f < 1), hhat (sum of H_b over the group's parts that have one), hhat_parts, and this step's secant sums sec_dirs,
++    dg_p, p_p, dg_z, p_z. State (the averaged sums) in state_r<rank>.pt; kept directions are not saved (after a
++    restart the saved H_b is used and the secant resumes after two steps).
++    """
++
++    FIELDS = SpectralStepAdapter.FIELDS + ",f_lt1,hhat,hhat_parts,sec_dirs,dg_p,p_p,dg_z,p_z"
++    STATE = SpectralStepAdapter.STATE + ("hnum", "hden")
++    NROWS = 18
++
++    def __init__(self, k: float, beta: float = 0.9, log_dir: str = "", step0: int = 0, save_every: int = 50) -> None:
++        if not (k > 0 and math.isfinite(k)):
++            raise ValueError(f"bl needs a gain k > 0, got {k}")
++        self.k = float(k)
++        super().__init__(0.0, 1.0, beta, log_dir, step0, save_every)
++        print(f"[spectral-bl] rank {self.rank}: boundary layer, k {self.k}, beta {self.beta}", flush=True)
++
++    def _init_part(self, st: Dict[str, Any], update: torch.Tensor) -> None:
++        nb = st["logc"].numel()
++        st["hnum"] = torch.zeros(2, nb, dtype=torch.float64, device=update.device)  # OLS, IV numerators
++        st["hden"] = torch.zeros(2, nb, dtype=torch.float64, device=update.device)  # OLS, IV denominators
++        st["sets"] = []  # kept direction sets, oldest first
++
++    def _extra_cols(self, acc: torch.Tensor, b: int) -> str:
++        return (f",{int(acc[10, b])},{acc[11, b]:.6e},{int(acc[12, b])},{int(acc[13, b])},{acc[14, b]:.6e},"
++                f"{acc[15, b]:.6e},{acc[16, b]:.6e},{acc[17, b]:.6e}")
++
++    def held_bytes(self) -> tuple:
++        """Bytes of the kept direction sets (smaller-side V, larger-side U) and the parts holding them."""
++        vb = ub = n = 0
++        for st in self.parts.values():
++            for s in st["sets"]:
++                vb += s["V"].numel() * s["V"].element_size()
++                ub += s["U"].numel() * s["U"].element_size()
++            n += bool(st["sets"])
++        return vb, ub, n
++
++    @staticmethod
++    def curvature(st: Dict[str, Any]) -> torch.Tensor:
++        """H_b per bin (nan: no estimate yet)."""
++        num, den = st["hnum"], st["hden"]
++        nan = torch.full_like(num[0], float("nan"))
++        one = torch.ones_like(num[0])
++        ols = torch.where(den[0] > 0, num[0] / torch.where(den[0] > 0, den[0], one), nan)
++        iv = torch.where(den[1] != 0, num[1] / torch.where(den[1] != 0, den[1], one), nan)
++        return torch.where(iv > 0, torch.minimum(iv, ols), ols)
++
++    @staticmethod
++    def _proj(x: torch.Tensor, s: Dict[str, Any]) -> torch.Tensor:
++        """<x, u_i v_i^T> for the directions of a kept set (x fp64, larger side first)."""
++        return (s["U"].double() * (x @ s["V"].double())).sum(0)
++
++    @torch.no_grad()
++    def update(self, key: Any, update: torch.Tensor, nest: torch.Tensor, grad: torch.Tensor, label: int = -1,
++               lr: Optional[float] = None, momentum: Optional[float] = None, decay: float = 0.0,
++               weight: Optional[torch.Tensor] = None, **ctx: Any) -> torch.Tensor:
++        """Return ``update`` (Muon's, made from ``nest``) with the boundary-layer factors applied.
++
++        ``grad``: this step's gradient; ``lr``, ``momentum``: the parameter group's; ``weight``: the matrix part
++        after this step's weight decay, which multiplied the weights by 1 - ``decay``.
++        """
++        if lr is None or momentum is None:
++            raise ValueError("bl: the optimizer must pass lr and momentum")
++        lr, mu, decay = float(lr), float(momentum), float(decay)
++        if not 0 < mu < 1:
++            raise ValueError(f"bl needs a momentum in (0, 1), got {mu}")
++        kappa = 1.0 / (1.0 - mu)
++        st = self._part(key, update, label)
++        timed = self.timing and update.is_cuda
++        if timed:
++            torch.cuda.synchronize(update.device)
++            t0 = time.perf_counter()
++        idx, nb = st["idx"], st["logc"].numel()
++        acc = self._acc(update, label, nb) if self.log_file is not None else None
++        tall = update.size(0) >= update.size(1)
++
++        def side(x: torch.Tensor) -> torch.Tensor:  # fp64, larger side first
++            x = x.double()
++            return x if tall else x.t()
++
++        f64 = dict(dtype=torch.float64, device=update.device)
++        ones = torch.ones(idx.numel(), **f64)
++        g = side(grad)
++        sec = torch.zeros(5, nb, **f64)  # dg p, p p, dg z, p z, directions
++        pending = []
++        for s in st["sets"]:
++            slope = self._proj(g, s)
++            if s["p"] is not None:  # set of step t - 2: secant over step t - 1
++                dg = slope - s["s1"]
++                sec[0].index_add_(0, idx, dg * s["p"])
++                sec[1].index_add_(0, idx, s["p"] * s["p"])
++                sec[2].index_add_(0, idx, dg * s["z"])
++                sec[3].index_add_(0, idx, s["p"] * s["z"])
++                sec[4].index_add_(0, idx, ones)
++            else:  # set of step t - 1: score Muon's step as the gain-0 monitor does, keep the set
++                s["s1"] = slope
++                if acc is not None:
++                    a = slope * s["o"]
++                    acc[0].index_add_(0, idx, a)
++                    acc[1].index_add_(0, idx, a.abs())
++                    acc[3].index_add_(0, idx, (a < 0).double())
++                    acc[8].index_add_(0, idx, ones)
++                    acc[9] += 1
++                pending.append(s)
++                self.n_scored += 1
++        got = sec[4] > 0
++        if bool(got.any()):
++            for r, (i_num, i_den) in enumerate(((0, 1), (2, 3))):
++                st["hnum"][r] = torch.where(got, self.beta * st["hnum"][r] + (1 - self.beta) * sec[i_num], st["hnum"][r])
++                st["hden"][r] = torch.where(got, self.beta * st["hden"][r] + (1 - self.beta) * sec[i_den], st["hden"][r])
++        h = self.curvature(st)
++        hb = h[idx]
++        # this step's directions: N = U diag(sigma) V^T, V from the smaller side's Gram matrix
++        n_ = side(nest)
++        _, vecs = torch.linalg.eigh(n_.t() @ n_)
++        vecs = vecs.flip(1)  # descending singular value
++        nv = n_ @ vecs
++        sigma = nv.norm(dim=0)
++        u = nv / sigma.clamp(min=torch.finfo(torch.float64).tiny)
++        del nv
++        o_ = side(update)
++        o = (u * (o_ @ vecs)).sum(0)  # Muon's update along e_i
++        f = torch.ones_like(sigma)
++        if lr > 0:
++            ok = (hb > 0) & (o > 0) & (sigma > 0)
++            safe = torch.where(ok, hb * lr * o, torch.ones_like(o))
++            f = torch.where(ok, (self.k * kappa * sigma / safe).clamp(max=1.0), f)
++        out = update
++        if not bool((f == 1).all()):
++            less = (1.0 - f).to(update.dtype)
++            v = vecs.to(update.dtype)
++            if tall:
++                out = update - ((update @ v) * less) @ v.t()
++            else:
++                out = update - v @ (less[:, None] * (v.t() @ update))
++        if pending:  # displacement along the kept set during this step, momentum before G_t along it
++            o_app = o_ if out is update else side(out)
++            w = side(weight) / (1.0 - decay) if (weight is not None and decay != 0.0) else None
++            for s in pending:
++                p = -lr * self._proj(o_app, s)
++                if w is not None:
++                    p = p - decay * self._proj(w, s)
++                s["p"] = p
++                s["z"] = (self._proj(n_, s) - (1.0 - mu * mu) * s["s1"]) / (mu * mu)
++            del o_app, w
++        if acc is not None:
++            acc[2].index_add_(0, idx, o * (u * (g @ vecs)).sum(0))  # in-sample slope along Muon's update
++            acc[4].index_add_(0, idx, f)
++            acc[5] += 1
++            acc[6].index_add_(0, idx, ones)
++            min_f = torch.full((nb,), float("inf"), **f64)
++            acc[7] = torch.minimum(acc[7], min_f.index_reduce_(0, idx, f, "amin"))
++            acc[10].index_add_(0, idx, (f < 1).double())
++            valid = h > 0
++            acc[11] += torch.where(valid, h, torch.zeros_like(h))
++            acc[12] += valid.double()
++            acc[13] += sec[4]
++            acc[14:18] += sec[0:4]
++        st["sets"] = pending + [{"U": u.float(), "V": vecs.float(), "o": o, "s1": None, "p": None, "z": None}]
++        self.n_armed += 1
++        if timed:
++            torch.cuda.synchronize(update.device)
++            self.t_step += time.perf_counter() - t0
++        return out
++
++
+ class TensorParallelMuon(OrthogonalizedOptimizer):
+     """Tensor Parallel Muon optimizer."""
+ 
+@@ -515,12 +725,14 @@
+     ) -> None:
+         if num_ns_steps < 1:
+             raise ValueError(f"num_ns_steps must be at least 1, got {num_ns_steps}")
+-        if spectral_mode not in ("ns", "polar", "power", "top", "damp", "adapt"):
++        if spectral_mode not in ("ns", "polar", "power", "top", "damp", "adapt", "bl"):
+             raise ValueError(
+-                f"spectral_mode must be ns, polar, power, top, damp or adapt, got {spectral_mode!r}"
++                f"spectral_mode must be ns, polar, power, top, damp, adapt or bl, got {spectral_mode!r}"
+             )
+         if spectral_every != 1 and spectral_mode != "adapt":
+             raise ValueError(f"muon_spectral_every (measurement stagger) applies to spectral_mode adapt only, got {spectral_mode!r}")
++        if spectral_mode == "bl" and not nesterov:
++            raise ValueError("spectral_mode bl: the boundary layer's gain is derived for Nesterov momentum")
+ 
+         def scaled_orthogonalize_fn(
+             grad: torch.Tensor,
+@@ -573,15 +785,20 @@
+ 
+         if spectral_mode == "damp":
+             scaled_orthogonalize_fn = damped_update_fn
+-        elif spectral_mode not in ("ns", "adapt"):
++        elif spectral_mode not in ("ns", "adapt", "bl"):
+             scaled_orthogonalize_fn = spectral_update_fn
+-        # adapt: Newton-Schulz, then per-rank step factors steered by the slope after each step
++        # adapt: Newton-Schulz, then per-rank step factors steered by the slope after each step;
++        # bl: Newton-Schulz, then a boundary layer per singular direction (BoundaryLayerAdapter)
+         self.spectral_adapter = None
+         if spectral_mode == "adapt":
+             self.spectral_adapter = SpectralStepAdapter(
+                 spectral_param, spectral_factor, spectral_beta, spectral_log_dir, spectral_step0,
+                 ceil=spectral_ceil, every=spectral_every,
+             )
++        elif spectral_mode == "bl":
++            self.spectral_adapter = BoundaryLayerAdapter(
++                spectral_param, spectral_beta, spectral_log_dir, spectral_step0,
++            )
+ 
+         self.pg_collection = pg_collection
+         self.tp_mode = tp_mode
+@@ -690,31 +907,49 @@
+             )
+             qkv_grads = [g.reshape(-1, grad_shape[-1]) for g in qkv_grads]
+             raw_grads = [None] * len(qkv_grads)
++            raw_weights = [None] * len(qkv_grads)
+             if self.spectral_adapter is not None:
+                 raw_grads = torch.split(
+                     p.grad.view(num_query_groups, qkv_split_dim, -1), qkv_split_shapes, dim=1
+                 )
+                 raw_grads = [g.reshape(-1, grad_shape[-1]) for g in raw_grads]
++                raw_weights = torch.split(
++                    p.data.view(num_query_groups, qkv_split_dim, -1), qkv_split_shapes, dim=1
++                )
++                raw_weights = [w.reshape(-1, grad_shape[-1]) for w in raw_weights]
+ 
+             qkv_grads = [
+-                self._orthogonalize_part(p, j, g, raw, tp_group, partition_dim).view(
++                self._orthogonalize_part(p, j, g, raw, tp_group, partition_dim, w, kwargs).view(
+                     num_query_groups, -1, grad_shape[-1]
+                 )
+-                for j, (g, raw) in enumerate(zip(qkv_grads, raw_grads))
++                for j, (g, raw, w) in enumerate(zip(qkv_grads, raw_grads, raw_weights))
+             ]
+             grad = torch.cat(qkv_grads, dim=1).view(grad_shape)
+         else:
+-            grad = self._orthogonalize_part(p, -1, grad, p.grad, tp_group, partition_dim)
++            grad = self._orthogonalize_part(p, -1, grad, p.grad, tp_group, partition_dim, p.data, kwargs)
+         return grad
+ 
+-    def _orthogonalize_part(self, p, part, grad, raw_grad, tp_group, partition_dim):
+-        """Update of one separately orthogonalized matrix; spectral mode "adapt" rescales it."""
++    def _orthogonalize_part(self, p, part, grad, raw_grad, tp_group, partition_dim, weight=None, group=None):
++        """Update of one separately orthogonalized matrix; spectral modes "adapt" and "bl" rescale it.
++
++        ``weight``: the part's weights (after this step's weight decay); ``group``: the parameter group's
++        settings (lr, momentum, weight_decay), which mode "bl" needs.
++        """
+         update = self.scaled_orthogonalize_fn_with_gtp_remat(p, grad, tp_group, partition_dim)
+         if self.spectral_adapter is None:
+             return update
+         if update.shape != grad.shape or (partition_dim is not None and get_pg_size(tp_group) > 1):
+             raise ValueError("Muon spectral modes support tensor parallel size 1 only")
+-        return self.spectral_adapter.update((id(p), part), update, grad, raw_grad, label=part)
++        ctx = {}
++        if isinstance(self.spectral_adapter, BoundaryLayerAdapter):
++            group = group or {}
++            lr, wd = group.get("lr"), float(group.get("weight_decay", 0.0))
++            method = getattr(self, "weight_decay_method", "l2")
++            # weight decay of this step, W <- (1 - decay) W, applied before orthogonalize (l2: inside the gradient)
++            decay = 0.0 if lr is None or wd == 0.0 else (
++                float(lr) * wd if method == "decoupled" else (wd if method == "independent" else 0.0))
++            ctx = dict(lr=lr, momentum=group.get("momentum"), decay=decay, weight=weight)
++        return self.spectral_adapter.update((id(p), part), update, grad, raw_grad, label=part, **ctx)
+ 
+     @torch.no_grad()
+     def step(self, closure: Optional[Callable] = None) -> Optional[float]:
+diff --git a/megatron/core/optimizer/optimizer_config.py b/megatron/core/optimizer/optimizer_config.py
+--- a/megatron/core/optimizer/optimizer_config.py
++++ b/megatron/core/optimizer/optimizer_config.py
+@@ -294,27 +294,31 @@
+     singular directions multiplied by muon_spectral_factor, every other direction unchanged;
+     "adapt" = Newton-Schulz with a step factor per rank bin of the momentum's singular
+     directions, steered by the slope of the loss after each step (SpectralStepAdapter): gain
+-    muon_spectral_param per step (0: measure only), factors kept in [muon_spectral_factor, 1]."""
++    muon_spectral_param per step (0: measure only), factors kept in [muon_spectral_factor, 1];
++    "bl" = Newton-Schulz with a sliding-mode boundary layer (BoundaryLayerAdapter): the step
++    along each singular direction of the momentum is min(Muon's step, k x the deadbeat step
++    sigma / ((1 - momentum) H)), H = curvature per rank bin from an out-of-sample secant,
++    k = muon_spectral_param; Nesterov only."""
+ 
+     muon_spectral_param: float = 0.0
+-    """Exponent ("power"), fraction of the directions ("top", "damp") or controller gain
+-    ("adapt") of muon_spectral_mode."""
++    """Exponent ("power"), fraction of the directions ("top", "damp"), controller gain
++    ("adapt") or boundary-layer gain k ("bl", 1 = deadbeat) of muon_spectral_mode."""
+ 
+     muon_spectral_factor: float = 0.0
+     """Factor of the step along the top directions in muon_spectral_mode "damp"; lowest step
+     factor in mode "adapt"."""
+ 
+     muon_spectral_beta: float = 0.9
+-    """Mode "adapt": decay of the running sums of the slopes after the step."""
++    """Modes "adapt" and "bl": decay of the running sums (slopes after the step; secant sums)."""
+ 
+     muon_spectral_log_dir: str = ""
+-    """Mode "adapt": directory for the per-step log and the controller state (empty: none)."""
++    """Modes "adapt" and "bl": directory for the per-step log and the controller state (empty: none)."""
+ 
+     muon_spectral_ceil: float = 1.0
+     """Mode "adapt": highest step factor (1 = only ever shorten Muon's step)."""
+ 
+     muon_spectral_step0: int = 0
+-    """Mode "adapt": iteration the run starts from (labels the log; a saved state overrides it)."""
++    """Modes "adapt" and "bl": iteration the run starts from (labels the log; a saved state overrides it)."""
+ 
+     muon_spectral_every: int = 1
+     """Mode "adapt", measure only (gain 0): measurement stagger K. Each matrix part is measured on

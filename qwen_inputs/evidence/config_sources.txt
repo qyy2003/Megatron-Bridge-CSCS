@@ -1,0 +1,44 @@
+# Config sources (file:line:text), read 2026-11-19. Order of application: recipe -> GH200 profile -> launch.sh overrides.
+## Recipe qwen35_text_35b_a3b_pretrain_8gpu_gb200_bf16_config
+Megatron-Bridge/src/megatron/bridge/recipes/common.py:37:def _pretrain_common() -> ConfigContainer:
+Megatron-Bridge/src/megatron/bridge/recipes/common.py:82:            grad_reduce_in_fp32=True,
+Megatron-Bridge/src/megatron/bridge/recipes/common.py:130:        mixed_precision="bf16_mixed",
+Megatron-Bridge/src/megatron/bridge/recipes/qwen/gb200/qwen35.py:106:def qwen35_text_35b_a3b_pretrain_8gpu_gb200_bf16_config() -> ConfigContainer:
+Megatron-Bridge/src/megatron/bridge/recipes/qwen/gb200/qwen35.py:116:    cfg.dataset.seq_length = 4096
+Megatron-Bridge/src/megatron/bridge/recipes/qwen/gb200/qwen35.py:121:    cfg.model.tensor_model_parallel_size = 1
+Megatron-Bridge/src/megatron/bridge/recipes/qwen/gb200/qwen35.py:122:    cfg.model.pipeline_model_parallel_size = 1
+Megatron-Bridge/src/megatron/bridge/recipes/qwen/gb200/qwen35.py:125:    cfg.model.virtual_pipeline_model_parallel_size = None
+Megatron-Bridge/src/megatron/bridge/recipes/qwen/gb200/qwen35.py:126:    cfg.model.context_parallel_size = 1
+Megatron-Bridge/src/megatron/bridge/recipes/qwen/gb200/qwen35.py:127:    cfg.model.expert_model_parallel_size = 8
+Megatron-Bridge/src/megatron/bridge/recipes/qwen/gb200/qwen35.py:128:    cfg.model.expert_tensor_parallel_size = 1
+Megatron-Bridge/src/megatron/bridge/recipes/qwen/gb200/qwen35.py:130:    cfg.model.seq_length = 4096
+Megatron-Bridge/src/megatron/bridge/recipes/qwen/gb200/qwen35.py:132:    cfg.train.global_batch_size = 512
+Megatron-Bridge/src/megatron/bridge/recipes/qwen/gb200/qwen35.py:135:    cfg.train.micro_batch_size = 1
+Megatron-Bridge/src/megatron/bridge/recipes/qwen/gb200/qwen35.py:174:    cfg.optimizer.main_grads_dtype = torch.float32
+Megatron-Bridge/src/megatron/bridge/recipes/qwen/gb200/qwen35.py:175:    cfg.optimizer.main_params_dtype = torch.float32
+Megatron-Bridge/src/megatron/bridge/recipes/qwen/gb200/qwen35.py:176:    cfg.optimizer.exp_avg_dtype = torch.float32
+Megatron-Bridge/src/megatron/bridge/recipes/qwen/gb200/qwen35.py:177:    cfg.optimizer.exp_avg_sq_dtype = torch.float32
+Megatron-Bridge/src/megatron/bridge/recipes/qwen/gb200/qwen35.py:178:    cfg.optimizer.overlap_param_gather_with_optimizer_step = False
+Megatron-Bridge/src/megatron/bridge/recipes/qwen/gb200/qwen35.py:180:    cfg.ddp.overlap_grad_reduce = False
+Megatron-Bridge/src/megatron/bridge/recipes/qwen/gb200/qwen35.py:181:    cfg.ddp.overlap_param_gather = False
+Megatron-Bridge/src/megatron/bridge/recipes/qwen/gb200/qwen35.py:183:    cfg.ddp.use_distributed_optimizer = True
+Megatron-Bridge/src/megatron/bridge/recipes/qwen/gb200/qwen35.py:188:        overlap_grad_reduce=False,
+Megatron-Bridge/src/megatron/bridge/recipes/qwen/gb200/qwen35.py:189:        overlap_param_gather=False,
+## GH200 profile
+conf/qwen35_35b_a3b_gh200.yaml:16:  moe_token_dispatcher_type: alltoall
+conf/qwen35_35b_a3b_gh200.yaml:25:  overlap_grad_reduce: true
+conf/qwen35_35b_a3b_gh200.yaml:26:  overlap_param_gather: true
+conf/qwen35_35b_a3b_gh200.yaml:29:  overlap_grad_reduce: true
+conf/qwen35_35b_a3b_gh200.yaml:30:  overlap_param_gather: true
+conf/qwen35_35b_a3b_gh200.yaml:60:  timing_log_level: 1
+## launch.sh
+launch.sh:373:if [ "$GRAD_FP32" = 1 ]; then GF=true; else GF=false; fi
+launch.sh:374:OVERRIDES+=(mixed_precision.grad_reduce_in_fp32=$GF ddp.grad_reduce_in_fp32=$GF)
+## Megatron timers (all four are log level 1; params-all-gather is not timed when overlap_param_gather=True)
+Megatron-Bridge/3rdparty/Megatron-LM/megatron/core/pipeline_parallel/schedules.py:736:        config.timers('forward-backward', log_level=1).start(barrier=config.barrier_with_L1_time)
+Megatron-Bridge/3rdparty/Megatron-LM/megatron/core/distributed/finalize_model_grads.py:624:        config.timers('all-grads-sync', log_level=1).start(barrier=config.barrier_with_L1_time)
+Megatron-Bridge/3rdparty/Megatron-LM/megatron/training/training.py:2473:    timers('optimizer', log_level=1).start(barrier=args.barrier_with_L1_time)
+Megatron-Bridge/3rdparty/Megatron-LM/megatron/core/optimizer/distrib_optimizer.py:3165:        should_sync_params = not self.ddp_config.overlap_param_gather and not getattr(
+Megatron-Bridge/3rdparty/Megatron-LM/megatron/core/optimizer/distrib_optimizer.py:3166:            self, '_defer_param_sync', False
+Megatron-Bridge/3rdparty/Megatron-LM/megatron/core/optimizer/distrib_optimizer.py:3169:        if timers is not None and (self.ddp_config.use_megatron_fsdp or should_sync_params):
+Megatron-Bridge/3rdparty/Megatron-LM/megatron/core/optimizer/distrib_optimizer.py:3170:            timers('params-all-gather', log_level=1).start(barrier=self.config.barrier_with_L1_time)

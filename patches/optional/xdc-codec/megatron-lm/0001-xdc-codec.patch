@@ -1,0 +1,1058 @@
+# Patch: emulated compressed exchange of the Muon gradients between optimizer instances
+#        ("datacenters"; set xdc-codec; apply after muon-zero1, with or without muon-spectral)
+#
+# Problem:   the offline bench (analysis/2026-12-09-xdc-gradient-codec) measured how coarsely each
+#            datacenter's Muon gradient can be coded for a given error in the update, on traces. Its
+#            one-step numbers say nothing about accumulation in training (momentum, bias, state
+#            computed from decoded data). That needs the codec inside the training loop.
+# What:      new module megatron/core/optimizer/xdc_codec.py, off unless xdc_codec.configure is called
+#            (train/pretrain.py --xdc-codec SCHEME:ALPHA). _ParamAndGradBucketGroup.start_grad_sync
+#            calls xdc_codec.on_grad_sync right before the inter-instance all-reduce (inside its
+#            stream context, no host sync): every Muon matrix this rank owns is replaced in the
+#            local shard by the instance's encoded-then-decoded gradient (scheme B: quantization in
+#            the singular basis of mu^2 M + (1 - mu^2) g_prev with a step per rank bin from the
+#            Newton-Schulz gain, capped at the bin's noise; scheme E: dithered uniform, step
+#            alpha * rms), so the all-reduce sums decoded messages and both instances stay
+#            bitwise identical. Non-Muon parameters are exchanged exactly. A second, diagnostic
+#            all-reduce of the exact gradients feeds an exact shadow momentum.
+#            LayerWiseDistributedOptimizer.step_with_ready_grads calls xdc_codec.before_step
+#            (diagnostics: bits, gradient error, update error against the shadow, bias, one-step
+#            error, d_noise) and xdc_codec.after_step (shared state for the next exchange: basis,
+#            noise caps, gains; momentum / basis equality checks across the instances).
+#            Optional error feedback (configure(..., ef=True), --xdc-codec-ef): each instance codes
+#            its gradient plus its residual and keeps what it did not send as the next residual.
+#            The first step after configure is exchanged exactly (warm-up). Training otherwise
+#            unchanged; with the codec off the hooks are no-ops.
+# Porting:   the hook goes between the intra-instance reduce-scatter and the inter-instance
+#            all-reduce in start_grad_sync (where xdc-gradstat records its copy: the two sets
+#            touch the same lines, use one); the optimizer hooks around super().step_with_ready_grads()
+#            in LayerWiseDistributedOptimizer. Relies on Float16OptimizerWithFloat16Params
+#            (float16_groups / fp32_from_float16_groups), on param.main_grad being a view into the
+#            bucket's grad buffer, on emerging_optimizers' Muon (group["momentum"], opt.nesterov,
+#            state "momentum_buffer", M.lerp_(g, 1 - mu), Nesterov g.lerp(M', mu)) and on Muon's
+#            QKV split (split_qkv, is_qkv_fn, qkv_split_shapes). Unit test tests/test_xdc_codec.py.
+#
+# Applied to: Megatron-LM a0f793d + patches/optional/muon-zero1 (+ patches/optional/muon-spectral)
+diff --git a/megatron/core/distributed/param_and_grad_buffer.py b/megatron/core/distributed/param_and_grad_buffer.py
+index 50fa566..55c0414 100644
+--- a/megatron/core/distributed/param_and_grad_buffer.py
++++ b/megatron/core/distributed/param_and_grad_buffer.py
+@@ -731,6 +731,14 @@ class _ParamAndGradBucketGroup:
+             and self.ddp_config.num_distributed_optimizer_instances > 1
+         ):
+             assert self.inter_distributed_optimizer_instance_group is not None
++            # Emulated compressed exchange (megatron.core.optimizer.xdc_codec, switched on by
++            # train/pretrain.py --xdc-codec): replaces this instance's own gradient of every Muon
++            # matrix in the local shards by its decoded message before the all-reduce below.
++            from megatron.core.optimizer import xdc_codec
++
++            if xdc_codec.enabled():
++                with stream_context, torch.no_grad():
++                    xdc_codec.on_grad_sync(self, reduce_op)
+             # Create a new coalescing manager for the inter-instance all-reduce.
+             with (
+                 stream_context,
+diff --git a/megatron/core/optimizer/layer_wise_optimizer.py b/megatron/core/optimizer/layer_wise_optimizer.py
+index 1053ac1..9a20d2d 100644
+--- a/megatron/core/optimizer/layer_wise_optimizer.py
++++ b/megatron/core/optimizer/layer_wise_optimizer.py
+@@ -14,6 +14,7 @@ from megatron.core.distributed.param_and_grad_buffer import group_params_for_buf
+ from megatron.core.process_groups_config import ProcessGroupCollection
+ from megatron.core.utils import get_pg_rank, get_pg_size, log_single_rank
+ 
++from . import xdc_codec
+ from .clip_grads import count_zeros_fp32, get_grad_norm_fp32
+ from .optimizer import (
+     ChainedOptimizer,
+@@ -905,8 +906,15 @@ class LayerWiseDistributedOptimizer(ChainedOptimizer):
+         which calls ``step_with_ready_grads`` directly on each child and bypasses
+         ``step``.
+         """
++        # Emulated compressed cross-instance exchange: diagnostics against an exact shadow
++        # before the step, the codec's shared state for the next exchange after it (no-ops
++        # unless xdc_codec.configure was called).
++        xdc_codec.before_step(self)
++
+         success = super().step_with_ready_grads()
+ 
++        xdc_codec.after_step(self)
++
+         # All-gather updated params. If overlap_param_gather is True, the all-gather
+         # is deferred to the forward pre-hooks via DDP bucket infrastructure.
+         if not self.overlap_param_gather:
+diff --git a/megatron/core/optimizer/xdc_codec.py b/megatron/core/optimizer/xdc_codec.py
+new file mode 100644
+index 0000000..924e235
+--- /dev/null
++++ b/megatron/core/optimizer/xdc_codec.py
+@@ -0,0 +1,970 @@
++# Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
++
++"""Emulated compressed exchange of Muon gradients between optimizer instances ("datacenters").
++
++With ``ddp_config.num_distributed_optimizer_instances == 2`` every instance reduce-scatters its
++gradients inside the instance and then all-reduces its shards with the other instance. Once
++``configure`` has been called (train/pretrain.py ``--xdc-codec``), ``on_grad_sync`` runs right
++before that all-reduce and replaces, for every Muon matrix this rank owns, the instance's own
++gradient by its encoded-then-decoded version (no bit stream: quantize, dequantize, count the
++entropy). The all-reduce then sums the two decoded messages, so both instances apply the same
++decoded average and their weights and momenta stay bitwise identical. Every other parameter
++(embeddings, norms, the Adam parameters in their own buffers) is exchanged exactly.
++
++Schemes (as ``analysis/2026-12-09-xdc-gradient-codec/scripts/xdc_codec_bench.py``; A = the
++instance's own gradient in units of the global mean, per separately orthogonalized part, oriented
++wide m <= n):
++
++- ``E``: subtractive-dither uniform quantizer, step alpha * rms(A) per part.
++- ``B``: coefficients C = U^T A V_full in a shared basis (thin SVD of
++  mu^2 M_t + (1 - mu^2) g_{t-1}, V completed to n x n by its Householder reflectors), coefficient
++  (i, j) in the rank bin of min(i, j) (bins rank 1, to 1%, 1-2%, 2-5%, 5-10%, 10-25%, 25-50%,
++  50-100% of m); step per bin alpha * rms(A) * gbar / g_b (g_b = Newton-Schulz gain of the bin at
++  the noise level, gbar its value-weighted rms), capped at sqrt(12) * nu_b (nu_b = noise rms of
++  the bin), quantized with subtractive dither.
++
++Shared state (what both instances can compute from data they already exchanged):
++
++- M_t, the momentum before the step: identical on both instances (checked: integer checksum of
++  the fp32 bits on the diagnostic steps, column ``mom_mismatch``);
++- g_{t-1} = c_{t-1} G_hat_{t-1}, the clipped decoded global gradient of the previous step (the
++  all-reduce result; the clip factor comes from the global gradient norm, the same on both);
++- the basis U, V_full: a deterministic function of the two above (``basis_mismatch`` logs whether
++  the two instances' bases are bitwise equal);
++- the dither: pseudo-random with a seed both know (step, matrix, part, sending instance).
++
++The step sizes (8 per part for B, 1 for E) are side information sent with the message (16 bits
++each, counted in the rate), so the gains and caps behind them need not be bitwise shared. They come
++from decoded data only: nu_b^2 = mean square in bin b of (A_hat - B_hat) / 2 of the previous step
++(both decoded messages are known to both instances after the exchange) in the new basis, minus the
++known dither variance (step_A^2 + step_B^2) / 48 (both instances' steps), floored at CAP_FLOOR of
++the measured mean square; g_b from white perturbations of amplitude nu_b restricted to bin b,
++through Newton-Schulz around the previous step's Nesterov input N_hat_{t-1}, every
++``gain_every`` steps.
++
++Error feedback (``ef=True``, optional): each instance keeps a residual eps (fp32, per Muon matrix,
++units of A, zero after the warm-up step) and encodes A + eps instead of A; eps becomes what was not
++sent, A + eps - A_hat (A_hat as sent, after the bf16 rounding of the message). The decoded sum stays
++the sum of the two messages, so nothing else changes. Scheme B's noise estimate D = (A_hat - B_hat) / 2
++then also contains both instances' previous residuals; their dither variance is subtracted as well,
++approximated per bin by the previous exchange's steps: (step_A,t^2 + step_B,t^2 + step_A,t-1^2 +
++step_B,t-1^2) / 48. Without the correction the caps would drift up to sqrt(2) x at the cap.
++
++The first step after ``configure`` (no shared history yet) is exchanged exactly ("warm-up"): its
++own gradients and the exact average initialize the state; the codec runs from the second step on.
++The state is not checkpointed: a restart begins with a warm-up step again.
++
++Diagnostics (every step unless noted), per matrix kind, appended to
++``<out_dir>/xdc_r<rank>.csv`` (additive sums; scripts/inloop_summary.py in the analysis folder
++aggregates them):
++
++- ``bits``: empirical entropy of the quantized symbols (per part, per bin for B) + 16 bits per used
++  symbol (frequency table) + 16 bits per side scalar, for this instance's messages; ``values``;
++- ``eA2 / A2``: error of this instance's decoded message against its own gradient A (with error
++  feedback too); ``eps2``: |eps|^2 after the exchange (error feedback; 0 without); ``eG2 / G2``: error of the decoded global
++  average against the exact average (an extra, diagnostic all-reduce of the exact gradients);
++- ``eO2 / O2``: the update O_hat = NS(N_hat) (Muon's Newton-Schulz input from the coded run's
++  momentum and gradient) against a shadow update O* = NS(N*) from an exact momentum M* kept in
++  parallel (updated with the exact average and the coded run's clip factor). Weighted per part
++  with s^2 = max(m, n) as in the bench. ``dM2 / M2``: |M_hat - M*|^2, |M*|^2;
++- ``bS2``: |sum over steps of (O_hat - O*)|^2 (running sum since the first coded step, ``nS`` steps):
++  the bias of the update error is sqrt(bS2) / nS against the rms error sqrt(eO2 / O2) / sqrt(nS)
++  for independent errors;
++- every ``diag_every`` steps: ``eO1_2 / O1_2``: one-step error, O_hat against NS of the coded run's
++  momentum with the exact gradient (the bench's e_O); ``dn2``: the bench's d_noise^2 (update from
++  either instance's own exact gradient against O1); ``b1_2`` / ``n1``: running sum of the one-step
++  errors (O_hat - O1) and its count.
++
++Memory per rank (persistent, values = Muon values this rank owns): three bf16 copies of the
++gradient shard (own exact, own message, exact sum) 6 B, symbols int32 4 B, previous gradient,
++shadow momentum and two bias sums fp32 16 B, basis (U, Householder reflectors) ~4.5 B for B:
++~30 B per value (~3.9 GB per GPU for 0.8B on 4 GPUs per instance); error feedback adds the fp32
++residual, 4 B per value.
++"""
++
++import csv
++import logging
++import math
++import os
++import re
++import time
++import zlib
++from typing import Dict, List, Optional
++
++import torch
++
++logger = logging.getLogger(__name__)
++
++FRACS = (0.01, 0.02, 0.05, 0.10, 0.25, 0.50, 1.0)
++BINS = ("rank 1", "to 1%", "1-2%", "2-5%", "5-10%", "10-25%", "25-50%", "50-100%")
++NB = len(BINS)
++SIDE = 16  # bits per side scalar
++TABLE = 16  # bits per used symbol of a frequency table
++QUINTIC = (
++    (4.0848, -6.8946, 2.9270),
++    (3.9505, -6.3029, 2.6377),
++    (3.7418, -5.5913, 2.3037),
++    (2.8769, -3.1427, 1.2046),
++    (2.8366, -3.0525, 1.2012),
++)
++CAP_FLOOR = 0.25  # the noise estimate of a bin is never below this share of its mean square
++FLUSH_EVERY = 10  # steps between two appends to the CSV (a planned exit may skip on_train_end)
++
++LOG_FIELDS = (
++    "step", "instance", "kind", "parts", "values", "bits", "eA2", "A2", "eG2", "G2",
++    "eO2", "O2", "dM2", "M2", "bS2", "nS", "eO1_2", "O1_2", "dn2", "b1_2", "n1",
++    "mom_mismatch", "basis_mismatch", "sec_hook", "sec_opt", "eps2",
++)
++
++
++# ---------------------------------------------------------------------------------------------
++# Building blocks (pure functions of tensors; tests/test_xdc_codec.py checks them)
++# ---------------------------------------------------------------------------------------------
++
++
++def s64(x: torch.Tensor) -> torch.Tensor:
++    """Squared norm, accumulated in float64 (0-dim tensor, no host sync)."""
++    return x.double().pow(2).sum()
++
++
++def cuts_of(k: int) -> List[int]:
++    cut = [0, 1] + [min(k, max(1, int(round(f * k)))) for f in FRACS]
++    for i in range(1, len(cut)):
++        cut[i] = max(cut[i], cut[i - 1])
++    return cut
++
++
++def rank_bins(k: int, device) -> torch.Tensor:
++    cut = cuts_of(k)
++    rb = torch.empty(k, dtype=torch.long, device=device)
++    for b in range(NB):
++        rb[cut[b] : cut[b + 1]] = b
++    return rb
++
++
++def coef_bins(m: int, n: int, rb: torch.Tensor) -> torch.Tensor:
++    """Bin of every coefficient (i, j) of an m x n matrix: the bin of min(i, j)."""
++    i = torch.arange(m, device=rb.device)[:, None]
++    j = torch.arange(n, device=rb.device)[None, :]
++    return rb[torch.minimum(i, j)]
++
++
++def bin_counts(m: int, n: int) -> List[int]:
++    """Number of coefficients per bin (row i holds n - i coefficients of bin(i), column i the
++    m - 1 - i below the diagonal)."""
++    cut = cuts_of(m)
++    out = []
++    for b in range(NB):
++        out.append(sum((n - i) + (m - 1 - i) for i in range(cut[b], cut[b + 1])))
++    return out
++
++
++def entropy_bits(q: torch.Tensor, bmap: Optional[torch.Tensor] = None, nb: int = 1) -> float:
++    """Empirical entropy of integer symbols q (per bin if bmap given) + TABLE bits per used symbol."""
++    qi = q.long()
++    lo = int(qi.min())
++    width = int(qi.max()) - lo + 1
++    key = qi - lo if bmap is None else bmap * width + (qi - lo)
++    nbe = nb if bmap is not None else 1
++    if nbe * width <= (1 << 26):
++        cnt = torch.bincount(key.flatten(), minlength=nbe * width).view(nbe, width)
++    else:
++        kb, cnt1 = torch.unique(key.flatten(), return_counts=True)
++        rows = (kb // width) if bmap is not None else torch.zeros_like(kb)
++        out = 0.0
++        for r in rows.unique():
++            c = cnt1[rows == r].double()
++            out += float(-(c * torch.log2(c / c.sum())).sum()) + TABLE * c.numel()
++        return out
++    c = cnt.double()
++    tot = c.sum(1, keepdim=True).clamp_min(1)
++    nz = c > 0
++    h = torch.where(nz, -c * torch.log2(torch.where(nz, c, torch.ones_like(c)) / tot), torch.zeros_like(c))
++    return float(h.sum()) + TABLE * float(nz.sum())
++
++
++def ns(x: torch.Tensor, steps: int = 5) -> torch.Tensor:
++    """Quintic Newton-Schulz of emerging_optimizers (Frobenius-normalized input), as the bench."""
++    transpose = x.size(-2) > x.size(-1)
++    if transpose:
++        x = x.mT
++    X = torch.nn.functional.normalize(x, p=2, dim=(-2, -1), eps=1e-7)
++    for i in range(steps):
++        a, b, c = QUINTIC[i % len(QUINTIC)]
++        A = X @ X.mT
++        B = b * A + c * (A @ A)
++        X = a * X + B @ X
++    return X.mT if transpose else X
++
++
++def make_gen(device, *key) -> torch.Generator:
++    g = torch.Generator(device=device)
++    g.manual_seed(zlib.crc32(repr(key).encode()))
++    return g
++
++
++def quantize(x: torch.Tensor, step, gen: torch.Generator):
++    """Subtractive dithered uniform quantizer. step: scalar tensor or tensor broadcastable to x.
++    Returns (reconstruction, integer symbols)."""
++    u = torch.rand(x.shape, generator=gen, device=x.device, dtype=x.dtype) - 0.5
++    q = torch.round(x / step + u)
++    return (q - u) * step, q
++
++
++class Basis:
++    """Shared full basis of a wide m x n matrix: U (m x m) and V_full (n x n) = the Householder
++    product Q of V's QR with its first m columns' signs fixed so that V_full[:, :m] = V.
++    Coefficients C = U^T X V_full. Same basis as the bench's Basis(U, full_v(V))."""
++
++    def __init__(self, U, hh, tau, d):
++        self.U, self.hh, self.tau, self.d = U, hh, tau, d
++
++    @staticmethod
++    def build(Nb: torch.Tensor) -> "Basis":
++        """Thin SVD of Nb (wide) as the bench's thin_svd (fp64 Gram eigendecomposition, V = N^T U / s,
++        re-orthonormalized), then Householder QR of V for the complement."""
++        Nd = Nb.double()
++        lam, U = torch.linalg.eigh(Nd @ Nd.T)
++        lam, U = lam.flip(0), U.flip(1)
++        s = lam.clamp_min(0).sqrt()
++        V = (Nd.T @ U) / s.clamp_min((s[0] * 1e-12).clamp_min(1e-300))
++        Q, R = torch.linalg.qr(V)
++        dR = torch.diagonal(R)
++        V = Q * torch.sign(dR).masked_fill(dR == 0, 1.0)
++        hh, tau = torch.geqrf(V)
++        dh = torch.diagonal(hh)
++        d = torch.sign(dh).masked_fill(dh == 0, 1.0)
++        return Basis(U.float(), hh.float(), tau.float(), d.float())
++
++    def copy_(self, other: "Basis") -> None:
++        for name in ("U", "hh", "tau", "d"):
++            getattr(self, name).copy_(getattr(other, name))
++
++    def fwd(self, X: torch.Tensor) -> torch.Tensor:
++        m = self.U.shape[0]
++        C = torch.ormqr(self.hh, self.tau, self.U.T @ X, left=False, transpose=False)
++        C[:, :m] *= self.d
++        return C
++
++    def inv(self, C: torch.Tensor) -> torch.Tensor:
++        m = self.U.shape[0]
++        C2 = C.clone()
++        C2[:, :m] *= self.d
++        return self.U @ torch.ormqr(self.hh, self.tau, C2, left=False, transpose=True)
++
++
++def b_steps(alpha: float, rms: torch.Tensor, gains: torch.Tensor, gbar: torch.Tensor, cap: torch.Tensor):
++    """Scheme B's step per bin (GPU tensors, no host sync): alpha * rms * gbar / g_b (no gain:
++    alpha * rms * gbar), capped at cap_b where cap_b > 0, at least 1e-30."""
++    base = alpha * rms * gbar
++    st = torch.where(gains > 0, base / gains.clamp_min(1e-30), base)
++    st = torch.where(cap > 0, torch.minimum(st, cap), st)
++    return st.clamp_min(1e-30)
++
++
++def encode_e(A: torch.Tensor, alpha: float, gen: torch.Generator):
++    """Scheme E. Returns (A_hat, symbols, step as a 1-element tensor)."""
++    step = (alpha * s64(A).div(A.numel()).sqrt()).float().reshape(1)
++    Ah, q = quantize(A, step, gen)
++    return Ah, q, step
++
++
++def encode_b(A, basis: Basis, bmap, gains, gbar, cap, alpha: float, gen: torch.Generator):
++    """Scheme B. Returns (A_hat, symbols, steps per bin)."""
++    rms = s64(A).div(A.numel()).sqrt().float()
++    st = b_steps(alpha, rms, gains, gbar, cap)
++    Ch, q = quantize(basis.fwd(A), st[bmap], gen)
++    return basis.inv(Ch), q, st
++
++
++def bin_mean_squares(C: torch.Tensor, bmap: torch.Tensor, nvals: List[int]) -> torch.Tensor:
++    """Mean square of C per bin (float64, NB)."""
++    sums = torch.zeros(NB, dtype=torch.float64, device=C.device)
++    sums.index_add_(0, bmap.flatten(), C.double().pow(2).flatten())
++    cnt = torch.tensor([max(v, 1) for v in nvals], dtype=torch.float64, device=C.device)
++    return sums / cnt
++
++
++def noise_caps(D, basis: Basis, bmap, nvals, dither_var):
++    """Noise level per bin from D = (A_hat - B_hat) / 2 of the previous step, in the new basis,
++    minus the dither variance of D (float64, NB), floored at CAP_FLOOR of the mean square.
++    Returns (cap = sqrt(12) nu (float32), nu^2 (float64))."""
++    ms = bin_mean_squares(basis.fwd(D), bmap, nvals)
++    nu2 = torch.maximum(ms - dither_var, CAP_FLOOR * ms)
++    return (12.0 * nu2).sqrt().float(), nu2
++
++
++def measure_gains(Nhat, k: float, basis: Basis, bmap, nvals, nu2, gen):
++    """Newton-Schulz gain per bin: white perturbation of the bin's coefficients with rms nu_b,
++    |NS(N + k E) - NS(N)|^2 / |E|^2 (as the bench's gains "noise"). Returns (g (NB, float32; 0
++    where not measurable), gbar (1-element float32))."""
++    m, n = Nhat.shape
++    O0 = ns(Nhat)
++    g2 = torch.zeros(NB, dtype=torch.float64, device=Nhat.device)
++    nu = nu2.sqrt()
++    for b in range(NB):
++        if nvals[b] == 0:
++            continue
++        Z = torch.randn(m, n, generator=gen, device=Nhat.device) * (bmap == b)
++        E = basis.inv(Z)
++        e2 = s64(E)
++        amp = nu[b] / (e2 / nvals[b]).clamp_min(1e-300).sqrt()
++        Es = E * amp.float()
++        dO = ns(Nhat + k * Es) - O0
++        g2[b] = s64(dO) / s64(Es).clamp_min(1e-300)
++    g2 = torch.nan_to_num(g2, nan=0.0, posinf=0.0)
++    w = torch.tensor(nvals, dtype=torch.float64, device=Nhat.device)
++    gbar = (g2 * w).sum().div(w.sum()).sqrt()
++    return g2.sqrt().float(), gbar.float().reshape(1)
++
++
++def split_parts(x: torch.Tensor, qkv: Optional[List[int]]) -> List[torch.Tensor]:
++    """The separately orthogonalized parts of a 2-D tensor (Muon's QKV split), as the bench's pieces."""
++    if not qkv:
++        return [x]
++    rows, cols = x.shape
++    dim = sum(qkv)
++    parts = torch.split(x.view(rows // dim, dim, cols), qkv, dim=1)
++    return [p.reshape(-1, cols) for p in parts]
++
++
++def merge_parts(parts: List[torch.Tensor], qkv: Optional[List[int]], shape) -> torch.Tensor:
++    if not qkv:
++        return parts[0].reshape(shape)
++    rows, cols = shape
++    groups = rows // sum(qkv)
++    return torch.cat([p.reshape(groups, -1, cols) for p in parts], dim=1).reshape(shape)
++
++
++def wide(x: torch.Tensor, transpose: bool) -> torch.Tensor:
++    return x.T if transpose else x
++
++
++def kind_of(name: str) -> str:
++    name = re.sub(r"^(module\.)+", "", name)
++    short = re.sub(r"^.*layers\.\d+\.", "", name)
++    return re.sub(r"\.weight$", "", short)
++
++
++def int_checksum(tensors: List[torch.Tensor], device) -> torch.Tensor:
++    """Integer checksum of the bits of fp32 tensors (equal if bitwise equal; int64 wrap-around is
++    the same on every rank, so only equality is meaningful)."""
++    tot = torch.zeros((), dtype=torch.int64, device=device)
++    for i, t in enumerate(tensors):
++        v = t.detach().contiguous().view(torch.int32).flatten().to(torch.int64)
++        tot = tot + v.sum() * (2 * i + 1) + v[::3].sum()
++    return tot
++
++
++# ---------------------------------------------------------------------------------------------
++# Per-part state and the codec of one rank
++# ---------------------------------------------------------------------------------------------
++
++
++class _Part:
++    def __init__(self, idx: int, shape, kind: str, scheme: str, device) -> None:
++        r, c = shape
++        self.idx = idx
++        self.kind = kind
++        self.transpose = r > c
++        self.m, self.n = (c, r) if self.transpose else (r, c)
++        self.s2 = float(max(r, c))
++        self.rb = rank_bins(self.m, device)
++        self.nvals = bin_counts(self.m, self.n)
++        self.q = torch.zeros(self.m, self.n, dtype=torch.int32, device=device)
++        self.steps = torch.zeros(NB, dtype=torch.float32, device=device)
++        self.err = torch.zeros(3, dtype=torch.float64, device=device)  # |A_hat - A|^2, |A|^2, |eps|^2
++        self.bias_s = torch.zeros(self.m, self.n, dtype=torch.float32, device=device)
++        self.bias_1 = torch.zeros(self.m, self.n, dtype=torch.float32, device=device)
++        self.basis = None
++        if scheme == "B":
++            self.basis = Basis(
++                torch.zeros(self.m, self.m, device=device),
++                torch.zeros(self.n, self.m, device=device),
++                torch.zeros(self.m, device=device),
++                torch.ones(self.m, device=device),
++            )
++            self.gains = torch.zeros(NB, dtype=torch.float32, device=device)
++            self.gbar = torch.ones(1, dtype=torch.float32, device=device)
++            self.cap = torch.zeros(NB, dtype=torch.float32, device=device)
++            self.nu2 = torch.zeros(NB, dtype=torch.float64, device=device)
++
++    def bmap(self) -> torch.Tensor:
++        return coef_bins(self.m, self.n, self.rb)
++
++    def encode(self, A: torch.Tensor, scheme: str, alpha: float, gen: torch.Generator) -> torch.Tensor:
++        """Code this datacenter's part A (wide, units of the global mean): returns A_hat and keeps
++        the symbols, the steps and |A_hat - A|^2, |A|^2 (GPU tensors, no host sync)."""
++        if scheme == "E":
++            Ah, q, st = encode_e(A, alpha, gen)
++            self.steps.copy_(st.expand(NB))
++        else:
++            Ah, q, st = encode_b(A, self.basis, self.bmap(), self.gains, self.gbar, self.cap, alpha, gen)
++            self.steps.copy_(st)
++        Ah = torch.where(torch.isfinite(Ah), Ah, A)  # never let a non-finite value into training
++        self.q.copy_(torch.nan_to_num(q, nan=0.0, posinf=0.0, neginf=0.0))
++        self.err[0] = s64(Ah - A)
++        self.err[1] = s64(A)
++        return Ah
++
++    def bits(self, scheme: str) -> float:
++        """Bits of the last message: entropy of the symbols (per bin for B) + side information."""
++        if scheme == "E":
++            return entropy_bits(self.q) + SIDE
++        return entropy_bits(self.q, self.bmap(), NB) + SIDE * NB
++
++    def update_state(self, M_next, g, D, dither_var, k: float, mu: float, nesterov: bool, gen, measure: bool) -> None:
++        """Scheme B's shared state for the next exchange (all wide, this part):
++        M_next = momentum after the step, g = the clipped decoded gradient the step used,
++        D = (A_hat - B_hat) / 2 of the step (units of A), dither_var = (step_A^2 + step_B^2) / 48
++        per bin (zeros after an exact exchange), k = (1 - mu^2) * clip factor; with ``measure`` the
++        Newton-Schulz gains are re-measured around the step's Nesterov input."""
++        Nb = (mu * mu) * M_next + (1 - mu * mu) * g
++        self.basis.copy_(Basis.build(Nb))
++        bmap = self.bmap()
++        cap, nu2 = noise_caps(D.contiguous(), self.basis, bmap, self.nvals, dither_var)
++        self.cap.copy_(cap)
++        self.nu2.copy_(nu2)
++        if measure:
++            Nprev = torch.lerp(g, M_next, mu) if nesterov else M_next
++            gains, gbar = measure_gains(Nprev, k, self.basis, bmap, self.nvals, nu2, gen)
++            self.gains.copy_(gains)
++            self.gbar.copy_(gbar)
++
++    def persistent_bytes(self) -> int:
++        tensors = [self.q, self.bias_s, self.bias_1]
++        if self.basis is not None:
++            tensors += [self.basis.U, self.basis.hh]
++        return sum(t.numel() * t.element_size() for t in tensors)
++
++
++class _Rec:
++    """One bucket's local shard (the part of the gradient this rank exchanges across instances)."""
++
++    def __init__(self, view: torch.Tensor) -> None:
++        self.view = view
++        self.own = torch.empty_like(view)  # own exact gradient (before encoding)
++        self.msg = None  # own message (decoded), as sent
++        self.exact = None  # exact sum across instances (diagnostic all-reduce)
++        self.entries: List["_Entry"] = []
++
++
++class _Entry:
++    def __init__(self, name, model_param, main_param, torch_optimizer, rec, offset, qkv, scheme, device, ef=False):
++        self.name = name
++        self.kind = kind_of(name)
++        self.model_param = model_param
++        self.main_param = main_param
++        self.opt = torch_optimizer
++        self.rec = rec
++        self.off = offset
++        self.numel = model_param.numel()
++        self.shape = tuple(model_param.shape)
++        self.qkv = qkv
++        shapes = [tuple(p.shape) for p in split_parts(torch.empty(self.shape, device="meta"), qkv)]
++        suffix = (lambda i: f"#{i}") if qkv else (lambda i: "")
++        self.parts = [_Part(i, s, self.kind + suffix(i), scheme, device) for i, s in enumerate(shapes)]
++        self.ghat = torch.zeros(self.shape, dtype=torch.float32, device=device)  # clipped decoded
++        self.mstar = torch.zeros(self.shape, dtype=torch.float32, device=device)  # shadow momentum
++        # error feedback: this instance's residual (units of A), zero until the first coded exchange
++        self.resid = torch.zeros(self.shape, dtype=torch.float32, device=device) if ef else None
++        self.c = 1.0
++
++    def slice(self, flat: torch.Tensor) -> torch.Tensor:
++        return flat[self.off : self.off + self.numel].view(self.shape)
++
++    def momentum(self) -> Optional[torch.Tensor]:
++        return self.opt.state.get(self.main_param, {}).get("momentum_buffer")
++
++    def group(self) -> dict:
++        for g in self.opt.param_groups:
++            if any(p is self.main_param for p in g["params"]):
++                return g
++        return self.opt.param_groups[0]
++
++
++def _qkv_shapes(opt, main_param) -> Optional[List[int]]:
++    """Muon's QKV split of this parameter (as TensorParallelMuon.orthogonalize), else None."""
++    if not getattr(opt, "split_qkv", False):
++        return None
++    fn = getattr(opt, "is_qkv_fn", None)
++    if fn is None or not fn(main_param):
++        return None
++    shapes = getattr(main_param, "qkv_split_shapes", None)
++    if shapes is None:
++        shapes = getattr(opt, "qkv_split_shapes", None)
++    return [int(x) for x in shapes] if shapes is not None else None
++
++
++class _Codec:
++    def __init__(self, cfg: dict) -> None:
++        self.scheme = cfg["scheme"]
++        self.alpha = float(cfg["alpha"])
++        self.out_dir = cfg.get("out_dir")
++        self.diag_every = max(1, int(cfg.get("diag_every", 5)))
++        self.gain_every = max(1, int(cfg.get("gain_every", 10)))
++        self.ef = bool(cfg.get("ef", False))
++        self.prev_st2 = None  # error feedback, B: both instances' steps^2 of the previous exchange
++        self.step = 0
++        self.rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
++        self.recs: Dict[tuple, _Rec] = {}
++        self.entries: Optional[List[_Entry]] = None
++        self.ready = False  # state built (after the warm-up step)
++        self.coded = False  # this step's exchange was coded
++        self.n_coded = 0
++        self.n_diag = 0
++        self.inter_group = None
++        self.intra_group = None
++        self.reduce_sum = True
++        self.instance = 0
++        self.num_instances = 2
++        self.mu = 0.95
++        self.nesterov = True
++        self.rows: List[list] = []
++        self.hook_events: List[tuple] = []
++        self.t_opt = 0.0
++        self.flushed_header = False
++        self.mom_mismatch = float("nan")
++        self.basis_mismatch = float("nan")
++        self.checked_now = False
++
++    # ---------------- exchange (inside start_grad_sync, on the communication stream) -----------
++
++    def on_grad_sync(self, group, reduce_op) -> None:
++        if self.inter_group is None:
++            self.inter_group = group.inter_distributed_optimizer_instance_group
++            self.intra_group = group.intra_distributed_optimizer_instance_group
++            self.reduce_sum = reduce_op == torch.distributed.ReduceOp.SUM
++        ev0 = torch.cuda.Event(enable_timing=True)
++        ev1 = torch.cuda.Event(enable_timing=True)
++        ev0.record()
++        for idx, bucket in enumerate(group.buckets):
++            key = (id(group), idx)
++            if self.entries is None:  # warm-up step: keep every shard's own gradient
++                if group.cached_grad_buffer_shard_list[idx] is None:
++                    from megatron.core.distributed.param_and_grad_buffer import shard_buffer
++
++                    group.cached_grad_buffer_shard_list[idx] = shard_buffer(
++                        bucket.grad_data, group.intra_distributed_optimizer_instance_size
++                    )
++                view = group.cached_grad_buffer_shard_list[idx][group.intra_distributed_optimizer_instance_rank]
++                rec = self.recs.get(key)
++                if rec is None:
++                    rec = self.recs[key] = _Rec(view)
++                rec.own.copy_(view)
++                continue
++            rec = self.recs.get(key)
++            if rec is None:
++                continue
++            rec.own.copy_(rec.view)
++            if self.ready:
++                with torch.no_grad():
++                    for e in rec.entries:
++                        self._encode(e)
++                rec.msg.copy_(rec.view)
++                rec.exact.copy_(rec.own)
++                torch.distributed.all_reduce(rec.exact, op=reduce_op, group=self.inter_group)
++            else:
++                rec.msg.copy_(rec.own)
++        ev1.record()
++        self.hook_events.append((ev0, ev1))
++
++    def _own_scale(self) -> float:
++        return float(self.num_instances) if self.reduce_sum else 1.0
++
++    def _encode(self, e: _Entry) -> None:
++        scale = self._own_scale()
++        A_full = e.slice(e.rec.own).float() * scale
++        if e.resid is None:
++            dec = []
++            for p, Ap in zip(e.parts, split_parts(A_full, e.qkv)):
++                A = wide(Ap, p.transpose).contiguous()
++                gen = make_gen(A.device, "xdc", self.step, e.name, p.idx, self.instance)
++                Ah = p.encode(A, self.scheme, self.alpha, gen)
++                dec.append(wide(Ah, p.transpose))
++            e.slice(e.rec.view).copy_(merge_parts(dec, e.qkv, e.shape) / scale)
++            return
++        # error feedback: code A + eps, keep what was not sent as the next residual
++        X_full = A_full + e.resid
++        dec = []
++        for p, Xp, Ap in zip(e.parts, split_parts(X_full, e.qkv), split_parts(A_full, e.qkv)):
++            Xw = wide(Xp, p.transpose).contiguous()
++            gen = make_gen(Xw.device, "xdc", self.step, e.name, p.idx, self.instance)
++            Ah = p.encode(Xw, self.scheme, self.alpha, gen)
++            Aw = wide(Ap, p.transpose)
++            p.err[0] = s64(Ah - Aw)  # against the own gradient, not the coded input
++            p.err[1] = s64(Aw)
++            dec.append(wide(Ah, p.transpose))
++        sent = e.slice(e.rec.view)
++        sent.copy_(merge_parts(dec, e.qkv, e.shape) / scale)
++        e.resid.copy_(X_full - sent.float() * scale)
++        for p, Rp in zip(e.parts, split_parts(e.resid, e.qkv)):
++            p.err[2] = s64(Rp)
++
++    # ---------------- registration (first optimizer step) --------------------------------------
++
++    def register(self, optimizer) -> None:
++        self.rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
++        self.instance = int(getattr(optimizer, "distributed_optimizer_instance_id", 0))
++        chunks = list(getattr(optimizer, "model_chunks", []) or [])
++        if chunks:
++            self.num_instances = int(chunks[0].ddp_config.num_distributed_optimizer_instances)
++        if self.num_instances != 2:
++            raise RuntimeError(f"xdc_codec: needs exactly 2 optimizer instances, got {self.num_instances}")
++        names = {}
++        for chunk in chunks:
++            for name, param in chunk.named_parameters():
++                names[param] = name
++        views = [(rec.view.data_ptr(), rec.view.numel(), rec) for rec in self.recs.values()]
++        entries, skipped = [], 0
++        for child in getattr(optimizer, "chained_optimizers", [optimizer]):
++            torch_opt = getattr(child, "optimizer", None)
++            fp16_groups = getattr(child, "float16_groups", None)
++            main_groups = getattr(child, "fp32_from_float16_groups", None)
++            if torch_opt is None or fp16_groups is None or main_groups is None:
++                continue
++            if not hasattr(torch_opt, "orthogonalize"):  # not Muon
++                continue
++            for model_group, main_group in zip(fp16_groups, main_groups):
++                for model_param, main_param in zip(model_group, main_group):
++                    grad = getattr(model_param, "main_grad", None)
++                    if grad is None or model_param.dim() != 2:
++                        skipped += 1
++                        continue
++                    found = None
++                    addr = grad.data_ptr()
++                    for base, numel, rec in views:
++                        es = rec.view.element_size()
++                        if base <= addr and addr + grad.numel() * es <= base + numel * es:
++                            found = (rec, (addr - base) // es)
++                            break
++                    if found is None:
++                        raise RuntimeError(
++                            f"xdc_codec: the gradient of {names.get(model_param)} is not in this rank's "
++                            "shard of an inter-instance bucket (codec cannot replace it)"
++                        )
++                    rec, off = found
++                    e = _Entry(
++                        names.get(model_param, f"param{len(entries)}"), model_param, main_param,
++                        torch_opt, rec, off, _qkv_shapes(torch_opt, main_param), self.scheme, grad.device,
++                        self.ef,
++                    )
++                    rec.entries.append(e)
++                    entries.append(e)
++        # free the shards without Muon matrices; buffers of the others
++        self.recs = {k: r for k, r in self.recs.items() if r.entries}
++        for r in self.recs.values():
++            r.msg = r.own.clone()  # the warm-up step's message is the exact own gradient
++            r.exact = torch.empty_like(r.view)
++        self.entries = entries
++        if entries:
++            g = entries[0].group()
++            self.mu = float(g["momentum"])  # emerging_optimizers: group["momentum"], opt.nesterov
++            self.nesterov = bool(getattr(entries[0].opt, "nesterov", g.get("nesterov", True)))
++        nbytes = sum(3 * r.view.numel() * r.view.element_size() for r in self.recs.values())
++        nbytes += sum((12 if self.ef else 8) * e.numel + sum(p.persistent_bytes() for p in e.parts) for e in entries)
++        values = sum(e.numel for e in entries)
++        stats = torch.tensor([nbytes, values, len(entries)], dtype=torch.float64, device="cuda")
++        mx = stats.clone()
++        if torch.distributed.is_initialized():
++            torch.distributed.all_reduce(mx, op=torch.distributed.ReduceOp.MAX)
++        msg = (
++            f"xdc_codec: scheme {self.scheme} alpha {self.alpha} error feedback {self.ef} (instance {self.instance}/{self.num_instances}, "
++            f"mu {self.mu}, nesterov {self.nesterov}, diag every {self.diag_every}, gains every "
++            f"{self.gain_every}): rank {self.rank} codes {len(entries)} matrices "
++            f"({sum(len(e.parts) for e in entries)} parts, {values / 1e6:.1f}M values), {skipped} skipped; "
++            f"codec memory {nbytes / 2**30:.2f} GiB here, max over ranks {float(mx[0]) / 2**30:.2f} GiB"
++        )
++        if self.rank == 0:
++            print(msg, flush=True)
++        logger.info(msg)
++
++    # ---------------- before / after the optimizer step ----------------------------------------
++
++    @torch.no_grad()
++    def before_step(self, optimizer) -> None:
++        t0 = time.perf_counter()
++        if self.entries is None:
++            self.register(optimizer)
++        self.coded = self.ready
++        self.checked_now = False
++        if not self.coded:
++            self.hook_events = []
++        diag = self.coded and (self.n_coded % self.diag_every == 0)
++        mu = self.mu
++        acc: Dict[str, List[float]] = {}
++        dev = torch.device("cuda", torch.cuda.current_device())
++        for e in self.entries:
++            S = e.model_param.main_grad  # decoded sum (exact on the warm-up step)
++            ghat = e.main_param.grad  # what Muon uses: S after gradient clipping
++            if ghat is None:
++                ghat = torch.zeros(e.shape, dtype=torch.float32, device=dev)
++            Sf = S.float()
++            ss = float(s64(Sf))
++            e.c = float((ghat.double() * Sf.double()).sum()) / ss if ss > 0 else 1.0
++            if not self.coded:  # warm-up: the shadow momentum is copied after the step
++                e.ghat.copy_(ghat)
++                continue
++            M = e.momentum()
++            if M is None:
++                M = torch.zeros(e.shape, dtype=torch.float32, device=dev)
++            G = e.slice(e.rec.exact).float()  # exact sum of the instances (units of S)
++            gs = e.c * G  # exact gradient with the coded run's clip factor
++            mstar_new = torch.lerp(e.mstar, gs, 1 - mu)
++            A_own = e.slice(e.rec.own).float() * self._own_scale() if diag else None
++            parts = zip(
++                e.parts,
++                split_parts(M, e.qkv),
++                split_parts(ghat, e.qkv),
++                split_parts(e.mstar, e.qkv),
++                split_parts(mstar_new, e.qkv),
++                split_parts(gs, e.qkv),
++                split_parts(Sf, e.qkv),
++                split_parts(G, e.qkv),
++                split_parts(A_own, e.qkv) if diag else [None] * len(e.parts),
++            )
++            for p, Mp, gp, Msp, Msnp, gsp, Sp, Gp, Ap in parts:
++                T = p.transpose
++                Mp, gp, Msp, Msnp, gsp = (wide(x, T) for x in (Mp, gp, Msp, Msnp, gsp))
++                Mnew = torch.lerp(Mp, gp, 1 - mu)
++                Nhat = torch.lerp(gp, Mnew, mu) if self.nesterov else Mnew
++                Nst = torch.lerp(gsp, Msnp, mu) if self.nesterov else Msnp
++                Oh, Os = ns(Nhat), ns(Nst)
++                r = torch.full((14,), float("nan"), dtype=torch.float64, device=dev)
++                r[0] = s64(Sp - Gp)
++                r[1] = s64(Gp)
++                r[2] = p.s2 * s64(Oh - Os)
++                r[3] = p.s2 * s64(Os)
++                r[4] = s64(Mp - Msp)
++                r[5] = s64(Msp)
++                p.bias_s.add_(Oh - Os)
++                r[6] = p.s2 * s64(p.bias_s)
++                r[7] = p.err[0]
++                r[8] = p.err[1]
++                r[13] = p.err[2]
++                if diag:
++                    M1 = torch.lerp(Mp, gsp, 1 - mu)
++                    O1 = ns(torch.lerp(gsp, M1, mu) if self.nesterov else M1)
++                    r[9] = p.s2 * s64(Oh - O1)
++                    r[10] = p.s2 * s64(O1)
++                    Aw = wide(Ap, T) * e.c
++                    Bw = self.num_instances * gsp - Aw  # the other instance's own gradient
++                    dn = torch.zeros((), dtype=torch.float64, device=dev)
++                    for X in (Aw, Bw):
++                        MX = torch.lerp(Mp, X, 1 - mu)
++                        dn = dn + s64(ns(torch.lerp(X, MX, mu) if self.nesterov else MX) - O1)
++                    r[11] = p.s2 * dn / 2
++                    p.bias_1.add_(Oh - O1)
++                    r[12] = p.s2 * s64(p.bias_1)
++                bits = p.bits(self.scheme)
++                a = acc.setdefault(p.kind, [0.0] * 17)
++                a[0] += 1
++                a[1] += p.m * p.n
++                a[2] += bits
++                for i, v in enumerate(r.tolist()):
++                    a[3 + i] += v
++            e.mstar.copy_(mstar_new)
++            e.ghat.copy_(ghat)
++        if self.coded:
++            self._log(acc, diag, time.perf_counter() - t0)
++        self.t_opt = time.perf_counter() - t0
++
++    @torch.no_grad()
++    def after_step(self, optimizer) -> None:
++        if self.entries is None:
++            return
++        t0 = time.perf_counter()
++        mu = self.mu
++        dev = torch.device("cuda", torch.cuda.current_device())
++        # momentum identical on both instances? (diagnostic steps)
++        check = self.coded and ((self.n_coded % self.diag_every) == 0)
++        self.checked_now = check
++        if not self.ready:  # warm-up step: the shadow momentum starts as the run's own
++            for e in self.entries:
++                Mn = e.momentum()
++                if Mn is not None:
++                    e.mstar.copy_(Mn)
++        if check:
++            moms = [e.momentum() for e in self.entries if e.momentum() is not None]
++            self.mom_mismatch = self._mismatch(int_checksum(moms, dev) if moms else torch.zeros((), dtype=torch.int64, device=dev))
++        if self.scheme == "B":
++            # both instances' steps of this exchange (side information): dither variance of D
++            parts = [p for e in self.entries for p in e.parts]
++            st2 = torch.stack([p.steps.double() ** 2 for p in parts]) if parts else torch.zeros(1, NB, dtype=torch.float64, device=dev)
++            if self.ready and torch.distributed.is_initialized():
++                torch.distributed.all_reduce(st2, group=self.inter_group)
++            dvar = st2 / 48.0 if self.ready else torch.zeros_like(st2)
++            if self.ef and self.ready:
++                # D also holds both instances' previous residuals (dither of the previous exchange)
++                if self.prev_st2 is not None:
++                    dvar = dvar + self.prev_st2 / 48.0
++                self.prev_st2 = st2.clone()
++            gain_step = (self.n_coded % self.gain_every) == 0
++            scale = self._own_scale()
++            pi = 0
++            for e in self.entries:
++                Mn = e.momentum()
++                if Mn is None:
++                    Mn = torch.zeros(e.shape, dtype=torch.float32, device=dev)
++                D_full = e.slice(e.rec.msg).float() * scale - e.model_param.main_grad.float()  # A_hat - G_hat
++                for p, Mp, gp, Dp in zip(e.parts, split_parts(Mn, e.qkv), split_parts(e.ghat, e.qkv), split_parts(D_full, e.qkv)):
++                    T = p.transpose
++                    gen = make_gen(dev, "gain", self.step, e.name, p.idx)
++                    p.update_state(
++                        wide(Mp, T), wide(gp, T), wide(Dp, T), dvar[pi], (1 - mu * mu) * e.c, mu,
++                        self.nesterov, gen, gain_step or not self.ready,
++                    )
++                    pi += 1
++            if check:
++                bases = [t for e in self.entries for p in e.parts for t in (p.basis.U, p.basis.hh)]
++                self.basis_mismatch = self._mismatch(int_checksum(bases, dev) if bases else torch.zeros((), dtype=torch.int64, device=dev))
++        if self.coded:
++            self.n_coded += 1
++        self.ready = True
++        torch.cuda.synchronize()
++        self.t_opt += time.perf_counter() - t0
++
++    def _mismatch(self, checksum: torch.Tensor) -> float:
++        if not torch.distributed.is_initialized():
++            return 0.0
++        both = [torch.zeros_like(checksum) for _ in range(self.num_instances)]
++        torch.distributed.all_gather(both, checksum, group=self.inter_group)
++        bad = torch.tensor([float(any(int(b) != int(both[0]) for b in both))], device=checksum.device)
++        torch.distributed.all_reduce(bad, op=torch.distributed.ReduceOp.MAX)
++        return float(bad)
++
++    # ---------------- logging ------------------------------------------------------------------
++
++    def _log(self, acc: Dict[str, List[float]], diag: bool, sec_before: float) -> None:
++        sec_hook = 0.0
++        for ev0, ev1 in self.hook_events:
++            sec_hook += ev0.elapsed_time(ev1) / 1000.0
++        self.hook_events = []
++        nan = float("nan")
++        T = self.n_coded + 1
++        n1 = self.n_coded // self.diag_every + 1
++        for kind, a in sorted(acc.items()):
++            parts, values, bits = a[0], a[1], a[2]
++            eG2, G2, eO2, O2, dM2, M2, bS2, eA2, A2, eO1, O1, dn2, b1, eps2 = a[3:17]
++            self.rows.append([
++                self.step, self.instance, kind, int(parts), int(values), bits, eA2, A2, eG2, G2,
++                eO2, O2, dM2, M2, bS2, T, eO1 if diag else nan, O1 if diag else nan, dn2 if diag else nan,
++                b1 if diag else nan, n1 if diag else nan, nan, nan, sec_hook, nan, eps2,
++            ])
++        # totals over the instance's ranks: one line per step from rank 0
++        keys = ("values", "bits", "eA2", "A2", "eG2", "G2", "eO2", "O2", "dM2", "M2", "bS2", "eO1_2", "O1_2", "dn2", "b1_2",
++                "eps2")
++        idx = [1, 2, 10, 11, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16]
++        tot = torch.zeros(len(keys) + 2, dtype=torch.float64, device="cuda")
++        for a in acc.values():
++            for j, i in enumerate(idx):
++                tot[j] += a[i] if i < len(a) else 0.0
++        tot[len(keys)] = sec_hook
++        tot[len(keys) + 1] = sec_before
++        nranks = 1
++        if torch.distributed.is_initialized() and self.intra_group is not None:
++            torch.distributed.all_reduce(tot, group=self.intra_group)
++            nranks = torch.distributed.get_world_size(self.intra_group)
++        if self.rank == 0:
++            v = dict(zip(keys, tot.tolist()))
++
++            def rel(a, b):
++                return math.sqrt(v[a] / v[b]) if v[b] > 0 else nan
++
++            line = (
++                f"xdc_codec step {self.step}: bits/value {v['bits'] / max(v['values'], 1):.3f}, "
++                f"e_A {rel('eA2', 'A2'):.4f}, e_G {rel('eG2', 'G2'):.4f}, e_O(shadow) {rel('eO2', 'O2'):.4f}, "
++                f"|dM|/|M| {rel('dM2', 'M2'):.4f}, bias(shadow) {math.sqrt(v['bS2'] / v['O2']) / T if v['O2'] > 0 else nan:.4f}"
++            )
++            if self.ef:
++                line += f", |eps|/|A| {rel('eps2', 'A2'):.4f}"
++            if diag:
++                line += (
++                    f", e_O(1-step) {rel('eO1_2', 'O1_2'):.4f}, d_noise {rel('dn2', 'O1_2'):.4f}, "
++                    f"e_O/d_noise {math.sqrt(v['eO1_2'] / v['dn2']) if v['dn2'] > 0 else nan:.3f}, "
++                    f"bias(1-step) {math.sqrt(v['b1_2'] / v['O1_2']) / n1 if v['O1_2'] > 0 else nan:.4f}"
++                )
++            line += (
++                f"; codec s per rank (mean of {nranks}): hook {float(tot[len(keys)]) / nranks:.3f}, "
++                f"before-step {float(tot[len(keys) + 1]) / nranks:.3f}"
++            )
++            print(line, flush=True)
++
++    def fill_checks(self) -> None:
++        """This step's momentum / basis comparison and optimizer-side seconds (after after_step)."""
++        for row in self.rows:
++            if row[0] == self.step:
++                if self.checked_now:
++                    row[21] = self.mom_mismatch
++                    row[22] = self.basis_mismatch
++                row[24] = self.t_opt
++        if self.step % FLUSH_EVERY == 0:
++            self.flush()
++
++    def flush(self) -> None:
++        if not self.out_dir or not self.rows:
++            self.rows = []
++            return
++        os.makedirs(self.out_dir, exist_ok=True)
++        path = os.path.join(self.out_dir, f"xdc_r{self.rank:03d}.csv")
++        new = not os.path.exists(path)
++        with open(path, "a", newline="") as f:
++            w = csv.writer(f)
++            if new:
++                w.writerow(LOG_FIELDS)
++            w.writerows(self.rows)
++        self.rows = []
++
++
++# ---------------------------------------------------------------------------------------------
++# Module interface (train/pretrain.py, DDP bucket groups, LayerWiseDistributedOptimizer)
++# ---------------------------------------------------------------------------------------------
++
++_cfg: Optional[dict] = None
++_codec: Optional[_Codec] = None
++
++
++def configure(scheme: str, alpha: float, out_dir: Optional[str] = None, diag_every: int = 5, gain_every: int = 10,
++              ef: bool = False) -> None:
++    """Switch the emulated codec on for this process (before training starts)."""
++    global _cfg, _codec
++    if scheme not in ("B", "E"):
++        raise ValueError(f"xdc_codec: scheme must be B or E, got {scheme!r}")
++    if not alpha > 0:
++        raise ValueError(f"xdc_codec: alpha must be > 0, got {alpha}")
++    _cfg = dict(scheme=scheme, alpha=float(alpha), out_dir=out_dir, diag_every=diag_every, gain_every=gain_every,
++                ef=bool(ef))
++    _codec = _Codec(_cfg)
++
++
++def enabled() -> bool:
++    return _codec is not None
++
++
++def set_step(step: int) -> None:
++    """The training iteration about to run (1-based, as logged): seeds and log rows."""
++    if _codec is not None:
++        _codec.step = int(step)
++
++
++def on_grad_sync(bucket_group, reduce_op) -> None:
++    """Called by _ParamAndGradBucketGroup.start_grad_sync right before the inter-instance
++    all-reduce, inside its stream context. No host synchronization."""
++    if _codec is not None:
++        _codec.on_grad_sync(bucket_group, reduce_op)
++
++
++def before_step(optimizer) -> None:
++    if _codec is not None:
++        _codec.before_step(optimizer)
++
++
++def after_step(optimizer) -> None:
++    if _codec is not None:
++        _codec.after_step(optimizer)
++        _codec.fill_checks()
++
++
++def finish() -> None:
++    if _codec is not None:
++        _codec.flush()

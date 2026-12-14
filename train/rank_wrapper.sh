@@ -38,8 +38,32 @@ if [ "${NSYS:-0}" = 1 ] && [[ ",${NSYS_RANKS:-0}," == *",$R,"* ]]; then
         "${CMD[@]}")
 fi
 
-numactl --cpunodebind="$L" --membind=0-3 "${CMD[@]}"
-RC=$?
+if [ -n "${EXIT_SIGNAL:-}" ]; then
+    # Pre-limit signal (#SBATCH --signal=USR1@..., or by hand `scancel --signal=USR1 <job>`): with
+    # proctrack/cgroup Slurm sends a step signal other than SIGKILL only to the direct children of
+    # slurmstepd, i.e. this shell, not to the trainer below it. Forward it to the trainer, whose
+    # Megatron exit-signal handler (pretrain.py --exit-signal) saves a checkpoint at the next step
+    # end and exits. The trainer starts with the signal ignored, so a signal that arrives before
+    # Megatron installs its handler is dropped instead of killing it; its dataloader workers and
+    # netmon never receive it.
+    ( trap '' "$EXIT_SIGNAL"; exec numactl --cpunodebind="$L" --membind=0-3 "${CMD[@]}" ) &
+    PY=$!
+    # Also append to $EXIT_REQUEST_FILE: the trainer checks it after every step (ExitSignalGuard in
+    # pretrain.py), a second path that does not depend on the signal reaching its handler (5596507).
+    forward() {
+        echo "[rank $R] SIG$EXIT_SIGNAL received $(date +%T): forwarded to the trainer (pid $PY)"
+        [ -n "${EXIT_REQUEST_FILE:-}" ] && echo "$(date +%T) rank $R SIG$EXIT_SIGNAL" >> "$EXIT_REQUEST_FILE"
+        kill -s "$EXIT_SIGNAL" "$PY" 2>/dev/null
+    }
+    trap forward "$EXIT_SIGNAL"
+    while :; do
+        wait "$PY"; RC=$?
+        kill -0 "$PY" 2>/dev/null || break   # still running: the signal interrupted wait
+    done
+else
+    numactl --cpunodebind="$L" --membind=0-3 "${CMD[@]}"
+    RC=$?
+fi
 
 if [ -n "$NETMON_PID" ]; then
     kill "$NETMON_PID" 2>/dev/null

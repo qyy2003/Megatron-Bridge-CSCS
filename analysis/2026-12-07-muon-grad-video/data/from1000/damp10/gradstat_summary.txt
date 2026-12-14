@@ -1,0 +1,238 @@
+/capstor/scratch/cscs/yqin/mbcscs/runs/train-q35-0.8b-gbs512to2560-sl4096-muon-zero1-spec-damp0.1x0.25-gradstat-gdp2-max1300-from1000/logs/gradstat
+steps 1001-1300 (300), 101 matrices, 518,062,080 values, lags [1, 2, 4, 8]
+kinds: eh_proj x1 1024x2048, mlp.linear_fc1 x24 7168x1024, mlp.linear_fc2 x24 1024x3584, mtp_model_layer.mlp.linear_fc1 x1 7168x1024, mtp_model_layer.mlp.linear_fc2 x1 1024x3584, mtp_model_layer.self_attention.linear_proj x1 1024x2048, mtp_model_layer.self_attention.linear_qkv x1 5120x1024, self_attention.in_proj x18 8224x1024, self_attention.linear_proj x6 1024x2048, self_attention.linear_qkv x6 5120x1024, self_attention.out_proj x18 1024x2048
+momentum recursion (mu 0.95): relative error of |M|^2 median 2.38e-09, 99% 1.01e-08, max 4.00e-08 over 30199 matrix-steps
+
+Across datacenters, same step (means over the steps of each window)
+group                              steps        cos_ab      shared_g    sign_agree     xcorr_row     xcorr_col norm_ratio_ab
+all                           1001-1100          0.152         0.258         0.523         0.575         0.930         1.007
+all                           1101-1200          0.239         0.382         0.530         0.575         0.937         0.998
+all                           1201-1300          0.359         0.525         0.541         0.594         0.942         0.996
+eh_proj                       1001-1100          0.185         0.306         0.558         0.191         0.764         1.008
+eh_proj                       1101-1200          0.217         0.355         0.567         0.249         0.824         0.997
+eh_proj                       1201-1300          0.277         0.432         0.585         0.345         0.876         0.997
+mlp.linear_fc1                1001-1100          0.094         0.168         0.523         0.428         0.965         1.005
+mlp.linear_fc1                1101-1200          0.132         0.233         0.529         0.403         0.970         0.999
+mlp.linear_fc1                1201-1300          0.202         0.335         0.539         0.400         0.971         0.996
+mlp.linear_fc2                1001-1100          0.116         0.202         0.523         0.347         0.904         1.007
+mlp.linear_fc2                1101-1200          0.167         0.284         0.528         0.374         0.912         0.999
+mlp.linear_fc2                1201-1300          0.247         0.394         0.537         0.435         0.915         0.997
+mtp_model_layer.mlp.linear_fc1  1001-1100          0.215         0.345         0.556         0.591         0.979         0.999
+mtp_model_layer.mlp.linear_fc1  1101-1200          0.256         0.406         0.563         0.591         0.980         0.997
+mtp_model_layer.mlp.linear_fc1  1201-1300          0.354         0.517         0.584         0.622         0.980         1.001
+mtp_model_layer.mlp.linear_fc2  1001-1100          0.226         0.356         0.563         0.389         0.900         1.001
+mtp_model_layer.mlp.linear_fc2  1101-1200          0.287         0.442         0.574         0.464         0.914         0.995
+mtp_model_layer.mlp.linear_fc2  1201-1300          0.410         0.573         0.602         0.574         0.924         1.001
+mtp_model_layer.self_attention.linear_proj  1001-1100          0.238         0.377         0.571         0.170         0.965         1.001
+mtp_model_layer.self_attention.linear_proj  1101-1200          0.289         0.447         0.584         0.240         0.969         0.999
+mtp_model_layer.self_attention.linear_proj  1201-1300          0.356         0.523         0.602         0.336         0.970         1.000
+mtp_model_layer.self_attention.linear_qkv  1001-1100          0.157         0.264         0.537         0.926         0.896         1.008
+mtp_model_layer.self_attention.linear_qkv  1101-1200          0.190         0.318         0.542         0.916         0.920         0.995
+mtp_model_layer.self_attention.linear_qkv  1201-1300          0.256         0.405         0.552         0.909         0.937         0.997
+self_attention.in_proj        1001-1100          0.152         0.258         0.516         0.943         0.892         1.006
+self_attention.in_proj        1101-1200          0.246         0.391         0.522         0.937         0.901         0.999
+self_attention.in_proj        1201-1300          0.362         0.527         0.532         0.932         0.911         0.998
+self_attention.linear_proj    1001-1100          0.248         0.390         0.549         0.159         0.950         1.011
+self_attention.linear_proj    1101-1200          0.364         0.529         0.565         0.225         0.956         0.997
+self_attention.linear_proj    1201-1300          0.495         0.659         0.586         0.325         0.956         0.999
+self_attention.linear_qkv     1001-1100          0.252         0.393         0.536         0.887         0.919         1.011
+self_attention.linear_qkv     1101-1200          0.398         0.562         0.551         0.880         0.940         0.993
+self_attention.linear_qkv     1201-1300          0.554         0.709         0.570         0.877         0.952         0.999
+self_attention.out_proj       1001-1100          0.151         0.257         0.523         0.204         0.985         1.008
+self_attention.out_proj       1101-1200          0.230         0.370         0.529         0.255         0.985         1.007
+self_attention.out_proj       1201-1300          0.358         0.522         0.539         0.351         0.984         0.989
+
+Across steps: the synced gradient against earlier ones
+group                              steps        cos_l1        cos_l2        cos_l4        cos_l8        cos_gm    mm_over_gg
+all                           1001-1100         -0.036        -0.006        -0.019        -0.017        -0.093         0.015
+all                           1101-1200         -0.200         0.114         0.078         0.064        -0.134         0.012
+all                           1201-1300         -0.379         0.295         0.235         0.157        -0.186         0.009
+eh_proj                       1001-1100          0.049         0.022        -0.011        -0.022        -0.064         0.018
+eh_proj                       1101-1200         -0.047         0.091         0.043         0.016        -0.079         0.016
+eh_proj                       1201-1300         -0.162         0.188         0.123         0.057        -0.102         0.014
+mlp.linear_fc1                1001-1100          0.009         0.005        -0.010        -0.016        -0.057         0.018
+mlp.linear_fc1                1101-1200         -0.073         0.058         0.031         0.018        -0.079         0.016
+mlp.linear_fc1                1201-1300         -0.189         0.161         0.118         0.072        -0.107         0.014
+mlp.linear_fc2                1001-1100         -0.018        -0.001        -0.011        -0.015        -0.068         0.018
+mlp.linear_fc2                1101-1200         -0.127         0.077         0.049         0.032        -0.090         0.015
+mlp.linear_fc2                1201-1300         -0.255         0.196         0.147         0.083        -0.122         0.012
+mtp_model_layer.mlp.linear_fc1  1001-1100          0.024         0.001        -0.025        -0.028        -0.104         0.015
+mtp_model_layer.mlp.linear_fc1  1101-1200         -0.086         0.075         0.023         0.003        -0.126         0.012
+mtp_model_layer.mlp.linear_fc1  1201-1300         -0.250         0.222         0.141         0.046        -0.168         0.010
+mtp_model_layer.mlp.linear_fc2  1001-1100         -0.014         0.017        -0.010        -0.025        -0.104         0.015
+mtp_model_layer.mlp.linear_fc2  1101-1200         -0.165         0.128         0.072         0.025        -0.133         0.012
+mtp_model_layer.mlp.linear_fc2  1201-1300         -0.354         0.303         0.198         0.061        -0.188         0.009
+mtp_model_layer.self_attention.linear_proj  1001-1100          0.023         0.008        -0.027        -0.030        -0.112         0.014
+mtp_model_layer.self_attention.linear_proj  1101-1200         -0.111         0.106         0.053         0.023        -0.139         0.011
+mtp_model_layer.self_attention.linear_proj  1201-1300         -0.232         0.213         0.132         0.051        -0.169         0.010
+mtp_model_layer.self_attention.linear_qkv  1001-1100          0.037         0.018        -0.011        -0.020        -0.061         0.019
+mtp_model_layer.self_attention.linear_qkv  1101-1200         -0.060         0.089         0.045         0.019        -0.080         0.016
+mtp_model_layer.self_attention.linear_qkv  1201-1300         -0.177         0.193         0.125         0.062        -0.105         0.014
+self_attention.in_proj        1001-1100         -0.025        -0.009        -0.027        -0.020        -0.095         0.015
+self_attention.in_proj        1101-1200         -0.197         0.116         0.082         0.074        -0.146         0.011
+self_attention.in_proj        1201-1300         -0.374         0.297         0.241         0.170        -0.197         0.008
+self_attention.linear_proj    1001-1100         -0.100        -0.034        -0.033        -0.020        -0.175         0.010
+self_attention.linear_proj    1101-1200         -0.308         0.134         0.103         0.088        -0.238         0.007
+self_attention.linear_proj    1201-1300         -0.494         0.348         0.289         0.201        -0.307         0.005
+self_attention.linear_qkv     1001-1100         -0.131        -0.010        -0.024        -0.012        -0.158         0.011
+self_attention.linear_qkv     1101-1200         -0.382         0.207         0.151         0.136        -0.236         0.007
+self_attention.linear_qkv     1201-1300         -0.588         0.457         0.372         0.257        -0.320         0.005
+self_attention.out_proj       1001-1100         -0.016        -0.015        -0.021        -0.023        -0.105         0.014
+self_attention.out_proj       1101-1200         -0.157         0.078         0.054         0.040        -0.143         0.011
+self_attention.out_proj       1201-1300         -0.349         0.253         0.198         0.134        -0.203         0.008
+
+Across steps: the shared part alone
+group                              steps       keep_l1       keep_l2       keep_l4       keep_l8
+all                           1001-1100         -0.156        -0.014        -0.066        -0.069
+all                           1101-1200         -0.504         0.276         0.189         0.156
+all                           1201-1300         -0.717         0.553         0.439         0.293
+eh_proj                       1001-1100          0.150         0.091        -0.029        -0.078
+eh_proj                       1101-1200         -0.122         0.249         0.116         0.038
+eh_proj                       1201-1300         -0.362         0.427         0.276         0.122
+mlp.linear_fc1                1001-1100          0.040         0.051        -0.052        -0.104
+mlp.linear_fc1                1101-1200         -0.294         0.235         0.122         0.064
+mlp.linear_fc1                1201-1300         -0.552         0.470         0.344         0.205
+mlp.linear_fc2                1001-1100         -0.105         0.014        -0.045        -0.080
+mlp.linear_fc2                1101-1200         -0.427         0.249         0.158         0.101
+mlp.linear_fc2                1201-1300         -0.638         0.489         0.365         0.205
+mtp_model_layer.mlp.linear_fc1  1001-1100          0.059         0.022        -0.070        -0.087
+mtp_model_layer.mlp.linear_fc1  1101-1200         -0.200         0.177         0.053         0.004
+mtp_model_layer.mlp.linear_fc1  1201-1300         -0.454         0.403         0.247         0.063
+mtp_model_layer.mlp.linear_fc2  1001-1100         -0.037         0.064        -0.027        -0.076
+mtp_model_layer.mlp.linear_fc2  1101-1200         -0.351         0.273         0.152         0.047
+mtp_model_layer.mlp.linear_fc2  1201-1300         -0.591         0.503         0.320         0.078
+mtp_model_layer.self_attention.linear_proj  1001-1100          0.057         0.033        -0.069        -0.086
+mtp_model_layer.self_attention.linear_proj  1101-1200         -0.236         0.228         0.108         0.042
+mtp_model_layer.self_attention.linear_proj  1201-1300         -0.431         0.398         0.243         0.087
+mtp_model_layer.self_attention.linear_qkv  1001-1100          0.129         0.092        -0.032        -0.082
+mtp_model_layer.self_attention.linear_qkv  1101-1200         -0.172         0.269         0.132         0.048
+mtp_model_layer.self_attention.linear_qkv  1201-1300         -0.418         0.463         0.298         0.139
+self_attention.in_proj        1001-1100         -0.107        -0.025        -0.099        -0.079
+self_attention.in_proj        1101-1200         -0.482         0.273         0.187         0.171
+self_attention.in_proj        1201-1300         -0.703         0.555         0.446         0.314
+self_attention.linear_proj    1001-1100         -0.270        -0.085        -0.084        -0.052
+self_attention.linear_proj    1101-1200         -0.571         0.234         0.183         0.157
+self_attention.linear_proj    1201-1300         -0.747         0.522         0.433         0.300
+self_attention.linear_qkv     1001-1100         -0.351        -0.024        -0.056        -0.030
+self_attention.linear_qkv     1101-1200         -0.667         0.345         0.255         0.235
+self_attention.linear_qkv     1201-1300         -0.827         0.639         0.519         0.358
+self_attention.out_proj       1001-1100         -0.079        -0.061        -0.078        -0.095
+self_attention.out_proj       1101-1200         -0.406         0.192         0.130         0.094
+self_attention.out_proj       1201-1300         -0.659         0.471         0.368         0.248
+
+Bits per value an ideal predictor of the values saves
+group                              steps       bits_l1 bits_momentum bits_other_dc  bits_ceiling
+all                           1001-1100          0.008         0.006         0.025         0.126
+all                           1101-1200          0.035         0.008         0.045         0.199
+all                           1201-1300          0.120         0.018         0.104         0.325
+eh_proj                       1001-1100          0.009         0.005         0.034         0.155
+eh_proj                       1101-1200          0.003         0.003         0.035         0.177
+eh_proj                       1201-1300          0.023         0.005         0.059         0.235
+mlp.linear_fc1                1001-1100          0.002         0.002         0.010         0.074
+mlp.linear_fc1                1101-1200          0.005         0.003         0.013         0.103
+mlp.linear_fc1                1201-1300          0.029         0.005         0.031         0.164
+mlp.linear_fc2                1001-1100          0.004         0.003         0.015         0.093
+mlp.linear_fc2                1101-1200          0.015         0.004         0.022         0.133
+mlp.linear_fc2                1201-1300          0.053         0.007         0.047         0.206
+mtp_model_layer.mlp.linear_fc1  1001-1100          0.017         0.013         0.052         0.190
+mtp_model_layer.mlp.linear_fc1  1101-1200          0.008         0.007         0.050         0.214
+mtp_model_layer.mlp.linear_fc1  1201-1300          0.065         0.015         0.105         0.323
+mtp_model_layer.mlp.linear_fc2  1001-1100          0.026         0.016         0.060         0.203
+mtp_model_layer.mlp.linear_fc2  1101-1200          0.028         0.009         0.066         0.247
+mtp_model_layer.mlp.linear_fc2  1201-1300          0.124         0.021         0.147         0.393
+mtp_model_layer.self_attention.linear_proj  1001-1100          0.013         0.011         0.055         0.207
+mtp_model_layer.self_attention.linear_proj  1101-1200          0.013         0.009         0.065         0.248
+mtp_model_layer.self_attention.linear_proj  1201-1300          0.048         0.015         0.102         0.321
+mtp_model_layer.self_attention.linear_qkv  1001-1100          0.010         0.005         0.028         0.132
+mtp_model_layer.self_attention.linear_qkv  1101-1200          0.005         0.003         0.027         0.153
+mtp_model_layer.self_attention.linear_qkv  1201-1300          0.028         0.005         0.051         0.215
+self_attention.in_proj        1001-1100          0.006         0.006         0.023         0.124
+self_attention.in_proj        1101-1200          0.036         0.010         0.049         0.207
+self_attention.in_proj        1201-1300          0.119         0.020         0.107         0.329
+self_attention.linear_proj    1001-1100          0.021         0.019         0.059         0.217
+self_attention.linear_proj    1101-1200          0.082         0.030         0.108         0.331
+self_attention.linear_proj    1201-1300          0.213         0.055         0.210         0.499
+self_attention.linear_qkv     1001-1100          0.033         0.021         0.065         0.225
+self_attention.linear_qkv     1101-1200          0.131         0.031         0.136         0.375
+self_attention.linear_qkv     1201-1300          0.322         0.063         0.276         0.594
+self_attention.out_proj       1001-1100          0.005         0.006         0.023         0.123
+self_attention.out_proj       1101-1200          0.023         0.010         0.042         0.191
+self_attention.out_proj       1201-1300          0.104         0.021         0.104         0.324
+
+Bits per value from knowing the variances (Gaussian code)
+group                              steps       gain_rc  gain_rc_prev   gain_rc_ema gain_elem_ema   gain_rc_own gain_rc_other
+all                           1001-1100          0.533         0.387         0.423         0.367         0.512         0.382
+all                           1101-1200          0.583         0.426         0.489         0.467         0.549         0.405
+all                           1201-1300          0.641         0.474         0.546         0.527         0.593         0.440
+eh_proj                       1001-1100          0.051        -0.022        -0.004        -0.076         0.040        -0.006
+eh_proj                       1101-1200          0.062        -0.019         0.016        -0.015         0.045        -0.004
+eh_proj                       1201-1300          0.087        -0.007         0.033         0.006         0.062         0.006
+mlp.linear_fc1                1001-1100          0.154         0.036         0.086         0.020         0.143         0.042
+mlp.linear_fc1                1101-1200          0.185         0.047         0.131         0.113         0.167         0.044
+mlp.linear_fc1                1201-1300          0.229         0.069         0.170         0.159         0.199         0.058
+mlp.linear_fc2                1001-1100          0.069         0.046         0.044        -0.039         0.062         0.047
+mlp.linear_fc2                1101-1200          0.089         0.067         0.079         0.046         0.076         0.059
+mlp.linear_fc2                1201-1300          0.122         0.095         0.110         0.080         0.098         0.078
+mtp_model_layer.mlp.linear_fc1  1001-1100          0.221         0.081         0.112         0.095         0.191         0.092
+mtp_model_layer.mlp.linear_fc1  1101-1200          0.256         0.103         0.184         0.181         0.214         0.103
+mtp_model_layer.mlp.linear_fc1  1201-1300          0.333         0.159         0.257         0.266         0.273         0.152
+mtp_model_layer.mlp.linear_fc2  1001-1100          0.170         0.108         0.110         0.069         0.146         0.106
+mtp_model_layer.mlp.linear_fc2  1101-1200          0.215         0.151         0.184         0.164         0.174         0.129
+mtp_model_layer.mlp.linear_fc2  1201-1300          0.311         0.234         0.276         0.271         0.248         0.198
+mtp_model_layer.self_attention.linear_proj  1001-1100          0.138         0.055         0.081         0.018         0.120         0.062
+mtp_model_layer.self_attention.linear_proj  1101-1200          0.163         0.073         0.118         0.091         0.138         0.075
+mtp_model_layer.self_attention.linear_proj  1201-1300          0.200         0.101         0.149         0.130         0.166         0.099
+mtp_model_layer.self_attention.linear_qkv  1001-1100          0.472         0.403         0.411         0.373         0.447         0.396
+mtp_model_layer.self_attention.linear_qkv  1101-1200          0.473         0.405         0.435         0.423         0.433         0.380
+mtp_model_layer.self_attention.linear_qkv  1201-1300          0.520         0.444         0.478         0.473         0.460         0.403
+self_attention.in_proj        1001-1100          1.208         0.943         0.989         0.953         1.174         0.924
+self_attention.in_proj        1101-1200          1.299         1.020         1.096         1.074         1.243         0.974
+self_attention.in_proj        1201-1300          1.380         1.097         1.181         1.155         1.307         1.031
+self_attention.linear_proj    1001-1100          0.175         0.055         0.100         0.043         0.162         0.073
+self_attention.linear_proj    1101-1200          0.205         0.075         0.154         0.129         0.182         0.080
+self_attention.linear_proj    1201-1300          0.252         0.113         0.199         0.180         0.217         0.110
+self_attention.linear_qkv     1001-1100          0.874         0.706         0.762         0.739         0.822         0.684
+self_attention.linear_qkv     1101-1200          0.930         0.772         0.853         0.841         0.854         0.713
+self_attention.linear_qkv     1201-1300          1.012         0.866         0.942         0.928         0.917         0.784
+self_attention.out_proj       1001-1100          0.659         0.560         0.567         0.508         0.645         0.550
+self_attention.out_proj       1101-1200          0.720         0.615         0.632         0.610         0.694         0.589
+self_attention.out_proj       1201-1300          0.789         0.681         0.696         0.675         0.747         0.639
+
+Shape of the distribution and persistence of the profiles
+group                              steps          kurt       kurt_rc      corr_row      corr_col         zeros          clip
+all                           1001-1100         74.451         0.100         0.544         0.939         0.001         1.000
+all                           1101-1200         88.928         0.185         0.547         0.946         0.001         1.000
+all                           1201-1300        112.216         0.319         0.578         0.950         0.001         1.000
+eh_proj                       1001-1100          0.117        -0.141         0.050         0.823         0.001         1.000
+eh_proj                       1101-1200          0.172        -0.147         0.084         0.877         0.001         1.000
+eh_proj                       1201-1300          0.297        -0.145         0.191         0.918         0.001         1.000
+mlp.linear_fc1                1001-1100          2.696         0.010         0.409         0.970         0.001         1.000
+mlp.linear_fc1                1101-1200          4.904         0.056         0.386         0.973         0.001         1.000
+mlp.linear_fc1                1201-1300         12.249         0.133         0.392         0.974         0.001         1.000
+mlp.linear_fc2                1001-1100          4.751        -0.019         0.263         0.923         0.001         1.000
+mlp.linear_fc2                1101-1200         11.584        -0.011         0.301         0.931         0.001         1.000
+mlp.linear_fc2                1201-1300         25.710         0.010         0.391         0.936         0.001         1.000
+mtp_model_layer.mlp.linear_fc1  1001-1100          3.002        -0.036         0.540         0.979         0.001         1.000
+mtp_model_layer.mlp.linear_fc1  1101-1200          4.256        -0.026         0.533         0.979         0.001         1.000
+mtp_model_layer.mlp.linear_fc1  1201-1300          6.045         0.092         0.572         0.978         0.001         1.000
+mtp_model_layer.mlp.linear_fc2  1001-1100          2.542        -0.047         0.243         0.907         0.001         1.000
+mtp_model_layer.mlp.linear_fc2  1101-1200          4.411        -0.034         0.325         0.917         0.001         1.000
+mtp_model_layer.mlp.linear_fc2  1201-1300          9.403         0.057         0.461         0.927         0.001         1.000
+mtp_model_layer.self_attention.linear_proj  1001-1100          1.102        -0.167         0.063         0.970         0.001         1.000
+mtp_model_layer.self_attention.linear_proj  1101-1200          1.414        -0.174         0.125         0.971         0.001         1.000
+mtp_model_layer.self_attention.linear_proj  1201-1300          1.896        -0.167         0.233         0.971         0.001         1.000
+mtp_model_layer.self_attention.linear_qkv  1001-1100          8.394        -0.037         0.912         0.918         0.001         1.000
+mtp_model_layer.self_attention.linear_qkv  1101-1200          8.686        -0.031         0.896         0.941         0.001         1.000
+mtp_model_layer.self_attention.linear_qkv  1201-1300         11.338         0.016         0.886         0.954         0.001         1.000
+self_attention.in_proj        1001-1100        206.136         0.261         0.942         0.900         0.001         1.000
+self_attention.in_proj        1101-1200        254.896         0.433         0.935         0.909         0.001         1.000
+self_attention.in_proj        1201-1300        315.045         0.681         0.929         0.918         0.001         1.000
+self_attention.linear_proj    1001-1100          1.430         0.014         0.092         0.959         0.001         1.000
+self_attention.linear_proj    1101-1200          1.714         0.098         0.168         0.965         0.001         1.000
+self_attention.linear_proj    1201-1300          2.210         0.256         0.289         0.965         0.001         1.000
+self_attention.linear_qkv     1001-1100         19.096         0.237         0.878         0.930         0.001         1.000
+self_attention.linear_qkv     1101-1200         23.017         0.443         0.870         0.950         0.001         1.000
+self_attention.linear_qkv     1201-1300         27.295         0.733         0.871         0.961         0.001         1.000
+self_attention.out_proj       1001-1100        151.878         0.155         0.141         0.989         0.001         1.000
+self_attention.out_proj       1101-1200        124.651         0.189         0.204         0.990         0.001         1.000
+self_attention.out_proj       1201-1300        130.524         0.292         0.329         0.990         0.001         1.000

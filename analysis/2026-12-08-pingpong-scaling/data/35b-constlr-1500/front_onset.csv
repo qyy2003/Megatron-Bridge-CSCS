@@ -1,0 +1,89 @@
+label,model,kind,every,width,bin,name,onset_neg,first_neg,onset_hop,first_hop,raw_neg,raw_hop,last_step
+35b-constlr-1500,35b-a3b,all,24,24,0,rank 1,1012,1012,,,1002,,1500
+35b-constlr-1500,35b-a3b,all,24,24,1,to 1%,1012,1012,,,1002,,1500
+35b-constlr-1500,35b-a3b,all,24,24,2,1-2%,1012,1012,,,1002,,1500
+35b-constlr-1500,35b-a3b,all,24,24,3,2-5%,1012,1012,,,1002,,1500
+35b-constlr-1500,35b-a3b,all,24,24,4,5-10%,1012,1012,,,1002,,1500
+35b-constlr-1500,35b-a3b,all,24,24,5,10-25%,1012,1012,,,1002,,1500
+35b-constlr-1500,35b-a3b,all,24,24,6,25-50%,1012,1012,,,1002,,1500
+35b-constlr-1500,35b-a3b,all,24,24,7,50-100%,1012,1012,,,1011,,1500
+35b-constlr-1500,35b-a3b,GDN in_proj,24,24,0,rank 1,1012,1012,1012,1012,,,1500
+35b-constlr-1500,35b-a3b,GDN in_proj,24,24,1,to 1%,1012,1012,1012,1012,,,1500
+35b-constlr-1500,35b-a3b,GDN in_proj,24,24,2,1-2%,1012,1012,1213,1012,,,1500
+35b-constlr-1500,35b-a3b,GDN in_proj,24,24,3,2-5%,1012,1012,,1065,,,1500
+35b-constlr-1500,35b-a3b,GDN in_proj,24,24,4,5-10%,1137,1012,,,,,1500
+35b-constlr-1500,35b-a3b,GDN in_proj,24,24,5,10-25%,1141,1012,,,,,1500
+35b-constlr-1500,35b-a3b,GDN in_proj,24,24,6,25-50%,1141,1012,,,,,1500
+35b-constlr-1500,35b-a3b,GDN in_proj,24,24,7,50-100%,1141,1012,,,,,1500
+35b-constlr-1500,35b-a3b,GDN out_proj + attn proj + eh_proj,24,24,0,rank 1,1012,1012,1012,1012,,,1500
+35b-constlr-1500,35b-a3b,GDN out_proj + attn proj + eh_proj,24,24,1,to 1%,1012,1012,1012,1012,,,1500
+35b-constlr-1500,35b-a3b,GDN out_proj + attn proj + eh_proj,24,24,2,1-2%,1012,1012,1273,1012,,,1500
+35b-constlr-1500,35b-a3b,GDN out_proj + attn proj + eh_proj,24,24,3,2-5%,1012,1012,,1017,,,1500
+35b-constlr-1500,35b-a3b,GDN out_proj + attn proj + eh_proj,24,24,4,5-10%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,GDN out_proj + attn proj + eh_proj,24,24,5,10-25%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,GDN out_proj + attn proj + eh_proj,24,24,6,25-50%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,GDN out_proj + attn proj + eh_proj,24,24,7,50-100%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,MoE expert fc1 (+ shared),24,24,0,rank 1,1012,1012,,,1002,,1500
+35b-constlr-1500,35b-a3b,MoE expert fc1 (+ shared),24,24,1,to 1%,1012,1012,,,1002,,1500
+35b-constlr-1500,35b-a3b,MoE expert fc1 (+ shared),24,24,2,1-2%,1012,1012,,,1002,,1500
+35b-constlr-1500,35b-a3b,MoE expert fc1 (+ shared),24,24,3,2-5%,1012,1012,,,1002,,1500
+35b-constlr-1500,35b-a3b,MoE expert fc1 (+ shared),24,24,4,5-10%,1012,1012,,,1002,,1500
+35b-constlr-1500,35b-a3b,MoE expert fc1 (+ shared),24,24,5,10-25%,1012,1012,,,1002,,1500
+35b-constlr-1500,35b-a3b,MoE expert fc1 (+ shared),24,24,6,25-50%,1012,1012,,,1006,,1500
+35b-constlr-1500,35b-a3b,MoE expert fc1 (+ shared),24,24,7,50-100%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,MoE expert fc2 (+ shared),24,24,0,rank 1,1012,1012,,,1002,,1500
+35b-constlr-1500,35b-a3b,MoE expert fc2 (+ shared),24,24,1,to 1%,1012,1012,,,1002,,1500
+35b-constlr-1500,35b-a3b,MoE expert fc2 (+ shared),24,24,2,1-2%,1012,1012,,,1002,,1500
+35b-constlr-1500,35b-a3b,MoE expert fc2 (+ shared),24,24,3,2-5%,1012,1012,,,1002,,1500
+35b-constlr-1500,35b-a3b,MoE expert fc2 (+ shared),24,24,4,5-10%,1012,1012,,,1002,,1500
+35b-constlr-1500,35b-a3b,MoE expert fc2 (+ shared),24,24,5,10-25%,1012,1012,,,1002,,1500
+35b-constlr-1500,35b-a3b,MoE expert fc2 (+ shared),24,24,6,25-50%,1012,1012,,,1002,,1500
+35b-constlr-1500,35b-a3b,MoE expert fc2 (+ shared),24,24,7,50-100%,1012,1012,,,1024,,1500
+35b-constlr-1500,35b-a3b,attn K,24,24,0,rank 1,1012,1012,1012,1012,,,1500
+35b-constlr-1500,35b-a3b,attn K,24,24,1,to 1%,1012,1012,1012,1012,,,1500
+35b-constlr-1500,35b-a3b,attn K,24,24,2,1-2%,1012,1012,1012,1012,,,1500
+35b-constlr-1500,35b-a3b,attn K,24,24,3,2-5%,1012,1012,1461,1012,,,1500
+35b-constlr-1500,35b-a3b,attn K,24,24,4,5-10%,1012,1012,,1012,,,1500
+35b-constlr-1500,35b-a3b,attn K,24,24,5,10-25%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,attn K,24,24,6,25-50%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,attn K,24,24,7,50-100%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,attn Q,24,24,0,rank 1,1012,1012,1012,1012,,,1500
+35b-constlr-1500,35b-a3b,attn Q,24,24,1,to 1%,1012,1012,,1012,,,1500
+35b-constlr-1500,35b-a3b,attn Q,24,24,2,1-2%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,attn Q,24,24,3,2-5%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,attn Q,24,24,4,5-10%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,attn Q,24,24,5,10-25%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,attn Q,24,24,6,25-50%,1471,1012,,,,,1500
+35b-constlr-1500,35b-a3b,attn Q,24,24,7,50-100%,1463,1013,,,,,1500
+35b-constlr-1500,35b-a3b,attn V,24,24,0,rank 1,1012,1012,1012,1012,,,1500
+35b-constlr-1500,35b-a3b,attn V,24,24,1,to 1%,1012,1012,1012,1012,,,1500
+35b-constlr-1500,35b-a3b,attn V,24,24,2,1-2%,1012,1012,1012,1012,,,1500
+35b-constlr-1500,35b-a3b,attn V,24,24,3,2-5%,1012,1012,1012,1012,,,1500
+35b-constlr-1500,35b-a3b,attn V,24,24,4,5-10%,1012,1012,1473,1012,,,1500
+35b-constlr-1500,35b-a3b,attn V,24,24,5,10-25%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,attn V,24,24,6,25-50%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,attn V,24,24,7,50-100%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,attn gate,24,24,0,rank 1,1012,1012,1012,1012,,,1500
+35b-constlr-1500,35b-a3b,attn gate,24,24,1,to 1%,1012,1012,1012,1012,,,1500
+35b-constlr-1500,35b-a3b,attn gate,24,24,2,1-2%,1012,1012,1012,1012,,,1500
+35b-constlr-1500,35b-a3b,attn gate,24,24,3,2-5%,1012,1012,,1012,,,1500
+35b-constlr-1500,35b-a3b,attn gate,24,24,4,5-10%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,attn gate,24,24,5,10-25%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,attn gate,24,24,6,25-50%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,attn gate,24,24,7,50-100%,1160,1012,,,,,1500
+35b-constlr-1500,35b-a3b,router,24,24,0,rank 1,1012,1012,1472,1012,,,1500
+35b-constlr-1500,35b-a3b,router,24,24,1,to 1%,1012,1012,,1012,,,1500
+35b-constlr-1500,35b-a3b,router,24,24,2,1-2%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,router,24,24,3,2-5%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,router,24,24,4,5-10%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,router,24,24,5,10-25%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,router,24,24,6,25-50%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,router,24,24,7,50-100%,1012,1012,,,,,1500
+35b-constlr-1500,35b-a3b,shared-expert gate,24,24,0,rank 1,1012,1012,1477,1087,,,1500
+35b-constlr-1500,35b-a3b,shared-expert gate,24,24,1,to 1%,,,,,,,1500
+35b-constlr-1500,35b-a3b,shared-expert gate,24,24,2,1-2%,,,,,,,1500
+35b-constlr-1500,35b-a3b,shared-expert gate,24,24,3,2-5%,,,,,,,1500
+35b-constlr-1500,35b-a3b,shared-expert gate,24,24,4,5-10%,,,,,,,1500
+35b-constlr-1500,35b-a3b,shared-expert gate,24,24,5,10-25%,,,,,,,1500
+35b-constlr-1500,35b-a3b,shared-expert gate,24,24,6,25-50%,,,,,,,1500
+35b-constlr-1500,35b-a3b,shared-expert gate,24,24,7,50-100%,,,,,,,1500

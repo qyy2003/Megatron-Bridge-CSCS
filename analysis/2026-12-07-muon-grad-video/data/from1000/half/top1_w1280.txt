@@ -1,0 +1,16 @@
+trace window 1280-1295: largest singular direction of every gradient (means over matrices and steps)
+  kind                                               e1       e3     c_ab  rest_ab     c_l1     c_l2     c_l4     c_l8  rest_l1     flip
+  all                                             0.497    0.574    0.715    0.183   -0.735    0.652    0.536    0.335   -0.192    0.919
+  eh_proj                                         0.582    0.695    0.866    0.345   -0.819    0.763    0.655    0.456   -0.341    1.000
+  mlp.linear_fc1                                  0.543    0.609    0.542    0.150   -0.596    0.547    0.464    0.336   -0.167    0.889
+  mlp.linear_fc2                                  0.290    0.368    0.814    0.128   -0.823    0.712    0.577    0.363   -0.125    1.000
+  mtp_model_layer.mlp.linear_fc1                  0.762    0.847    0.896    0.439   -0.885    0.854    0.805    0.733   -0.449    1.000
+  mtp_model_layer.mlp.linear_fc2                  0.732    0.865    0.958    0.522   -0.949    0.912    0.835    0.697   -0.541    1.000
+  mtp_model_layer.self_attention.linear_proj      0.517    0.773    0.910    0.541   -0.885    0.822    0.684    0.402   -0.520    1.000
+  mtp_model_layer.self_attention.linear_qkv       0.531    0.727    0.869    0.442   -0.844    0.810    0.724    0.564   -0.498    1.000
+  self_attention.in_proj                          0.654    0.708    0.626    0.162   -0.649    0.575    0.464    0.235   -0.176    0.756
+  self_attention.linear_proj                      0.614    0.683    0.824    0.224   -0.828    0.722    0.586    0.356   -0.210    1.000
+  self_attention.linear_qkv                       0.713    0.817    0.836    0.426   -0.851    0.765    0.636    0.393   -0.505    1.000
+  self_attention.out_proj                         0.408    0.491    0.774    0.153   -0.783    0.676    0.540    0.304   -0.143    0.941
+shared direction, 50 matrices that are readers of the residual stream: mean |cosine| over pairs 0.794 (min 0.791, max 0.799 over 4 steps; random vectors 0.025)
+shared direction, 51 matrices that are writers of the residual stream: mean |cosine| over pairs 0.449 (min 0.420, max 0.482 over 4 steps; random vectors 0.025)

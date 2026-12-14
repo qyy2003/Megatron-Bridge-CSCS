@@ -1,0 +1,49 @@
+{
+ "wandb_file": "/capstor/scratch/cscs/yqin/mbcscs/runs/train-q35a3b-gbs512to2560-sl4096/wandb/wandb/run-20261020_060508-train-q35a3b-gbs512to2560-sl4096-1792468915/run-train-q35a3b-gbs512to2560-sl4096-1792468915.wandb",
+ "steps_file": "/capstor/scratch/cscs/yqin/mbcscs/runs/train-q35a3b-gbs512to2560-sl4096/netlogs/job_3705060/steps/nid006646.jsonl",
+ "first_iter": 21,
+ "last_iter": 1008,
+ "window_epoch_s": [
+  1792469919.549,
+  1792485025.936
+ ],
+ "window_h": 4.196,
+ "n_samples_total": 1059,
+ "sample_interval_s_median": 15.0,
+ "median_step_s": 11.517,
+ "sum4_training_window": {
+  "n": 1006,
+  "mean": 1406.9,
+  "median": 1674.4,
+  "p10": 558.6,
+  "p90": 1730.4
+ },
+ "sum4_in_steady_steps": {
+  "n": 749,
+  "mean": 1589.0,
+  "median": 1693.6,
+  "p10": 1214.6,
+  "p90": 1734.4
+ },
+ "sum4_in_slow_steps": {
+  "n": 129,
+  "mean": 715.6,
+  "median": 559.8,
+  "p10": 557.7,
+  "p90": 1484.4
+ },
+ "sum4_before_first_step": {
+  "n": 13,
+  "mean": 556.2,
+  "median": 556.3,
+  "p10": 555.6,
+  "p90": 556.8
+ },
+ "per_gpu_mean_training_window": [
+  356.2,
+  355.9,
+  349.3,
+  345.5
+ ],
+ "enforced_power_limit_w": 900.0
+}

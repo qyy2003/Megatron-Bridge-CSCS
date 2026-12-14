@@ -240,44 +240,57 @@ if curves:
     fig.savefig(FIG / "loss_traces.png", dpi=160)
     plt.close(fig)
 # ---------------------------------------------------------------- 5. the coder inside the training loop
-A, B, SEED = "coder: P 7.2%, R 7.2%", "coder: P 7.2%, R 14%", "C′ with model seed 4321"
-if diag and curves and A in loss:
+# colour = rounding error of B Q (each own factor), dashed = Bᵀ P rounded more coarsely (14%); every line is
+# also labelled at its end
+SEED = "C′ with model seed 4321"
+CODER = [("coder: P 7.2%, R 7.2%", BLUE, "-", "both at 7.2%"), ("coder: P 7.2%, R 14%", BLUE, (0, (4, 2)), "7.2%, Bᵀ P 14%"),
+         ("coder: P 10%, R 10%", ORANGE, "-", "both at 10%"), ("coder: P 10%, R 14%", ORANGE, (0, (4, 2)), "10%, Bᵀ P 14%")]
+if diag and curves and CODER[0][0] in loss:
     grey = "#9c9c9c"
-    fig, (a, b) = plt.subplots(1, 2, figsize=(12.5, 4.5))
-    for name, color, label in ((A, BLUE, "both factors at 7.2%"), (B, ORANGE, "B Q at 7.2%, Bᵀ P at 14%")):
+
+    def end_labels(ax, ends, fmt, min_gap):
+        """Labels at the line ends, pushed apart so that they do not overlap."""
+        placed = []
+        for y, text in sorted(ends):
+            pos = y if not placed or y - placed[-1] >= min_gap else placed[-1] + min_gap
+            placed.append(pos)
+            ax.annotate(fmt.format(y=y, text=text), (500, y), xytext=(512, pos), textcoords="data", va="center",
+                        color=INK, fontsize=8.5)
+
+    fig, (a, b) = plt.subplots(1, 2, figsize=(13, 4.6))
+    ends = []
+    for name, color, style, label in CODER:
         pts = sorted((int(r["step"]), num(r["bits"])) for r in diag if r["run"] == name and r.get("bits"))
         if not pts:
             continue
-        a.plot([p[0] for p in pts], [p[1] for p in pts], color=color, label=label, **MARK)
-        a.annotate(f"{pts[-1][1]:.2f}", pts[-1], textcoords="offset points", xytext=(8, 0), va="center", color=INK, fontsize=9)
+        a.plot([p[0] for p in pts], [p[1] for p in pts], color=color, linestyle=style, label=label)
+        ends.append((pts[-1][1], label))
+    end_labels(a, ends, "{y:.2f}  {text}", 0.2)
     a.set_title("Bits per value sent, measured in the run (16 today)", fontsize=10)
     a.set_xlabel("training step")
     a.set_ylabel("bits per value (both factors, all 101 matrices)")
-    a.set_xlim(0, 560)
+    a.set_xlim(0, 690)
     a.set_xticks([0, 100, 200, 300, 400, 500])
     a.set_ylim(0, 4.6)
     a.axhline(4.05, color=AXIS, linewidth=1)
     a.text(8, 4.12, "rounding at 7.2% without prediction (unit test): 4.05", color=INK2, fontsize=8.5, va="bottom")
-    a.legend(loc="lower right", labelcolor=INK, title="rounding error of each own factor", title_fontsize=9)
+    a.legend(loc="lower left", labelcolor=INK, title="rounding error of each own factor", title_fontsize=9, ncol=2)
     b.axhline(0, color=AXIS, linewidth=1)
     ends = []
-    for name, color, label in ((SEED, grey, "no coder, other model seed"), (A, BLUE, "coder, both at 7.2%"),
-                               (B, ORANGE, "coder, Bᵀ P at 14%")):
+    for name, color, style, label in [(SEED, grey, "-", "no coder, other model seed")] + CODER:
         if name not in loss:
             continue
         g = gap(name)
-        b.plot(steps[24:], g[24:], color=color, label=label)
-        ends.append(g[-1])
-    if ends:
-        b.annotate(f"{min(ends):+.3f} to {max(ends):+.3f}", (500, sum(ends) / len(ends)), textcoords="offset points",
-                   xytext=(6, 0), va="center", color=INK, fontsize=8.5)
+        b.plot(steps[24:], g[24:], color=color, linestyle=style, label=label)
+        ends.append((g[-1], "other seed" if name == SEED else label))
+    end_labels(b, ends, "{y:+.3f}  {text}", 0.012)
     b.set_title("Training loss minus the baseline (25-step mean)", fontsize=10)
     b.set_xlabel("training step")
     b.set_ylabel("training loss minus the baseline")
-    b.set_xlim(0, 600)
+    b.set_xlim(0, 700)
     b.set_xticks([0, 100, 200, 300, 400, 500])
     b.set_ylim(-0.09, 0.15)
-    b.legend(loc="upper left", labelcolor=INK)
+    b.legend(loc="upper left", labelcolor=INK, ncol=2)
     fig.suptitle("The coder inside training: prediction from the last step, rounding, drift rule", x=0.01, ha="left",
                  fontweight="bold", fontsize=11)
     fig.tight_layout(rect=(0, 0, 1, 0.95))

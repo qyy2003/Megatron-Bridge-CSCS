@@ -1,0 +1,927 @@
+# Patch: statistics and trace of the gradients that cross between optimizer instances
+#        (set xdc-gradstat; apply after the set muon-zero1)
+#
+# Problem:   with several optimizer instances (launch.sh GLOBAL_DP, "datacenters") every step
+#            all-reduces each instance's gradient shards across the instances. To study how that
+#            traffic could be coded, one needs what each instance sends (its own gradient, which
+#            the all-reduce overwrites in place), next to the reduced gradient and the momentum.
+# What:      DistributedDataParallelConfig.record_pre_inter_instance_grads (default False):
+#            _ParamAndGradBucketGroup.start_grad_sync copies every local shard right before the
+#            inter-instance all-reduce (pre_inter_instance_grads). New module
+#            megatron/core/optimizer/xdc_gradstat.py: per-matrix statistics of every step on
+#            instance 0 (both sides' norms and inner product, lagged inner products of the reduced
+#            gradient, momentum alignment, variance-profile persistence, sign and profile
+#            agreement of the two sides) and, in requested steps,
+#            a trace of every instance's own gradients. LayerWiseDistributedOptimizer
+#            .step_with_ready_grads calls xdc_gradstat.before_step, a no-op unless
+#            xdc_gradstat.request was called for the step (train/pretrain.py --gradstat-*).
+#            Norm-only mode (fits a large MoE model, where the copy and the history above do not):
+#            DistributedDataParallelConfig.record_pre_inter_instance_sqnorms (default False):
+#            start_grad_sync computes, right before the inter-instance all-reduce, the squared norm
+#            of every parameter's part of the local shard (local_param_segments, segment_sqnorms;
+#            no copy); xdc_gradstat._NormRecorder writes on every instance, per segment, that norm
+#            and the reduced gradient's (request(norms_dir=...), train/pretrain.py
+#            --gradstat-norms-dir), with names carrying the global layer and expert numbers, and the
+#            routers' tokens per expert of the step (TopKRouter.reset_global_aux_loss_tracker keeps
+#            them in last_global_tokens_per_expert before zeroing).
+#            Training is unchanged: the patch only reads.
+# Porting:   the copy and the norms go between the intra-instance reduce-scatter and the
+#            inter-instance all-reduce in start_grad_sync; the hook goes before
+#            super().step_with_ready_grads() in LayerWiseDistributedOptimizer. The statistics rely
+#            on Float16OptimizerWithFloat16Params (float16_groups / fp32_from_float16_groups), on
+#            param.main_grad being a view into the bucket's grad buffer and on the optimizer state
+#            key "momentum_buffer"; the norm-only mode on bucket.param_to_index (bucket-local
+#            offsets) and on the routers' global_tokens_per_expert (global_aux_loss).
+#
+# Applied to: Megatron-LM a0f793d + patches/optional/muon-zero1
+diff --git a/megatron/core/distributed/distributed_data_parallel_config.py b/megatron/core/distributed/distributed_data_parallel_config.py
+index 8c4ede3..4b9be2f 100644
+--- a/megatron/core/distributed/distributed_data_parallel_config.py
++++ b/megatron/core/distributed/distributed_data_parallel_config.py
+@@ -39,6 +39,21 @@ class DistributedDataParallelConfig:
+        by a regular DistributedOptimizer. Implies use_distributed_optimizer.
+     """
+ 
++    record_pre_inter_instance_grads: bool = False
++    """With num_distributed_optimizer_instances > 1: keep a copy of every gradient shard as it is
++       right before the all-reduce across instances, i.e. the instance's own (intra-instance
++       reduced) gradient, which is what it sends to the other instances. Read by
++       megatron.core.optimizer.xdc_gradstat (statistics and traces of the cross-instance
++       traffic). Costs one more copy of the local gradient shard.
++    """
++
++    record_pre_inter_instance_sqnorms: bool = False
++    """With num_distributed_optimizer_instances > 1: right before the all-reduce across instances,
++       compute the squared norm of every parameter's part of the local gradient shard (the
++       instance's own gradient), without copying the shard. Read by
++       megatron.core.optimizer.xdc_gradstat (norm-only mode). Costs one float per parameter.
++    """
++
+     num_distributed_optimizer_instances: int = 1
+     """Sets the factor by which the DP domain is sharded to have the partial DistOpt
+        enabled. Defaults to 1, which means DistOpt is across entire DP domain.
+diff --git a/megatron/core/distributed/param_and_grad_buffer.py b/megatron/core/distributed/param_and_grad_buffer.py
+index 50fa566..b56eab4 100644
+--- a/megatron/core/distributed/param_and_grad_buffer.py
++++ b/megatron/core/distributed/param_and_grad_buffer.py
+@@ -78,6 +78,36 @@ def shard_buffer(buffer: torch.Tensor, data_parallel_world_size: int):
+     return sharded_buffer
+ 
+ 
++def local_param_segments(bucket, rank: int, size: int) -> list:
++    """The parts of a bucket's parameters that lie in shard ``rank`` of ``size`` of its gradients.
++
++    Returns ``(param, start, end, offset)`` tuples: ``[start, end)`` indexes ``bucket.grad_data``,
++    ``offset`` is the position of ``start`` in the flattened parameter. Every element of every
++    parameter lies in exactly one rank's shard, so squared norms add up over the ranks.
++    """
++    shard = bucket.grad_data.numel() // size
++    lo, hi = rank * shard, (rank + 1) * shard
++    segments = []
++    for param in bucket.params_list:
++        p_start, p_end = bucket.param_to_index[param]
++        start, end = max(p_start, lo), min(p_end, hi)
++        if start < end:
++            segments.append((param, start, end, start - p_start))
++    return segments
++
++
++def segment_sqnorms(data: torch.Tensor, segments: list) -> torch.Tensor:
++    """Squared norms (float64) of ``data[start:end]`` for ``segments`` (float32 accumulation)."""
++    if not segments:
++        return torch.zeros(0, dtype=torch.float64, device=data.device)
++    views = [data[start:end] for _, start, end, _ in segments]
++    try:
++        norms = torch._foreach_norm(views, 2, dtype=torch.float32)
++    except (TypeError, RuntimeError):  # older torch: no dtype argument
++        norms = [torch.linalg.vector_norm(v, dtype=torch.float32) for v in views]
++    return torch.stack(norms).double().square()
++
++
+ def _param_uses_quantized_storage(param: torch.nn.Parameter) -> bool:
+     """Return whether the parameter owns TE quantized storage instead of plain tensor storage."""
+     # In TE2, is_float8tensor() checks QuantizedTensor, so it includes plain MXFP8Tensor.
+@@ -227,6 +257,14 @@ class _ParamAndGradBucketGroup:
+         # one is allocated.
+         self.previous_grad_reduce_bucket_group = None
+ 
++        # Per bucket: copy of the local gradient shard before the all-reduce across optimizer
++        # instances (ddp_config.record_pre_inter_instance_grads), else None.
++        self.pre_inter_instance_grads = [None] * len(self.buckets)
++        # Per bucket (ddp_config.record_pre_inter_instance_sqnorms): this rank's parameter segments
++        # (local_param_segments) and the squared norms of the instance's own gradient on them,
++        # taken right before the all-reduce across instances; else None.
++        self.pre_inter_instance_segments = [None] * len(self.buckets)
++        self.pre_inter_instance_sqnorms = [None] * len(self.buckets)
+         if self.ddp_config.num_distributed_optimizer_instances > 1:
+             self.inter_distributed_optimizer_instance_group = None
+             self.communication_stream = None
+@@ -731,6 +769,37 @@ class _ParamAndGradBucketGroup:
+             and self.ddp_config.num_distributed_optimizer_instances > 1
+         ):
+             assert self.inter_distributed_optimizer_instance_group is not None
++            if self.ddp_config.record_pre_inter_instance_grads:
++                # Keep this instance's own gradient shard (after the reduce-scatter inside the
++                # instance, before the all-reduce across instances): what the instance sends.
++                with stream_context:
++                    for idx, bucket in enumerate(self.buckets):
++                        if self.cached_grad_buffer_shard_list[idx] is None:
++                            self.cached_grad_buffer_shard_list[idx] = shard_buffer(
++                                bucket.grad_data, self.intra_distributed_optimizer_instance_size
++                            )
++                        local_data_view = self.cached_grad_buffer_shard_list[idx][
++                            self.intra_distributed_optimizer_instance_rank
++                        ]
++                        if self.pre_inter_instance_grads[idx] is None:
++                            self.pre_inter_instance_grads[idx] = torch.empty_like(local_data_view)
++                        self.pre_inter_instance_grads[idx].copy_(local_data_view)
++            if self.ddp_config.record_pre_inter_instance_sqnorms:
++                # Norm-only mode: squared norm of every parameter's part of this instance's own
++                # gradient shard, without a copy.
++                with stream_context, torch.no_grad():
++                    for idx, bucket in enumerate(self.buckets):
++                        if self.pre_inter_instance_segments[idx] is None:
++                            self.pre_inter_instance_segments[idx] = local_param_segments(
++                                bucket,
++                                self.intra_distributed_optimizer_instance_rank,
++                                self.intra_distributed_optimizer_instance_size,
++                            )
++                        sq = segment_sqnorms(bucket.grad_data, self.pre_inter_instance_segments[idx])
++                        if self.pre_inter_instance_sqnorms[idx] is None:
++                            self.pre_inter_instance_sqnorms[idx] = sq
++                        else:
++                            self.pre_inter_instance_sqnorms[idx].copy_(sq)
+             # Create a new coalescing manager for the inter-instance all-reduce.
+             with (
+                 stream_context,
+diff --git a/megatron/core/optimizer/layer_wise_optimizer.py b/megatron/core/optimizer/layer_wise_optimizer.py
+index 1053ac1..4e8fe90 100644
+--- a/megatron/core/optimizer/layer_wise_optimizer.py
++++ b/megatron/core/optimizer/layer_wise_optimizer.py
+@@ -14,6 +14,7 @@ from megatron.core.distributed.param_and_grad_buffer import group_params_for_buf
+ from megatron.core.process_groups_config import ProcessGroupCollection
+ from megatron.core.utils import get_pg_rank, get_pg_size, log_single_rank
+ 
++from . import xdc_gradstat
+ from .clip_grads import count_zeros_fp32, get_grad_norm_fp32
+ from .optimizer import (
+     ChainedOptimizer,
+@@ -905,6 +906,11 @@ class LayerWiseDistributedOptimizer(ChainedOptimizer):
+         which calls ``step_with_ready_grads`` directly on each child and bypasses
+         ``step``.
+         """
++        # Statistics / trace of the gradients that crossed between optimizer instances: reads
++        # the reduced gradients, the instance's own ones and the momenta before the step.
++        # A no-op unless requested (xdc_gradstat.request).
++        xdc_gradstat.before_step(self)
++
+         success = super().step_with_ready_grads()
+ 
+         # All-gather updated params. If overlap_param_gather is True, the all-gather
+diff --git a/megatron/core/optimizer/xdc_gradstat.py b/megatron/core/optimizer/xdc_gradstat.py
+new file mode 100644
+index 0000000..ef0abe2
+--- /dev/null
++++ b/megatron/core/optimizer/xdc_gradstat.py
+@@ -0,0 +1,723 @@
++# Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
++
++"""Statistics and trace of the gradients that cross between optimizer instances ("datacenters").
++
++With ``ddp_config.num_distributed_optimizer_instances > 1`` every instance reduce-scatters its
++gradients inside the instance, and the resulting shards are all-reduced (averaged) across the
++instances. With ``ddp_config.record_pre_inter_instance_grads`` the bucket groups keep a copy of
++each shard as it is before that all-reduce: the instance's own gradient, which is what it sends.
++
++``before_step`` is called by ``LayerWiseDistributedOptimizer.step_with_ready_grads`` before the
++optimizer step. For every matrix this rank owns it has
++
++- ``g``: the reduced gradient (mean over the instances), as the optimizer is about to use it
++  (before gradient clipping), in the dtype of the gradient buffer;
++- ``a``: this instance's own gradient (the copy above); the mean of the other instances' is then
++  ``b = (N g - a) / (N - 1)``;
++- ``M``: the momentum buffer before the step.
++
++On instance 0 it computes the scalars in ``FIELDS`` for every matrix in every step and writes them
++to ``<stats dir>/stats_r<rank>_s<first step>.npz`` (arrays ``steps`` [T], ``data`` [T, P, F],
++``names`` [P], ``shapes`` [P, 2], ``fields`` [F]). In trace steps every instance writes its own
++gradients, as sent, to ``<trace dir>/g_s<step>_i<instance>_r<rank>.pt``, and in buffer steps
++instance 0 also writes the momenta before the step and the reduced gradients to
++``<trace dir>/m_s<step>_r<rank>.pt``.
++
++Norm-only mode (``ddp_config.record_pre_inter_instance_sqnorms``, ``request(norms_dir=...)``): no
++copy and no history, so it fits next to the experts of a large MoE model. Before the all-reduce
++across instances, the bucket groups compute the squared norm of every parameter's part of the
++local shard (``local_param_segments``); before the optimizer step every instance writes, per
++segment, ``aa`` = |own gradient|^2 and ``gg`` = |reduced gradient|^2 (same segments, same code) to
++``<norms dir>/norms_r<rank>_s<first step>.npz`` (``steps`` [T], ``data`` [T, P, 2], ``names``,
++``gids`` (global layer and expert numbers: the same matrix has the same gid on every rank),
++``segs`` [P, 3] = start, end in the flattened parameter and its numel, ``expert`` [P]; with MoE
++also ``tokens`` [T, R, E], the tokens routed to each expert in the global batch, per router
++``router_gids``). Every element lies in exactly one rank's shard per instance, so squared norms
++add up over ranks and segments.
++
++Nothing happens unless ``request`` was called for the step (train/pretrain.py does that from a
++callback), so the module costs nothing in other runs.
++"""
++
++import logging
++import math
++import os
++import re
++from collections import deque
++from typing import Dict, List, Optional
++
++import numpy as np
++import torch
++
++logger = logging.getLogger(__name__)
++
++# Lags (in steps) at which the reduced gradient is compared with earlier reduced gradients.
++LAGS = (1, 2, 4, 8)
++# Decay of the running row / column profiles and of the per-element second moment.
++EMA_BETA = 0.9
++# Variance profiles are floored at this share of the mean variance.
++FLOOR = 1e-4
++# A profile taken from another step (or from the other instance) is mixed with this share of
++# the flat profile before it is used as a variance model: a row or column that was near zero
++# there and is not here would otherwise cost an unbounded number of bits.
++MIX = 0.05
++# Steps between two writes of the statistics.
++FLUSH_EVERY = 50
++
++FIELDS = (
++    # Squared norms and inner products. a = own gradient, b = mean of the other instances',
++    # g = reduced gradient, M = momentum before the step.
++    "aa",  # |a|^2
++    "bb",  # |b|^2
++    "ab",  # <a, b>: an unbiased estimate of the squared norm of what the instances share
++    "gg",  # |g|^2
++    "gc",  # |gradient the optimizer uses|^2 (after clipping); gc / gg = clip factor squared
++    "mm",  # |M|^2
++    "gm",  # <g, M>
++    "am",  # <a, M>
++    *[f"gg_l{k}" for k in LAGS],  # <g_t, g_{t-k}>; nan if step t-k was not seen
++    # Bits per value that a zero-mean Gaussian code with the given variance model saves
++    # against one with a single variance for the whole matrix (both with this step's total).
++    "gain_row",  # one variance per row, this step's own (needs side information)
++    "gain_col",  # one variance per column, this step's own
++    "gain_rc",  # row x column, this step's own
++    # The next three use profiles of earlier steps, which the receiver holds, mixed with MIX
++    # of the flat profile.
++    "gain_rc_prev",  # row x column profile of the previous step
++    "gain_rc_ema",  # row x column, running mean of the earlier steps' profiles
++    "gain_elem_ema",  # per element, running mean of the earlier steps' squares
++    "kurt",  # excess kurtosis of the entries of g
++    "kurt_rc",  # the same after dividing by the row x column scale
++    "corr_row",  # correlation of the log row energies with the previous step's
++    "corr_col",  # the same for columns
++    "zeros",  # share of entries of g that are exactly zero
++    # The two sides of the link in the same step (a against b); with aa, bb, ab above, which
++    # give their cosine ab / sqrt(aa bb).
++    "sign_agree",  # share of entries of a and b with the same sign (0.5 = unrelated)
++    "xcorr_row",  # correlation of the log row energies of a with those of b
++    "xcorr_col",  # the same for columns
++    "gain_rc_own",  # Gaussian saving for a with its own row x column profile
++    "gain_rc_other",  # the same with b's profile (mixed with MIX), which the receiver of a holds
++)
++
++_LN2 = math.log(2.0)
++_NAN = float("nan")
++
++_request: Dict[str, object] = {
++    "step": None,
++    "stats_dir": None,
++    "trace_dir": None,
++    "trace": False,
++    "buffers": False,
++    "norms_dir": None,
++}
++_recorder: Optional["_Recorder"] = None
++_norm_recorder: Optional["_NormRecorder"] = None
++
++
++def request(
++    step: Optional[int],
++    stats_dir: Optional[str] = None,
++    trace_dir: Optional[str] = None,
++    trace: bool = False,
++    buffers: bool = False,
++    norms_dir: Optional[str] = None,
++) -> None:
++    """Ask for the next optimizer step to be recorded as iteration ``step`` (None = off).
++
++    Args:
++        step: the iteration about to run (1-based, as logged), or None to switch recording off.
++        stats_dir: directory of the statistics files; None = no statistics.
++        trace_dir: directory of the trace files (needed with ``trace`` or ``buffers``).
++        trace: write every instance's own gradients of this step.
++        buffers: instance 0 also writes the momenta before the step and the reduced gradients.
++        norms_dir: directory of the norm-only files (every instance); None = none.
++    """
++    _request.update(
++        step=step,
++        stats_dir=stats_dir,
++        trace_dir=trace_dir,
++        trace=trace,
++        buffers=buffers,
++        norms_dir=norms_dir,
++    )
++
++
++def flush() -> None:
++    """Write the statistics collected so far."""
++    if _recorder is not None:
++        _recorder.flush()
++    if _norm_recorder is not None:
++        _norm_recorder.flush()
++
++
++def before_step(optimizer) -> None:
++    """Record the step that ``optimizer`` (a LayerWiseDistributedOptimizer) is about to take."""
++    global _recorder, _norm_recorder
++    step = _request["step"]
++    if step is None:
++        return
++    if _request["stats_dir"] is not None or _request["trace_dir"] is not None:
++        if _recorder is None:
++            _recorder = _Recorder(optimizer)
++        _recorder.record(
++            int(step),
++            _request["stats_dir"],
++            _request["trace_dir"],
++            bool(_request["trace"]),
++            bool(_request["buffers"]),
++        )
++    if _request["norms_dir"] is not None:
++        if _norm_recorder is None:
++            _norm_recorder = _NormRecorder(optimizer)
++        _norm_recorder.record(int(step), _request["norms_dir"])
++    _request["step"] = None  # one record per request
++
++
++# ---------------------------------------------------------------------------------------------
++# The statistics of one matrix (pure functions of tensors, used by tests/test_xdc_gradstat.py)
++# ---------------------------------------------------------------------------------------------
++
++
++def _sum64(x: torch.Tensor) -> torch.Tensor:
++    return x.sum(dtype=torch.float64)
++
++
++def normalized_profile(energy: torch.Tensor, floor: float = FLOOR) -> torch.Tensor:
++    """Energies -> a profile with mean 1 (before flooring), floored at ``floor``."""
++    energy = energy.double()
++    return (energy / energy.mean().clamp_min(1e-300)).clamp_min(floor)
++
++
++def gaussian_gain_bits(
++    g2: torch.Tensor,
++    v0: torch.Tensor,
++    rho: Optional[torch.Tensor] = None,
++    gamma: Optional[torch.Tensor] = None,
++    w: Optional[torch.Tensor] = None,
++) -> torch.Tensor:
++    """Bits per value saved by a Gaussian code with variances ``v0 rho_i gamma_j w_ij``.
++
++    The reference is a zero-mean Gaussian code with the single variance ``v0`` (the mean of
++    ``g2``). The code length of a value x under variance v is log2(2 pi v) / 2 + x^2 / (2 v ln 2),
++    so the saving is -mean(log2(v / v0)) / 2 + (1 - mean(x^2 / v)) / (2 ln 2). A model that does
++    not fit gives a negative saving.
++
++    Args:
++        g2: squared entries [m, n].
++        v0: their mean (0-dim, float64).
++        rho: row profile [m], gamma: column profile [n], w: per-element profile [m, n].
++    """
++    m, n = g2.shape
++    log_term = torch.zeros((), dtype=torch.float64, device=g2.device)
++    q = g2
++    if rho is not None:
++        log_term = log_term + torch.log2(rho).mean()
++        q = q / rho.to(g2.dtype)[:, None]
++    if gamma is not None:
++        log_term = log_term + torch.log2(gamma).mean()
++        q = q / gamma.to(g2.dtype)[None, :]
++    if w is not None:
++        log_term = log_term + torch.log2(w).mean(dtype=torch.float64)
++        q = q / w
++    ratio = _sum64(q) / (m * n * v0.clamp_min(1e-300))
++    return -0.5 * log_term + (1.0 - ratio) / (2.0 * _LN2)
++
++
++def mixed(profile: torch.Tensor, mix: float = MIX) -> torch.Tensor:
++    """A profile with mean 1, mixed with the share ``mix`` of the flat profile."""
++    return (1.0 - mix) * profile / profile.mean(dtype=torch.float64).to(profile.dtype) + mix
++
++
++def _corr(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
++    x = x - x.mean()
++    y = y - y.mean()
++    return (x * y).sum() / ((x * x).sum() * (y * y).sum()).sqrt().clamp_min(1e-300)
++
++
++class MatrixState:
++    """What is kept from earlier steps for one matrix, and the statistics of a step."""
++
++    def __init__(self, lags=LAGS, ema_beta: float = EMA_BETA, floor: float = FLOOR) -> None:
++        self.lags = tuple(lags)
++        self.ema_beta = ema_beta
++        self.floor = floor
++        self.hist = deque(maxlen=max(self.lags))  # (step, reduced gradient) of earlier steps
++        self.rho_prev = None  # normalized row / column energy profiles of the previous step
++        self.gamma_prev = None
++        self.prev_step = None
++        self.rho_ema = None  # running means of the profiles and of the normalized squares
++        self.gamma_ema = None
++        self.w_ema = None
++
++    @torch.no_grad()
++    def update(
++        self,
++        step: int,
++        g: torch.Tensor,
++        a: torch.Tensor,
++        num_instances: int,
++        momentum: Optional[torch.Tensor] = None,
++        g_used: Optional[torch.Tensor] = None,
++    ) -> torch.Tensor:
++        """Statistics of this step (float64 vector in the order of FIELDS), then remember it.
++
++        Args:
++            step: iteration number.
++            g: reduced gradient [m, n] in the buffer's dtype (kept by reference: pass a copy
++                if the caller reuses the memory).
++            a: this instance's own gradient, same shape.
++            num_instances: N, so that the others' mean is (N g - a) / (N - 1).
++            momentum: momentum before the step, or None.
++            g_used: the gradient the optimizer will use (after clipping), or None.
++        """
++        dev = g.device
++        nan = torch.full((), _NAN, dtype=torch.float64, device=dev)
++        gf = g.float()
++        af = a.float()
++        m, n = gf.shape
++        bf = (num_instances * gf - af) / max(num_instances - 1, 1)
++        out: Dict[str, torch.Tensor] = {}
++        out["aa"] = _sum64(af * af)
++        out["bb"] = _sum64(bf * bf)
++        out["ab"] = _sum64(af * bf)
++        g2 = gf * gf
++        gg = _sum64(g2)
++        out["gg"] = gg
++        out["gc"] = _sum64(g_used.float() ** 2) if g_used is not None else nan
++        if momentum is not None:
++            mf = momentum.float()
++            out["mm"] = _sum64(mf * mf)
++            out["gm"] = _sum64(gf * mf)
++            out["am"] = _sum64(af * mf)
++            del mf
++        else:
++            out["mm"] = out["gm"] = out["am"] = nan
++        nonzero = (af != 0) & (bf != 0)
++        out["sign_agree"] = ((af > 0) == (bf > 0))[nonzero].sum(dtype=torch.float64) / nonzero.sum(
++            dtype=torch.float64
++        ).clamp_min(1.0)
++        a2 = af * af
++        b2 = bf * bf
++        rho_a = normalized_profile(_sum64_dim(a2, 1), self.floor)
++        gamma_a = normalized_profile(_sum64_dim(a2, 0), self.floor)
++        rho_b = normalized_profile(_sum64_dim(b2, 1), self.floor)
++        gamma_b = normalized_profile(_sum64_dim(b2, 0), self.floor)
++        out["xcorr_row"] = _corr(torch.log(rho_a), torch.log(rho_b))
++        out["xcorr_col"] = _corr(torch.log(gamma_a), torch.log(gamma_b))
++        v0a = out["aa"] / (m * n)
++        out["gain_rc_own"] = gaussian_gain_bits(a2, v0a, rho=rho_a, gamma=gamma_a)
++        out["gain_rc_other"] = gaussian_gain_bits(a2, v0a, rho=mixed(rho_b), gamma=mixed(gamma_b))
++        del af, bf, a2, b2, nonzero
++
++        by_step = {s: h for s, h in self.hist}
++        for k in self.lags:
++            h = by_step.get(step - k)
++            out[f"gg_l{k}"] = _sum64(gf * h.float()) if h is not None else nan
++
++        # Variance structure. Profiles have mean 1; v0 is the mean square of this step.
++        v0 = gg / (m * n)
++        rho = normalized_profile(_sum64_dim(g2, 1), self.floor)
++        gamma = normalized_profile(_sum64_dim(g2, 0), self.floor)
++        out["gain_row"] = gaussian_gain_bits(g2, v0, rho=rho)
++        out["gain_col"] = gaussian_gain_bits(g2, v0, gamma=gamma)
++        out["gain_rc"] = gaussian_gain_bits(g2, v0, rho=rho, gamma=gamma)
++        consecutive = self.prev_step == step - 1
++        if consecutive and self.rho_prev is not None:
++            out["gain_rc_prev"] = gaussian_gain_bits(
++                g2, v0, rho=mixed(self.rho_prev), gamma=mixed(self.gamma_prev)
++            )
++            out["corr_row"] = _corr(torch.log(rho), torch.log(self.rho_prev))
++            out["corr_col"] = _corr(torch.log(gamma), torch.log(self.gamma_prev))
++        else:
++            out["gain_rc_prev"] = out["corr_row"] = out["corr_col"] = nan
++        if consecutive and self.rho_ema is not None:
++            out["gain_rc_ema"] = gaussian_gain_bits(
++                g2,
++                v0,
++                rho=mixed(self.rho_ema),
++                gamma=mixed(self.gamma_ema),
++            )
++            w = mixed(self.w_ema)
++            out["gain_elem_ema"] = gaussian_gain_bits(g2, v0, w=w)
++            del w
++        else:
++            out["gain_rc_ema"] = out["gain_elem_ema"] = nan
++        gg2 = gg.clamp_min(1e-300) ** 2
++        out["kurt"] = m * n * _sum64(g2 * g2) / gg2 - 3.0
++        z2 = g2 / (rho.float()[:, None] * gamma.float()[None, :])
++        out["kurt_rc"] = m * n * _sum64(z2 * z2) / _sum64(z2).clamp_min(1e-300) ** 2 - 3.0
++        del z2
++        out["zeros"] = (g2 == 0).sum(dtype=torch.float64) / (m * n)
++
++        # Remember this step. After a gap the running means start again.
++        g2n = g2 / v0.clamp_min(1e-300).float()
++        if consecutive and self.rho_ema is not None:
++            beta = self.ema_beta
++            self.rho_ema = beta * self.rho_ema + (1 - beta) * rho
++            self.gamma_ema = beta * self.gamma_ema + (1 - beta) * gamma
++            self.w_ema.mul_(beta).add_(g2n, alpha=1 - beta)
++        else:
++            self.rho_ema, self.gamma_ema, self.w_ema = rho.clone(), gamma.clone(), g2n
++        self.rho_prev, self.gamma_prev, self.prev_step = rho, gamma, step
++        self.hist.append((step, g))
++        return torch.stack([out[f].to(torch.float64) for f in FIELDS])
++
++
++def _sum64_dim(x: torch.Tensor, dim: int) -> torch.Tensor:
++    return x.sum(dim=dim, dtype=torch.float64)
++
++
++# ---------------------------------------------------------------------------------------------
++# The recorder: finds the tensors in the optimizer and writes the files
++# ---------------------------------------------------------------------------------------------
++
++
++class _Entry:
++    """One matrix this rank owns."""
++
++    def __init__(self, name, model_param, main_param, torch_optimizer, own_grad) -> None:
++        self.name = name
++        self.model_param = model_param  # its .main_grad is the reduced gradient (buffer view)
++        self.main_param = main_param  # fp32 master weight: its .grad is what the optimizer uses
++        self.torch_optimizer = torch_optimizer
++        self.own_grad = own_grad  # view into the bucket group's pre-all-reduce copy
++        self.state = MatrixState()
++
++    def momentum(self) -> Optional[torch.Tensor]:
++        return self.torch_optimizer.state.get(self.main_param, {}).get("momentum_buffer")
++
++    def is_qkv(self) -> bool:
++        """Whether the optimizer orthogonalizes this matrix as separate Q, K, V blocks."""
++        try:
++            opt = self.torch_optimizer
++            if not getattr(opt, "split_qkv", False):
++                return False
++            fn = getattr(opt, "is_qkv_fn", None)
++            return bool(fn(self.main_param)) if fn is not None else False
++        except Exception:  # only metadata of the trace: never stop a run for it
++            return False
++
++    def qkv_split_shapes(self) -> Optional[List[int]]:
++        try:
++            shapes = getattr(self.main_param, "qkv_split_shapes", None)
++            if shapes is None:
++                shapes = getattr(self.torch_optimizer, "qkv_split_shapes", None)
++            return [int(x) for x in shapes] if shapes is not None else None
++        except Exception:
++            return None
++
++
++class _Recorder:
++    def __init__(self, optimizer) -> None:
++        self.rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
++        self.instance = int(getattr(optimizer, "distributed_optimizer_instance_id", 0))
++        chunks = list(getattr(optimizer, "model_chunks", []) or [])
++        self.num_instances = (
++            int(chunks[0].ddp_config.num_distributed_optimizer_instances) if chunks else 1
++        )
++        self.entries: List[_Entry] = []
++        self.rows: List[torch.Tensor] = []
++        self.steps: List[int] = []
++        self.stats_dir: Optional[str] = None
++        self.skipped = 0
++        self._find_entries(optimizer, chunks)
++        logger.info(
++            "xdc_gradstat: rank %d instance %d/%d records %d matrices (%d values); %d skipped",
++            self.rank,
++            self.instance,
++            self.num_instances,
++            len(self.entries),
++            sum(e.model_param.numel() for e in self.entries),
++            self.skipped,
++        )
++
++    def _find_entries(self, optimizer, chunks) -> None:
++        names = {}
++        views = []  # (address, bytes, copy before the all-reduce) of this rank's shards
++        for chunk in chunks:
++            for name, param in chunk.named_parameters():
++                names[param] = name
++            for groups in (chunk.bucket_groups, chunk.expert_parallel_bucket_groups):
++                for group in groups:
++                    copies = getattr(group, "pre_inter_instance_grads", None) or []
++                    for idx, copy in enumerate(copies):
++                        if copy is None:
++                            continue
++                        view = group.cached_grad_buffer_shard_list[idx][
++                            group.intra_distributed_optimizer_instance_rank
++                        ]
++                        views.append((view.data_ptr(), view.numel() * view.element_size(), copy))
++        if not views:
++            logger.warning(
++                "xdc_gradstat: no gradient copies found on rank %d; set "
++                "ddp.record_pre_inter_instance_grads=true with several optimizer instances",
++                self.rank,
++            )
++        for child in optimizer.chained_optimizers:
++            float16_groups = getattr(child, "float16_groups", None)
++            main_groups = getattr(child, "fp32_from_float16_groups", None)
++            if float16_groups is None or main_groups is None:
++                continue
++            for model_group, main_group in zip(float16_groups, main_groups):
++                for model_param, main_param in zip(model_group, main_group):
++                    grad = getattr(model_param, "main_grad", None)
++                    if grad is None or model_param.dim() != 2:
++                        self.skipped += 1
++                        continue
++                    own = None
++                    addr, size = grad.data_ptr(), grad.numel() * grad.element_size()
++                    for base, nbytes, copy in views:
++                        if base <= addr and addr + size <= base + nbytes:
++                            offset = (addr - base) // grad.element_size()
++                            own = copy[offset : offset + grad.numel()].view(grad.shape)
++                            break
++                    if own is None:
++                        self.skipped += 1
++                        continue
++                    self.entries.append(
++                        _Entry(
++                            names.get(model_param, f"param{len(self.entries)}"),
++                            model_param,
++                            main_param,
++                            child.optimizer,
++                            own,
++                        )
++                    )
++
++    @torch.no_grad()
++    def record(self, step, stats_dir, trace_dir, trace, buffers) -> None:
++        if not self.entries:
++            return
++        if stats_dir is not None and self.instance == 0:
++            self.stats_dir = stats_dir
++            row = []
++            for e in self.entries:
++                row.append(
++                    e.state.update(
++                        step,
++                        e.model_param.main_grad.clone(),  # the buffer is reused by the next step
++                        e.own_grad,
++                        self.num_instances,
++                        momentum=e.momentum(),
++                        g_used=e.main_param.grad,
++                    )
++                )
++            self.rows.append(torch.stack(row).cpu())
++            self.steps.append(step)
++            if len(self.rows) >= FLUSH_EVERY:
++                self.flush()
++        if trace_dir is not None and (trace or buffers):
++            os.makedirs(trace_dir, exist_ok=True)
++            meta = {
++                "step": step,
++                "instance": self.instance,
++                "num_instances": self.num_instances,
++                "rank": self.rank,
++                "names": [e.name for e in self.entries],
++                "is_qkv": [e.is_qkv() for e in self.entries],
++                "qkv_split_shapes": [e.qkv_split_shapes() for e in self.entries],
++            }
++            if trace:
++                own = {e.name: e.own_grad.detach().cpu() for e in self.entries}
++                _save(
++                    {**meta, "own": own},
++                    os.path.join(trace_dir, f"g_s{step:06d}_i{self.instance}_r{self.rank:03d}.pt"),
++                )
++            if buffers and self.instance == 0:
++                momenta = {}
++                for e in self.entries:
++                    mom = e.momentum()
++                    if mom is not None:
++                        momenta[e.name] = mom.detach().cpu()
++                reduced = {e.name: e.model_param.main_grad.detach().cpu() for e in self.entries}
++                used_sq = {
++                    e.name: float(_sum64(e.main_param.grad.float() ** 2))
++                    for e in self.entries
++                    if e.main_param.grad is not None
++                }
++                _save(
++                    {**meta, "momentum": momenta, "reduced": reduced, "used_sq": used_sq},
++                    os.path.join(trace_dir, f"m_s{step:06d}_r{self.rank:03d}.pt"),
++                )
++
++    def flush(self) -> None:
++        if not self.rows or self.stats_dir is None:
++            return
++        os.makedirs(self.stats_dir, exist_ok=True)
++        path = os.path.join(self.stats_dir, f"stats_r{self.rank:03d}_s{self.steps[0]:07d}.npz")
++        tmp = path + ".tmp.npz"
++        np.savez(
++            tmp,
++            steps=np.asarray(self.steps, dtype=np.int64),
++            data=torch.stack(self.rows).numpy(),
++            names=np.asarray([e.name for e in self.entries]),
++            shapes=np.asarray([list(e.model_param.shape) for e in self.entries], dtype=np.int64),
++            fields=np.asarray(FIELDS),
++            lags=np.asarray(LAGS, dtype=np.int64),
++            num_instances=np.int64(self.num_instances),
++        )
++        os.replace(tmp, path)
++        self.rows, self.steps = [], []
++
++
++# ---------------------------------------------------------------------------------------------
++# Norm-only mode: per parameter segment, |own gradient|^2 and |reduced gradient|^2
++# ---------------------------------------------------------------------------------------------
++
++NORM_FIELDS = ("aa", "gg")
++NORM_FLUSH_EVERY = 10
++
++
++def global_param_names(chunk) -> Dict[torch.nn.Parameter, str]:
++    """Parameter -> name with the global layer and expert numbers ("layers.<global layer>",
++    ".../linear_fc1.weight.e<global expert>"), the same on every pipeline and expert rank."""
++    layer_of, experts_of = {}, {}
++    for mname, mod in chunk.named_modules():
++        number = getattr(mod, "layer_number", None)
++        if isinstance(number, int) and re.search(r"(^|\.)layers\.\d+$", mname):
++            layer_of[mname] = number - 1
++        indices = getattr(mod, "local_expert_indices", None)
++        if indices is not None and hasattr(mod, "experts"):
++            experts_of[mname + ".experts."] = [int(i) for i in indices]
++    out = {}
++    for name, param in chunk.named_parameters():
++        gid = name
++        for prefix, indices in experts_of.items():
++            if name.startswith(prefix):
++                rest = name[len(prefix) :]
++                m = re.match(r"local_experts\.(\d+)\.(.+)$", rest)  # SequentialMLP
++                if m:
++                    rest = f"{m.group(2)}.e{indices[int(m.group(1))]}"
++                else:
++                    m = re.match(r"(.+\.(?:weight|bias))(\d+)$", rest)  # TEGroupedMLP
++                    if m:
++                        rest = f"{m.group(1)}.e{indices[int(m.group(2))]}"
++                gid = prefix + rest
++                break
++        for prefix, layer in layer_of.items():
++            if gid.startswith(prefix + "."):
++                head = re.sub(r"layers\.\d+$", f"layers.{layer}", prefix)
++                gid = head + gid[len(prefix) :]
++                break
++        out[param] = gid
++    return out
++
++
++class _NormRecorder:
++    """Norm-only mode: the squared norms of every parameter segment of this rank's shards."""
++
++    def __init__(self, optimizer) -> None:
++        from megatron.core.distributed.param_and_grad_buffer import segment_sqnorms
++
++        self.segment_sqnorms = segment_sqnorms
++        self.rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
++        self.instance = int(getattr(optimizer, "distributed_optimizer_instance_id", 0))
++        chunks = list(getattr(optimizer, "model_chunks", []) or [])
++        self.num_instances = (
++            int(chunks[0].ddp_config.num_distributed_optimizer_instances) if chunks else 1
++        )
++        self.buckets = []  # (bucket group, bucket index), in the order of the segments
++        names, gids, segs, expert = [], [], [], []
++        self.routers, router_gids = [], []
++        for chunk in chunks:
++            local = {p: n for n, p in chunk.named_parameters()}
++            gnames = global_param_names(chunk)
++            for is_expert, groups in (
++                (False, chunk.bucket_groups),
++                (True, chunk.expert_parallel_bucket_groups),
++            ):
++                for group in groups:
++                    segments = getattr(group, "pre_inter_instance_segments", None) or []
++                    for idx, segment in enumerate(segments):
++                        if segment is None:
++                            continue
++                        self.buckets.append((group, idx))
++                        for param, start, end, offset in segment:
++                            names.append(local.get(param, "?"))
++                            gids.append(gnames.get(param, "?"))
++                            segs.append((offset, offset + end - start, param.numel()))
++                            expert.append(is_expert)
++            for mname, mod in chunk.named_modules():
++                if getattr(mod, "global_tokens_per_expert", None) is not None:
++                    self.routers.append(mod)
++                    router_gids.append(gnames.get(getattr(mod, "weight", None), mname))
++        self.meta = dict(
++            names=np.asarray(names),
++            gids=np.asarray(gids),
++            segs=np.asarray(segs, dtype=np.int64).reshape(-1, 3),
++            expert=np.asarray(expert, dtype=bool),
++            fields=np.asarray(NORM_FIELDS),
++            router_gids=np.asarray(router_gids),
++            instance=np.int64(self.instance),
++            num_instances=np.int64(self.num_instances),
++        )
++        self.rows: List[torch.Tensor] = []
++        self.tokens: List[torch.Tensor] = []
++        self.steps: List[int] = []
++        self.norms_dir: Optional[str] = None
++        if not self.buckets:
++            logger.warning(
++                "xdc_gradstat: no gradient norms on rank %d; set "
++                "ddp.record_pre_inter_instance_sqnorms=true with several optimizer instances",
++                self.rank,
++            )
++        logger.info(
++            "xdc_gradstat (norms): rank %d instance %d/%d records %d segments in %d buckets, "
++            "%d routers",
++            self.rank,
++            self.instance,
++            self.num_instances,
++            len(names),
++            len(self.buckets),
++            len(self.routers),
++        )
++
++    @torch.no_grad()
++    def record(self, step: int, norms_dir: str) -> None:
++        if not self.buckets:
++            return
++        self.norms_dir = norms_dir
++        own, reduced = [], []
++        for group, idx in self.buckets:
++            own.append(group.pre_inter_instance_sqnorms[idx])
++            reduced.append(
++                self.segment_sqnorms(
++                    group.buckets[idx].grad_data, group.pre_inter_instance_segments[idx]
++                )
++            )
++        self.rows.append(torch.stack([torch.cat(own), torch.cat(reduced)], dim=1).cpu())
++        if self.routers:
++            counts = [getattr(m, "last_global_tokens_per_expert", None) for m in self.routers]
++            if all(c is not None for c in counts):
++                self.tokens.append(torch.stack(counts).float().cpu())
++            else:
++                self.tokens.append(torch.full((len(counts), 1), _NAN))
++        self.steps.append(step)
++        if len(self.rows) >= NORM_FLUSH_EVERY:
++            self.flush()
++
++    def flush(self) -> None:
++        if not self.rows or self.norms_dir is None:
++            return
++        os.makedirs(self.norms_dir, exist_ok=True)
++        path = os.path.join(self.norms_dir, f"norms_r{self.rank:03d}_s{self.steps[0]:07d}.npz")
++        tmp = path + ".tmp.npz"
++        extra = {}
++        if self.tokens and len({t.shape for t in self.tokens}) == 1:
++            extra["tokens"] = torch.stack(self.tokens).numpy()
++        np.savez(
++            tmp,
++            steps=np.asarray(self.steps, dtype=np.int64),
++            data=torch.stack(self.rows).numpy(),
++            **self.meta,
++            **extra,
++        )
++        os.replace(tmp, path)
++        self.rows, self.tokens, self.steps = [], [], []
++
++
++def _save(obj, path: str) -> None:
++    tmp = path + ".tmp"
++    torch.save(obj, tmp)
++    os.replace(tmp, path)
+diff --git a/megatron/core/transformer/moe/router.py b/megatron/core/transformer/moe/router.py
+index e4591ce..7b13b6f 100644
+--- a/megatron/core/transformer/moe/router.py
++++ b/megatron/core/transformer/moe/router.py
+@@ -834,6 +834,13 @@ class TopKRouter(Router):
+     def reset_global_aux_loss_tracker(self):
+         """Reset the global aux loss tracker."""
+         if self.global_tokens_per_expert is not None:
++            # The step's counts (tokens routed to each expert in the global batch, summed over
++            # the microbatches), kept for megatron.core.optimizer.xdc_gradstat.
++            last = getattr(self, "last_global_tokens_per_expert", None)
++            if last is None:
++                self.last_global_tokens_per_expert = self.global_tokens_per_expert.clone()
++            else:
++                last.copy_(self.global_tokens_per_expert)
+             self.global_tokens_per_expert.zero_()
+             self.ga_steps.zero_()
+ 

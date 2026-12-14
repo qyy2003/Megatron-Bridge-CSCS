@@ -1,19 +1,69 @@
-# Handover: state on 2026-12-06 and how to restart
+# Handover: state on 2026-12-10 and how to restart
 
 This file gives a person or a coding agent everything needed to continue the project, also on a
 new account or cluster. Read it first. Then use the other documents for detail.
 
-**Current state (2026-12-06).**
+**Current state (2026-12-10 07:25).**
 - Jobs run on account **`d135`, vCluster Daint** (`SBATCH_ACCOUNT` in `config.sh`). The project
   `prep23` (Clariden) expired on 2026-11-01. Daint has the same GH200 nodes, image and file systems,
   and measured the same step times. Its `debug` partition allows 30 min, 10 nodes and one running
   job per user.
 - GPU time on `d135` is rationed by the user in node-hours per day. Cost runs at nodes × WALLTIME
   (the worst case), and report the spend.
-- No experiment is in progress. The last one (coding Dion's cross-datacenter traffic, §4 and
-  `analysis/2026-12-03-dion-codec/REPORT.md`) is finished and written up. Its first round is
-  commit `75872d2`; the second round of 2026-12-04 (patch `dion/0006`, the coder in the training
-  loop, WORKLOG §14b) is not committed yet.
+- **Read first: `analysis/OVERVIEW_2026-12-08_to_14.md`** (refreshed 2026-12-14 10:40; it supersedes the
+  2026-12-10 state below). It covers all work since 2026-12-08, one entry per project: question, jobs, result,
+  status and folder. It also has the node-hours (191.32 actual, nothing queued), the jobs since 2026-12-10 07:25,
+  the open decisions and the known issues. Nothing since `69a1801` is committed.
+- **Queued (all PENDING at 07:24), no job running:**
+  - codec in-loop (WORKLOG §19): 5593873 (B:0.35, 888 → 1,000), 5593871 (E:0.71) and 5593872 (B:1.4 + EF), all
+    0.8B from 5566130's step 500. 5592187 (B:0.35) stopped at step 887 at its exit timer because of data stalls.
+    5593872 was killed at step 761 without a checkpoint (a worker had lowered its limit to 2:06 with scontrol); its
+    continuation 5595680 was cancelled; a rerun of 501–1000 awaits the user's decision (§6, WORKLOG §19).
+    Its preliminary training-loss gap to 5566130 is +0.015 at 851–887 and still growing.
+  - 35B-A3B at GBS 4096, steps 1,501 → 1,600, K = 24, **with the grad-sync fix** (§20): control 5594474 (GBS 512,
+    COMPLETED at 1,555, exit timer) and 8× batch 5594476 (COMPLETED 1,501–1,600), both analysed. The 8× batch moved the
+    expert front to rank 1 (top four .95 .85 .80 .74) and the dense front to 50%. The matrix-by-matrix forecast held, the
+    pooled one failed. The fix's own effect on the uphill shares is ≤ 0.02. README "Run: 35B-A3B at 8× batch" → "Results".
+  - constant-LR continuations (§16): 5592285 (0.8B, 1,000 → 2,000; old code, PP=1, not affected by the bug)
+    COMPLETED at step 1,566 (exit timer, iopsstor stalls); analysed in §20 / README "0.8B long horizon".
+    9B 500 → 1,000 **with the fix**: load test 5594475 (debug, running since 09:30), then 5594477 (afterok). Snapshot
+    `src-dfd2e0858f06` = `src-7b1b311112f7` + 0002, plus `checkpoint.fully_parallel_load=false`. **5592286 FAILED** at
+    08:53 (1.18 node-h): CUDA OOM on the last stage in the first forward after loading checkpoint 500, with ~20 GiB
+    left over from the load (WORKLOG §16 row). If 5594475 fails, 5594477 never starts: cancel it and diagnose the
+    load memory.
+- 2026-12-11: one-step lookahead, Adam vs Muon at 0.8B (WORKLOG §23c, `analysis/2026-12-11-adam-vs-muon-early/`
+  README §9). 5607974 (Muon) and 5607975 (Adam) COMPLETED (1.37 node-h), all checks PASS; analysed in README §9.1.
+  Adam's early lead is first order; it is not a curvature cost of Muon. Adam fits the top directions by ~20, then v
+  shrinks its step. Muon fits them ~15 steps later and overtakes at 50. Checkpoints 10/25/60/100 are kept in the run
+  dirs.
+- **Open decisions (user):**
+  - MoE-aware Muon two-sided sign test with a control arm on the fixed base, ~30 node-h expected (§21);
+  - stage-1 gradient-norm rerun with the fix, ~7 node-h;
+  - codec next steps once the queued runs end;
+  - three-part split stage 2, ~10 node-h;
+  - milestone commit.
+- **Known issues:**
+  - the double grad sync on stages > 0 is a confound in all earlier GLOBAL_DP=2 + PP=2 runs (§6);
+  - iopsstor data-loader stalls (§6);
+  - thin 35B memory headroom: the GBS-4096 smoke had 0.01–0.22 GB free at K = 12.
+- Done since 2026-12-08 (all in the overview):
+  - ping-pong scaling 0.8B / 9B / 35B, with the 35B constant-LR test to 1,500 (§16);
+  - boundary layer `bl:<k>` (§18); no lasting gain, so since 2026-12-10 in its own optional set
+    `muon-boundary-layer` (added only by `bl:<k>`); `muon-spectral` is back to the monitor runs' version;
+  - three-part split, stage 1;
+  - codec bench (§19);
+  - toy and `THEORY.md` Parts 1–4;
+  - MoE noise: batch dial and 35B norms (§20);
+  - MoE-aware Muon design (§21);
+  - grad-sync base patch 0002;
+  - W&B backfill, the W&B guard and `SRC_SNAPSHOT`.
+- 2026-12-07: §15 measured how similar the gradient that Muon syncs between datacenters is across steps and
+  datacenters, and which coding techniques pay (§4, `analysis/2026-12-07-muon-grad-video/REPORT.md`). It is written
+  up but not committed.
+- The one before (coding Dion's cross-datacenter traffic, §4 and
+  `analysis/2026-12-03-dion-codec/REPORT.md`) is finished and written up. Commits `75872d2` and
+  `69a1801`; the two coarser-step runs of 2026-12-06 (WORKLOG §14b, last rows) and their write-up
+  are not committed yet. Nothing is pushed.
 - The project is backed up daily to the `d135` store (§2). The tokenized data on iopsstor is not:
   it was last read on 2026-12-04 (by 500-step runs, which touch only part of it) and files are
   deleted after 14 days without use.
@@ -97,6 +147,7 @@ python3.11 data/build_blend.py --train-tokens 1e12
 
 - **Never commit `config.sh`.** It is git-ignored and holds the W&B key, which generated job
   scripts never contain.
+- **Don't hand-edit or hand-submit generated scripts.** The key reaches the job only through the environment `launch.sh` passes to sbatch. Pin old code with `SRC_SNAPSHOT=src-<hash>`. Scripts generated since 2026-12-09 fall back to `config.sh` (`WANDB_ON=1`). Recover unlogged runs with `tools/wandb_backfill.py` (WORKLOG §16).
 - **On another cluster:** account, partitions and the flaky-node list are Clariden-specific (README
   "Job lifecycle", `tools/flaky_nodes.sh`). Adapt `config.sh` and `env/` first.
 - **Node count:** each model has an efficient size (§5).
@@ -176,9 +227,97 @@ python3.11 data/build_blend.py --train-tokens 1e12
   Verified in training with the momenta averaged every 250 steps: ratio ≤ 1.02 instead of 3.5,
   validation 3.0314 (with 7% rounding 3.0324; C′ 3.0325). It needs the factors summed in fp32
   (`DION_COMM_DTYPE=fp32`).
-- Next: coarser steps with the drift rule on (δ 0.35 for P; expected ~2 bits, loss untested),
-  then 9B past warmup. Open: the prediction of B_i Q for attention QKV+gate is at times worse than
+- Coarser steps do not pay: P at 10% (δ 0.35) gives 2.2–2.3 bits but validation is 0.005 worse
+  (3.0373, 3.0376) and the training loss 0.01–0.03 worse during the run. The operating point is
+  P at 7% (δ 1/4), R at 7–14%.
+- Next: 9B past warmup (does the 7% tolerance hold, and how large is the unpredictable part of
+  B_i Q there?). Open: the prediction of B_i Q for attention QKV+gate is at times worse than
   none (REPORT §6).
+
+**Muon's cross-datacenter gradient: similarity across steps and datacenters, coding bench**
+(`analysis/2026-12-07-muon-grad-video/REPORT.md`, and `REPORT_OVERSHOOT.md` in the same folder for
+the sign flip and the overshoot tests in full; WORKLOG §15; one 2,000-step 0.8B run with
+`GRADSTAT=1`, job 5553596, validation 2.916 / 2.424 / 2.276 / 2.202 at 500 / 1,000 / 1,500 / 2,000)
+- The two datacenters' gradients of the same step have cosine 0.20 in the first 10 steps, 0.91 for
+  steps 51–500 and 0.78 for steps 1,001–2,000.
+- From step 57 on the synced gradient is the previous step's with the opposite sign: cosine −0.80
+  one step back, +0.71 two, +0.47 four, +0.09 eight. The momentum's energy is 0.3% of the
+  gradient's.
+- One singular direction per matrix holds 60–84% of the gradient's energy, flips sign in 99–100%
+  of matrix-steps, and has nearly the same input-side vector in all 50 matrices that read the
+  residual stream. The remainder is mostly fresh noise (cosine 0.31 across datacenters at the end).
+  The flip does not come from the batch (two datacenters' batches one step apart give the same
+  cosine) and is as strong at 14% of the peak learning rate as at the peak.
+- Three 300-step runs from the step-1,000 checkpoint (jobs 5558939, 5558940, 5559069): Muon's step
+  × 0.25 along the top 1% of the momentum's directions (`MUON_SPECTRAL=damp:0.01:0.25`, new mode
+  of patch set `muon-spectral`) lowers validation by 0.013 at 1,100, 1,200 and 1,300; Muon's whole
+  step × 0.5 (`optimizer.muon_extra_scale_factor=0.5`) by 0.038 / 0.036 / 0.033. In both the flip
+  and half of the gradient norm disappear at once and return within 300 steps. The step-to-step
+  alternation of the training loss is the same in all three runs: it comes from the order of the
+  batches, not from the flip. A changed `LR=`
+  cannot restart from a checkpoint (the optimizer state is keyed by the peak learning rate).
+  A new run directory restarts from another run's checkpoint when it holds a copy of
+  `iter_<N>`, `latest_train_state.pt` (= that checkpoint's `train_state.pt`),
+  `latest_checkpointed_iteration.txt`, `layout` and `nodes`.
+- Which directions hop, and a controller for it (night of 2026-12-07/08,
+  `analysis/2026-12-07-muon-grad-video/REPORT_PINGPONG.md`). Per singular direction of Muon's
+  step, the next gradient gives the slope after the step (`scripts/trace_rank.py` offline; mode
+  `MUON_SPECTRAL=adapt:<gain>:<floor>` online). At step 1,000 nearly all directions land beyond
+  their optimum (99–100% of the top 10%, 74% of the bottom half); at step 60 only the top 2–5%.
+  Fixed shortenings from step 1,000 (validation against the control at 1,200): top 1% × 0.25
+  −0.013, top 10% −0.026, top 25% −0.035, whole step × 0.5 −0.037, × 0.25 −0.041. Online control
+  `adapt:0.05:0.1` from step 1,000: validation −0.049 at 1,300; training loss on the same batches
+  −0.049 at 1,251–1,300, −0.026 at 1,901–2,000, −0.012 at 2,301–2,400: the lowest loss of all
+  runs, but a lead that is being lost. In baseline steps ("head start") it peaks at 253 near step
+  1,650 and is 186 at 2,150, because the controller keeps shortening the lower ranks (bottom
+  half 0.26 at 2,400). Top 25% × 0.25 keeps a head start of about 143 steps to step 2,000; the
+  half step falls from 134 to 99. Next step proposed in the report: control on the top quarter
+  of the ranks only. **From step 0 the controller fails** (validation at 500: 3.146 against
+  2.916). A restart of an `adapt` run also needs `logs/spectral_adapt/state_r*.pt` and
+  `adapt_r*.csv` copied into the new run directory.
+- **Validation losses compare only between runs with the same `train_iters` and the same
+  evaluation history**: every evaluation reads the next 16 batches of the validation data, and the
+  position is saved in the checkpoint (`train_state.consumed_valid_samples`). Runs restarted from
+  the same checkpoint with the same `EVAL_INTERVAL` are comparable; a restarted run against the
+  baseline at the same step is not (differences of about 0.005 from the slice alone). For
+  restarted runs use the training loss on the same batches
+  (`analysis/2026-12-07-muon-grad-video/scripts/headstart.py`). **Correction 2026-12-08**:
+  `train_iters` (`MAX_STEPS`) sets the validation dataset's size, and with it the shuffle of each
+  small per-source validation split: 0.8B runs with 1,000 and 2,000 iterations (5566130, 5553596)
+  share only ~1,900 of the 8,192 samples of an evaluation, while their training batches are
+  identical (`analysis/2026-12-08-pingpong-scaling/scripts/compare_dataset_samples.py`; expected
+  scatter from that alone ≈ 0.01). The §15 restart comparisons used controls with the same
+  `train_iters`; the from-step-0 controller (3.146 vs 2.916) does not, but its gap is far larger.
+- **How the ping-pong spreads down the ranks, 0.8B / 9B / 35B-A3B** (2026-12-08, WORKLOG §16,
+  `analysis/2026-12-08-pingpong-scaling/RUNS.md` and `data/`; jobs 5566130, 5567307, 5567432;
+  measure-only `MUON_SPECTRAL=adapt:0:1`, stagger `MUON_ADAPT_EVERY` K = 1 / 4 / 24; 38.06
+  node-hours of 47.08 worst case). All 500 compared steps are warmup (LR = 6e-7 × step in all
+  three; `lr_warmup_steps` 256,000 samples applies, not `lr_warmup_iters` 100). The sign turn
+  (the step went past the optimum) moves from rank 1 to the bottom half within the warmup in every
+  model: smoothed onsets 53 → 112 (0.8B), 55 → 89 (9B), 51 → 133 (35B-A3B). Clean hopping
+  (≥ 90% of directions uphill) spreads slower: front at step 490 50% (0.8B), 25% (9B), rank 1 only
+  (35B-A3B); bottom-half uphill share at 490 0.84 / 0.69 / 0.50. In 35B-A3B the routed experts
+  (98.7% of the directions) stay at rank 1, while GDN, attention and router matrices reach the
+  5–25% bins (P2 holds below rank 1). On 0.8B the spread stops at the end of the warmup and the
+  lower bins recede at constant LR to step 1,000. The monitor leaves training unchanged within
+  run-to-run scale (block means of the training-loss difference ≤ 0.005 against same-layout
+  October runs; two equivalent October 35B runs differ by up to 0.014). The 35B-A3B run left
+  1.2 GB free on its fullest GPU (dropless MoE routing peaks).
+- **Units correction (2026-12-08)**: the absolute slopes of `trace_progress.py` in the reports of
+  2026-12-07 were 29–46 times too small (Muon's scale factor is sqrt(max(rows, columns)) of each
+  orthogonalized part). Scripts, summaries and report tables are corrected; ratios and signs were
+  never affected.
+- Coding bench on 4 × 48 recorded steps (bits are real range-coder stream sizes): quantizer +
+  entropy coder 1.9 bits per value instead of 16 at 29% error; sizes from the previous step's rows
+  × columns −0.18; the momentum's singular basis −0.50 more (1.2 bits); the largest direction sent
+  separately −0.35; prediction from the previous step −0.05; cosine transform +0.23; blocks no use.
+- Muon's update reacts more to evenly spread coding error than to sampling noise of the same size.
+  Error feedback, steps shaped by the momentum's singular values, or a fixed 2–4 bit quantizer on
+  row × column scaled values keep the update error below that of dropping half of the batch.
+- Next (not granted): runs with an emulated coder in the sync, 5 node-hours per 1,000 steps;
+  candidates in the report's last table. The traces (394 GB) are on capstor scratch
+  (`$MBCSCS_CAP/traces/train-q35-0.8b-gbs512to2560-sl4096-muon-zero1-gradstat-gdp2-max2000`) and
+  are deleted 30 days after their last use.
 
 ## 5. Done: 0.8B subspace-turnover experiment (WORKLOG §13) and spectral experiment (WORKLOG §8)
 
@@ -216,6 +355,29 @@ env $COMMON OPTIMIZER=muon-zero1 MUON_SPECTRAL=polar ./launch.sh train 2 1T     
 
 ## 6. Open issues and known quirks
 
+- **Exit before the Slurm limit (2026-12-10, WORKLOG §19).** Train jobs now stop at the first step end after
+  (Slurm end − `EXIT_MARGIN_MINS` [15]), read from squeue at every launch, not WALLTIME − k counted from Megatron's
+  start (3–30 min late; 5593872 was killed without a checkpoint). Second net: `#SBATCH --signal=USR1@EXIT_SIGNAL_SECS`
+  [600], forwarded by `train/rank_wrapper.sh` to the trainer (Megatron exit-signal handler: save and exit). Save and
+  stop a running job by hand: `scancel --signal=USR1 <job>`. Older snapshots (`SRC_SNAPSHOT`) get neither.
+  **Status: the deadline is proven** (5596507 saved iter 120 and exited 5 min before the limit). **The signal is not
+  yet**: in 5596507 the forwarded USR1 reached the Python trainer but Bridge's flag was never set (no flag missing; most
+  likely a C library took over or blocked the handler after Bridge's start). Fix (`src-71c408435ef1` on):
+  `ExitSignalGuard` in `train/pretrain.py` re-installs a handler that sets Bridge's flag after every step and logs what
+  replaced it; `rank_wrapper.sh` also appends to `$RUN_DIR/logs/exit-request-<job>.<restart>`, which the guard checks
+  every step. Unit test `tests/test_exit_signal_guard.py` OK; job test 5597271 submitted (expected lines in WORKLOG §19).
+  The codec CSV is flushed at exit (atexit). **Never `scontrol update TimeLimit` a job**: users can only
+  lower a limit and cannot undo it (a worker cut 5593872 from 2:10 to 2:06 that way). Read limits with
+  `squeue -j <id> -o '%l %e'`; `logs/<job>.sbatch` is rewritten by every launch with the same name, each job's own
+  script is `logs/<job>-<id>.sbatch` (or `$RUN_DIR/logs/sbatch-<id>.sh`).
+
+- **Double grad sync on stages > 0 (GLOBAL_DP=2 + PP ≥ 2), fixed by base patch
+  `patches/megatron-lm/0002-ddp-instances-no-double-grad-sync.patch`** (user's decision of 2026-12-10, WORKLOG
+  §20). Jobs submitted before it (35B 5593867, 9B 5592286 and their earlier segments) have the bug. Later segments
+  of those series are not bit-comparable with the earlier ones, so new experiments need controls on the fixed
+  base. Probably also the cause of the 2× bytes below (not checked). Effect on stage 1 (ordered-call formula, WORKLOG
+  §20, test 5594028): 35B experts ×0.25 gradient and +25% noise variance, 35B dense +11%, 9B dense +19%. The old
+  code's second scaling is also unordered with the first collectives (a race); it matters only in tiny buffers.
 - **Muon ZeRO-1 + GLOBAL_DP: stage 1 sends ~2× the cross-datacenter bytes of stage 0.** Seen with
   35B and 9B. Pipeline stages after the first get a single gradient bucket; the cause of the 2× is
   not found. Dion does not show it.
@@ -227,8 +389,9 @@ env $COMMON OPTIMIZER=muon-zero1 MUON_SPECTRAL=polar ./launch.sh train 2 1T     
   timers reach W&B and TensorBoard only; console printing is suppressed by Bridge.
 - **Stalls on the shared filesystem** (iopsstor) can cost tens of minutes.
   `time/data_wait_max_s` shows whether a rank waited for data. It caught every stall in the 0.8B
-  runs: 50–123 min per run, up to 1,780 s in a single step on one rank. Fix it by staging the data
-  off iopsstor.
+  runs: 50–123 min per run, up to 1,780 s in a single step on one rank. On 2026-12-10, codec run
+  5592187 waited ~8 s per step for data on every rank from step ~550 on (14–16 s per step instead of 9.4)
+  and stopped at its exit timer at step 887. Fix it by staging the data off iopsstor.
 - **9B at TP1 PP1 runs out of memory even on 8 nodes.** With GLOBAL_DP=2 the optimizer state is
   sharded over half as many GPUs: 9B needs ≥ 4 nodes (PP 2).
 - **Flaky nodes:** on Clariden ~80 nodes kept dropping out. `tools/flaky_nodes.sh` reads the
@@ -243,12 +406,12 @@ env $COMMON OPTIMIZER=muon-zero1 MUON_SPECTRAL=polar ./launch.sh train 2 1T     
 
 | File | Role |
 |---|---|
-| `launch.sh` | Every knob is documented in its header (MODEL, OPTIMIZER, GLOBAL_DP, DION_*, MUON_SPECTRAL, MAX_STEPS, FINAL_EVAL, PATCHES, NETLOG, …). Generates `logs/<job>.sbatch` from `train/job_body.sh`. `SUBMIT=0` writes the script without submitting |
+| `launch.sh` | Every knob is documented in its header (MODEL, OPTIMIZER, GLOBAL_DP, DION_*, MUON_SPECTRAL, GRADSTAT, GRADSTAT_TRACE, MAX_STEPS, FINAL_EVAL, PATCHES, NETLOG, …). Generates `logs/<job>.sbatch` from `train/job_body.sh`. `SUBMIT=0` writes the script without submitting |
 | `train/job_body.sh` | Job lifecycle: code snapshot, container, restarts, resubmission, network monitors |
 | `train/pretrain.py` | Recipe + profile + overrides. Callbacks: network/memory telemetry, batch-size steps, training time + perplexity, final-eval switch, data-wait timer, Dion subspace diagnostics (`--dion-diag-interval`), Dion trace windows (`--dion-trace`). Dense recipe wrapper `qwen35_text_dense:<size>` |
 | `conf/qwen35_35b_a3b_gh200.yaml` | GH200 profile (also used for dense models) |
 | `patches/{megatron-bridge,megatron-lm}` | Always-on patches |
-| `patches/optional/` | Optional sets: `muon-zero1`, `dion`, `muon-spectral`; see `patches/optional/README.md` |
+| `patches/optional/` | Optional sets: `muon-zero1`, `dion`, `muon-spectral`, `muon-boundary-layer` (mode `bl` only, on top of `muon-spectral`; tests `tests/test_muon_boundary_layer.py`), `xdc-gradstat` (statistics and traces of the gradients Muon syncs, `GRADSTAT=1`); see `patches/optional/README.md` |
 | `tools/` | Snapshot build, flaky-node list, HF prefetch, network summaries, `throughput_table.py` |
-| `tests/` | Dion (incl. drain / random / diagnostics / trace / rounded factors / consensus / predictive coding; 61 checks) and Muon-spectral unit tests (`SNAP=<snapshot> sbatch tests/run_dion_tests.sbatch`, 1 node; build a snapshot with `tools/build_code_snapshot.sh`) |
+| `tests/` | Dion (incl. drain / random / diagnostics / trace / rounded factors / consensus / predictive coding; 61 checks) and Muon-spectral unit tests (`SNAP=<snapshot> sbatch tests/run_dion_tests.sbatch`, 1 node; build a snapshot with `tools/build_code_snapshot.sh`); `test_xdc_gradstat.py` (gradient statistics of `GRADSTAT=1`, 55 checks: `TEST=tests/test_xdc_gradstat.py NPROC=1`) |
 | `analysis/` | One folder per campaign: `REPORT.md`, `data/`, `figures/`, `scripts/` |

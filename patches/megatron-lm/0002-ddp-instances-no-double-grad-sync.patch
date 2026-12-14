@@ -1,0 +1,77 @@
+# Patch: gradients reduced twice per step on pipeline stages after the first with several
+#        distributed-optimizer instances (GLOBAL_DP>1, PP>1)
+#
+# Problem:   with overlap_grad_reduce and align_grad_reduce (the default), a pipeline stage other
+#            than the first runs its last backward under no_sync, so register_grad_ready never
+#            counts and the bucket groups never leave is_first_batch. Each step the schedule's
+#            grad_sync_func calls start_grad_sync, then finalize_model_grads -> finish_grad_sync
+#            calls it again because is_first_batch is still set. The first-batch guard in
+#            start_grad_sync tests grad_reduce_handle, which is None after the synchronous
+#            collectives used with num_distributed_optimizer_instances > 1, so the second call
+#            scales the buffer again and repeats reduce-scatter + all-reduce on a buffer whose own
+#            shard already holds the reduced gradient and whose other shards hold stale local
+#            gradients. With one instance the handle is set and the guard works. Symptom (35B-A3B,
+#            PP=2, EP=4, GLOBAL_DP=2, jobs 5591051/5591052): on stage 1 the gradient the optimizer
+#            gets is per shard s^2 * (mean of 4 + mean of the 2 intra partners) / 2 for the routed
+#            experts (s = expert scaling 0.25: |g|^2 per element drops 21x at layer 20 -> 21) and
+#            g + (2g - l_k - l_k')/16 for dense parameters; the xdc-gradstat norm hook (and the
+#            xdc-codec hook) see the second call's mixed shard, so stage-1 MoE gradients looked
+#            correlated across the instances (rho ~0.5, routed B_simple flat ~260-340).
+# What:      _ParamAndGradBucketGroup.grad_reduce_dispatched, set at the end of start_grad_sync
+#            (overlap_grad_reduce only) and cleared in reset(); the first-batch guard returns if it
+#            is set. Unchanged where the old guard already held (one instance, or a single call).
+# Porting:   _ParamAndGradBucketGroup.__init__/reset/start_grad_sync in
+#            megatron/core/distributed/param_and_grad_buffer.py. Drop when upstream tracks the
+#            dispatch independently of grad_reduce_handle. Test: tests/test_ddp_instance_grad_sync.py.
+#
+# Applied to: Megatron-LM a0f793d
+diff --git a/megatron/core/distributed/param_and_grad_buffer.py b/megatron/core/distributed/param_and_grad_buffer.py
+index 50fa566..5e2994a 100644
+--- a/megatron/core/distributed/param_and_grad_buffer.py
++++ b/megatron/core/distributed/param_and_grad_buffer.py
+@@ -276,6 +276,11 @@ class _ParamAndGradBucketGroup:
+         # bucket group early-drain its predecessor without the end-of-step finalize loop
+         # double-waiting. Reset by `reset()`.
+         self.grad_reduce_finished = False
++        # Per-iteration flag (overlap_grad_reduce only): True once start_grad_sync has issued
++        # this step's collectives. With several distributed-optimizer instances they run
++        # synchronously on the communication stream and leave no grad_reduce_handle, so the
++        # first-batch guard in start_grad_sync needs this flag. Reset by `reset()`.
++        self.grad_reduce_dispatched = False
+ 
+         # Each time a local shard is created from bucket.param_data or bucket.grad_data, it
+         # introduces some CPU overheads. We use these two lists to cache the created local
+@@ -297,6 +302,7 @@ class _ParamAndGradBucketGroup:
+         self.per_param_grad_ready_counts = {}
+         self.is_last_microbatch = True
+         self.grad_reduce_finished = False
++        self.grad_reduce_dispatched = False
+ 
+     def _post_param_sync(self):
+         """Run post-processing after param all-gather completes."""
+@@ -600,9 +606,14 @@ class _ParamAndGradBucketGroup:
+         communication call. When ddp_config.overlap_grad_reduce is set to False, makes
+         synchronous call.
+         """
+-        if self.is_first_batch and self.grad_reduce_handle is not None:
++        if self.is_first_batch and (
++            self.grad_reduce_handle is not None or self.grad_reduce_dispatched
++        ):
+             # Make this start_grad_sync call a no-op if in first batch and collective has
+-            # already been dispatched.
++            # already been dispatched. A pipeline stage other than the first never leaves the
++            # first batch when grad_sync_func is set (its backward hooks run under no_sync), so
++            # without grad_reduce_dispatched finish_grad_sync would reduce its (synchronously
++            # reduced, multi-instance) gradients a second time every step.
+             return
+ 
+         # Drain the predecessor bucket group's reduce-scatter before allocating ours. Only
+@@ -777,6 +788,8 @@ class _ParamAndGradBucketGroup:
+             # maintain consistency with prior code, we need to manually set communication handle to
+             # None.
+             self.grad_reduce_handle = None
++        if self.ddp_config.overlap_grad_reduce:
++            self.grad_reduce_dispatched = True
+ 
+     def finish_grad_sync(self, force_all_reduce: Optional[bool] = False):
+         """

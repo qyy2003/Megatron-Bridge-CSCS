@@ -1,0 +1,102 @@
+[
+ {
+  "job": "3705060",
+  "log": "logs/mbcscs-train-q35a3b-gbs512to2560-sl4096-3705060.log",
+  "global_batch_seqs": 512,
+  "skip_first": 20,
+  "n_steps": 988,
+  "iterations": [
+   21,
+   1008
+  ],
+  "lines": [
+   68792,
+   71808
+  ],
+  "median": 11.731,
+  "p10": 11.43,
+  "p90": 13.081,
+  "mean": 13.597,
+  "max": 254.6
+ },
+ {
+  "job": "3704885",
+  "log": "logs/mbcscs-throughput-q35a3b-8n-ep4-pp2-lay21x19-mbs1-gbs1024-sl4096-hybridep-realdata-3704885.log",
+  "global_batch_seqs": 1024,
+  "skip_first": 20,
+  "n_steps": 25,
+  "iterations": [
+   21,
+   45
+  ],
+  "lines": [
+   74542,
+   74591
+  ],
+  "median": 19.426,
+  "p10": 18.209,
+  "p90": 20.826,
+  "mean": 19.544,
+  "max": 21.064
+ },
+ {
+  "job": "3704356",
+  "log": "logs/mbcscs-throughput-q35a3b-8n-ep4-pp2-lay23x17-mbs1-gbs2560-sl4096-hybridep-final-3704356.log",
+  "global_batch_seqs": 2560,
+  "skip_first": 5,
+  "n_steps": 3,
+  "iterations": [
+   6,
+   8
+  ],
+  "lines": [
+   54062,
+   54067
+  ],
+  "median": 46.57,
+  "p10": 45.396,
+  "p90": 46.64,
+  "mean": 46.11,
+  "max": 46.657
+ },
+ {
+  "job": "3702547",
+  "log": "logs/mbcscs-throughput-q35a3b-8n-ep4-pp2-mbs1-gbs2560-sl4096-hybridep-scale-3702547.log",
+  "global_batch_seqs": 2560,
+  "skip_first": 5,
+  "n_steps": 3,
+  "iterations": [
+   6,
+   8
+  ],
+  "lines": [
+   54034,
+   54039
+  ],
+  "median": 49.872,
+  "p10": 49.623,
+  "p90": 50.83,
+  "mean": 50.167,
+  "max": 51.07
+ },
+ {
+  "job": "3702071",
+  "log": "logs/mbcscs-throughput-q35a3b-8n-ep4-pp2-mbs1-gbs512-sl4096-hybridep-3702071.log",
+  "global_batch_seqs": 512,
+  "skip_first": 20,
+  "n_steps": 10,
+  "iterations": [
+   21,
+   30
+  ],
+  "lines": [
+   53990,
+   54009
+  ],
+  "median": 10.836,
+  "p10": 10.819,
+  "p90": 10.876,
+  "mean": 10.849,
+  "max": 10.984
+ }
+]

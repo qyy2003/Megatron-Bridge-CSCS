@@ -1,0 +1,3 @@
+window 6-10 rank 1: replayed momentum vs saved at 11: relative error 9.47e-04
+window 20-23 rank 1: replayed momentum vs saved at 24: relative error 6.17e-04
+window 60-107 rank 1: replayed momentum vs saved at 108: relative error 1.50e-03

@@ -50,7 +50,9 @@ def one(job: str, first: int) -> dict:
         for line in open(f):
             r = json.loads(line)
             if r["iter"] >= first:
-                hbm.append(r["host_mem_gb"].get("gpu_hbm_min_free", float("nan")))
+                # GB since train/pretrain.py writes host_mem_unit (2026-12-08); older records hold KiB / 1e6
+                scale = 1.0 if "host_mem_unit" in r else 1.024
+                hbm.append(r["host_mem_gb"].get("gpu_hbm_min_free", float("nan")) * scale)
     if hbm:
         row["hbm_min_free_gb"] = round(min(hbm), 1)
     return row

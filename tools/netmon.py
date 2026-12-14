@@ -123,7 +123,8 @@ def gpu_numa_nodes():
 
 
 def read_node_meminfo(node):
-    """{MemTotal, MemFree} in kB of one NUMA node ("Node 4 MemFree:   22343680 kB")."""
+    """{MemTotal, MemFree} in the kernel's "kB" (= KiB, 1024 bytes) of one NUMA node
+    ("Node 4 MemFree:   22343680 kB")."""
     out = {}
     with open(os.path.join("/sys/devices/system/node", node, "meminfo")) as f:
         for line in f:

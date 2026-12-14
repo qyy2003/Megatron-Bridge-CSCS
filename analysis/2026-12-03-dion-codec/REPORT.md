@@ -1,6 +1,6 @@
 # Coding Dion's cross-datacenter traffic like video
 
-Experiment of 2026-12-03 and 2026-12-04 on Qwen3.5-0.8B (account `d135`, vCluster Daint). Jobs and
+Experiment of 2026-12-03 to 2026-12-06 on Qwen3.5-0.8B (account `d135`, vCluster Daint). Jobs and
 every intermediate number are in `WORKLOG.md` §14 and §14b; W&B runs are in project `qwen35-0.8b-cscs`.
 
 **The question.** Dion's applied subspace overlaps the previous step's by 0.945. Can the two factors
@@ -14,6 +14,7 @@ could be tried offline. Six more runs rounded the factors during training, to fi
 error the loss tolerates. Two runs test a rule that removes the drift between the datacenters'
 momenta. On 2026-12-04 the whole coder (prediction, rounding, drift rule) was put into the training
 loop and its bits were measured in two runs; a third run repeats the baseline with another seed.
+On 2026-12-06 two more coder runs used coarser steps.
 
 **Correction of 2026-12-04.** The first version of this report said 0.7–1.8 bits per value at the
 error the loss tolerates. Measured in training it is **2.4–2.6 bits** (section 6 explains the
@@ -35,6 +36,8 @@ difference). The loss results are unchanged.
    - Both factors at 7%: 2.6 bits (6.1× less). P at 7% and R at 14%: 2.4 bits (6.6×).
    - The loss with the coder on: 3.0314 and 3.0351, against 3.0325 for the baseline and 3.0306 for
      the baseline with another seed.
+   - **Coarser steps do not pay.** P at 10% gives 2.2–2.3 bits (7×), but the loss is 0.005 worse
+     at step 500 and 0.01–0.03 worse during the run. So 7% for P is the edge.
    - This needs four things: uniform steps per column, prediction from the last step, an entropy
      coder, and the drift rule of point 6.
    - Without prediction the same rounding needs about 4 bits (4×).
@@ -89,6 +92,8 @@ and data order, `DION_DIAG=25`.
 | coder A | consensus + δ 1/4 with `DION_PREDICT=1`: prediction from the last step, bits measured | 5533173 |
 | coder B | as A with `DION_QUANT_P=0.25 DION_QUANT_R=0.5` | 5533174 |
 | C′, other seed | C′ with `rng.seed=4321` (model seed; same data order) | 5533175 |
+| coder D | as A with `DION_QUANT=0.35` (both factors at 10%) | 5545219 |
+| coder E | as A with `DION_QUANT_P=0.35 DION_QUANT_R=0.5` | 5545220 |
 
 **Rounding in training (patch `dion/0004`).** Each datacenter rounds its own factor to steps of
 δ × the column's rms before the sum, with a shared-seed dither. The rms error is δ/√12 of every
@@ -357,6 +362,11 @@ only the rounded difference to a prediction that the receiver can also compute:
 | consensus + δ 1/4, no prediction | 4.343 | 3.0324 (−0.000) | not measured (unit test: 4.05) | | | 4× |
 | **coder A: both at 7.2%** | 4.356 | **3.0314 (−0.001)** | **2.63** | 2.73 | 2.42 | **6.1×** |
 | **coder B: P 7.2%, R 14%** | 4.352 | **3.0351 (+0.003)** | **2.42** | 2.76 | 1.70 | **6.6×** |
+| coder D: both at 10% | 4.358 | 3.0373 (+0.005) | 2.27 | 2.36 | 2.08 | 7.0× |
+| coder E: P 10%, R 14% | 4.357 | 3.0376 (+0.005) | 2.19 | 2.40 | 1.74 | 7.3× |
+
+The percentages are the rounding error of each datacenter's own factor (steps of 1/4, 0.35 and
+1/2 of the column's rms give 7.2%, 10% and 14%). Of the summed factor they are 5.1%, 7.1% and 10%.
 
 Training loss minus C′'s, mean over the steps given:
 
@@ -365,16 +375,25 @@ Training loss minus C′'s, mean over the steps given:
 | C′, other model seed | −0.032 | +0.004 | +0.003 | +0.002 | −0.003 |
 | coder A | −0.024 | +0.007 | +0.007 | +0.007 | +0.001 |
 | coder B | −0.015 | +0.007 | +0.006 | +0.015 | +0.004 |
+| coder D | −0.037 | +0.011 | +0.013 | +0.026 | +0.009 |
+| coder E | −0.030 | +0.014 | +0.019 | +0.016 | +0.007 |
 
 - **The loss with the coder is the baseline's.** A is inside the seed-to-seed difference at every
   point of the run. B is at its edge (+0.015 over steps 301–400, +0.003 at the end).
+- **At 10% the loss starts to move.** D and E are 0.011–0.026 behind from step 100 on and 0.005
+  behind in validation at step 500. That is small, but outside the seed noise (0.002–0.004).
+- **The coarser step buys little:** 0.36 bit from A to D, not the 0.5 that a step √2 larger gives
+  at fine steps. The residual is already about as large as the step, and coarser factors make the
+  next prediction worse.
+- **A coarser B_i^T P is nearly free in loss but saves little:** 0.2 bit from A to B, 0.08 from D
+  to E.
 - **Seed noise, measured for the first time:** another model seed moves the training loss by
   0.002–0.004 from step 100 on, and by 0.03 in the first 50 steps. The early lead of the rounded
   runs in section 1 is therefore no larger than seed noise.
 - **The bits rise during the first 100 steps and then stay flat:** A 2.14 (step 25), 2.60 (100),
   2.73 (250), 2.66 (500).
-- **The drift rule holds with the coder on:** the ratio for P stays below 1.022 in both runs.
-- **Step time is unchanged** (7.58 s and 7.46 s; C′ 7.49 s). The run emulates the coder; it does not
+- **The drift rule holds with the coder on:** the ratio for P stays below 1.024 in all four runs.
+- **Step time is unchanged** (7.46–7.61 s; C′ 7.49 s). The run emulates the coder; it does not
   measure a real coder's time.
 
 **Why 2.6 bits and not 1.3–1.8.**
@@ -414,8 +433,8 @@ Share of each own factor that the prediction leaves (run A):
   and decoding time is not measured.
 - **Rounding without prediction was not measured on real factors at this step.** The "about 4
   bits" is 4.05 from the unit test and 3.9–4.2 from the trace.
-- **Coarser steps under the drift rule.** A step √2 larger (7.2% of the sum, as the trace analysis
-  assumed) should give about 2.1 bits, and with R at 14% about 1.9. Not run.
+- **Whether the +0.005 of the 10% runs lasts.** The gaps of all rounded runs shrink towards step
+  500; a longer run would say whether they close.
 - **One seed per coder run, 500 steps, all LR warmup, 0.8B, two datacenters.**
 
 ## The five ideas, one by one
@@ -445,9 +464,9 @@ Share of each own factor that the prediction leaves (run A):
 - **The key frame's own traffic is not counted** in the bits.
 - **The consensus replay in the windows from 225 and 450** starts from buffers that had drifted
   for 200+ steps, so its bits there are an upper bound.
-- **Cost:** 34.5 node-hours by elapsed time. First round 25.7 (budget 30): nine 500-step runs on
-  2 nodes (23.9), four smokes (1.6), unit tests and analysis jobs (0.6). Second round 8.8 (budget
-  15): three 500-step runs (8.2), one smoke (0.6).
+- **Cost:** 39.6 node-hours by elapsed time. First round 25.7 (budget 30): nine 500-step runs on
+  2 nodes (23.9), four smokes (1.6), unit tests and analysis jobs (0.6). Second round 13.9 (budget
+  15): five 500-step runs (13.3), one smoke (0.6).
 
 ## Recommendations
 
@@ -455,10 +474,9 @@ Share of each own factor that the prediction leaves (run A):
    coded more coarsely than bf16. It costs nothing and was neutral for the loss.
 2. **Done on 2026-12-04: the coder in the training loop** (section 6). 2.6 bits per value at an
    unchanged loss, not the 1 bit expected here.
-3. **Try coarser steps with the drift rule on** (two 0.8B runs, about 6 node-hours): P at δ 0.35
-   with R at 0.35 and at 0.5. Expected 2.1 and 1.9 bits. The rounding runs without the rule suggest
-   the loss tolerates it (their error reached 10% of the sum late in the run at +0.002), but it is
-   not tested.
+3. **Done on 2026-12-06: coarser steps with the drift rule on** (runs D and E). 2.2–2.3 bits, but
+   the loss moves (+0.005). Keep P at 7.2% of each own factor; R at 14% is optional (0.2 bit).
+   The operating point is 2.4–2.6 bits, 6–6.6× below bf16.
 4. **Then repeat on 9B, past warmup** (2,000 steps): does the 7% tolerance hold, and where does P's
    floor settle? The floor decides the bits.
 5. **Leave key frames for last.** With consensus on, what remains for them is the drift outside the

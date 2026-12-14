@@ -202,11 +202,14 @@ def main():
                 cur = hbm_min.setdefault(f.stem, [None] * len(hbm))
                 hbm_min[f.stem] = [v if c is None else (c if v is None else min(c, v)) for c, v in zip(cur, hbm)]
     if mem_min:
-        summary["host_memory"] = {"min_MemAvailable_GB_per_node": {h: round(v / 1e6, 1) for h, v in sorted(mem_min.items())}}
+        # netmon stores the kernel's "kB" values, which are KiB: * 1024 / 1e9 = GB (1e9 bytes)
+        summary["host_memory"] = {"min_MemAvailable_GB_per_node": {h: round(v * 1024 / 1e9, 1)
+                                                                    for h, v in sorted(mem_min.items())}}
     if hbm_min:
         # Lowest free HBM seen per GPU (all ranks, not only the ones PyTorch's counters report);
         # under ~2 GB a routing spike on the busiest experts can run a rank out of memory.
-        summary["gpu_memory"] = {"min_free_HBM_GB_per_gpu": {h: [None if v is None else round(v / 1e6, 1) for v in vals]
+        summary["gpu_memory"] = {"min_free_HBM_GB_per_gpu": {h: [None if v is None else round(v * 1024 / 1e9, 1)
+                                                                 for v in vals]
                                                              for h, vals in sorted(hbm_min.items())}}
     if rate_rows:
         busy = [r for r in rate_rows if r[3] > 0.01] or rate_rows

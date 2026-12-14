@@ -1,0 +1,89 @@
+label,model,kind,every,width,bin,name,onset_neg,first_neg,onset_hop,first_hop,raw_neg,raw_hop,last_step
+35b-gbs512-fix,35b-a3b,all,24,24,0,rank 1,1512,1512,,,1502,,1555
+35b-gbs512-fix,35b-a3b,all,24,24,1,to 1%,1512,1512,,,1502,,1555
+35b-gbs512-fix,35b-a3b,all,24,24,2,1-2%,1512,1512,,,1502,,1555
+35b-gbs512-fix,35b-a3b,all,24,24,3,2-5%,1512,1512,,,1502,,1555
+35b-gbs512-fix,35b-a3b,all,24,24,4,5-10%,1512,1512,,,1502,,1555
+35b-gbs512-fix,35b-a3b,all,24,24,5,10-25%,1512,1512,,,1502,,1555
+35b-gbs512-fix,35b-a3b,all,24,24,6,25-50%,1512,1512,,,1502,,1555
+35b-gbs512-fix,35b-a3b,all,24,24,7,50-100%,1512,1512,,,1516,,1555
+35b-gbs512-fix,35b-a3b,GDN in_proj,24,24,0,rank 1,1512,1512,1512,1512,,,1555
+35b-gbs512-fix,35b-a3b,GDN in_proj,24,24,1,to 1%,1512,1512,1512,1512,,,1555
+35b-gbs512-fix,35b-a3b,GDN in_proj,24,24,2,1-2%,1512,1512,1512,1512,,,1555
+35b-gbs512-fix,35b-a3b,GDN in_proj,24,24,3,2-5%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,GDN in_proj,24,24,4,5-10%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,GDN in_proj,24,24,5,10-25%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,GDN in_proj,24,24,6,25-50%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,GDN in_proj,24,24,7,50-100%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,GDN out_proj + attn proj + eh_proj,24,24,0,rank 1,1512,1512,1512,1512,,,1555
+35b-gbs512-fix,35b-a3b,GDN out_proj + attn proj + eh_proj,24,24,1,to 1%,1512,1512,1512,1512,,,1555
+35b-gbs512-fix,35b-a3b,GDN out_proj + attn proj + eh_proj,24,24,2,1-2%,1512,1512,1512,1512,,,1555
+35b-gbs512-fix,35b-a3b,GDN out_proj + attn proj + eh_proj,24,24,3,2-5%,1512,1512,,1521,,,1555
+35b-gbs512-fix,35b-a3b,GDN out_proj + attn proj + eh_proj,24,24,4,5-10%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,GDN out_proj + attn proj + eh_proj,24,24,5,10-25%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,GDN out_proj + attn proj + eh_proj,24,24,6,25-50%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,GDN out_proj + attn proj + eh_proj,24,24,7,50-100%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,MoE expert fc1 (+ shared),24,24,0,rank 1,1512,1512,,,1502,,1555
+35b-gbs512-fix,35b-a3b,MoE expert fc1 (+ shared),24,24,1,to 1%,1512,1512,,,1502,,1555
+35b-gbs512-fix,35b-a3b,MoE expert fc1 (+ shared),24,24,2,1-2%,1512,1512,,,1502,,1555
+35b-gbs512-fix,35b-a3b,MoE expert fc1 (+ shared),24,24,3,2-5%,1512,1512,,,1502,,1555
+35b-gbs512-fix,35b-a3b,MoE expert fc1 (+ shared),24,24,4,5-10%,1512,1512,,,1502,,1555
+35b-gbs512-fix,35b-a3b,MoE expert fc1 (+ shared),24,24,5,10-25%,1512,1512,,,1511,,1555
+35b-gbs512-fix,35b-a3b,MoE expert fc1 (+ shared),24,24,6,25-50%,1512,1512,,,1516,,1555
+35b-gbs512-fix,35b-a3b,MoE expert fc1 (+ shared),24,24,7,50-100%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,MoE expert fc2 (+ shared),24,24,0,rank 1,1512,1512,,,1502,,1555
+35b-gbs512-fix,35b-a3b,MoE expert fc2 (+ shared),24,24,1,to 1%,1512,1512,,,1502,,1555
+35b-gbs512-fix,35b-a3b,MoE expert fc2 (+ shared),24,24,2,1-2%,1512,1512,,,1502,,1555
+35b-gbs512-fix,35b-a3b,MoE expert fc2 (+ shared),24,24,3,2-5%,1512,1512,,,1502,,1555
+35b-gbs512-fix,35b-a3b,MoE expert fc2 (+ shared),24,24,4,5-10%,1512,1512,,,1502,,1555
+35b-gbs512-fix,35b-a3b,MoE expert fc2 (+ shared),24,24,5,10-25%,1512,1512,,,1507,,1555
+35b-gbs512-fix,35b-a3b,MoE expert fc2 (+ shared),24,24,6,25-50%,1512,1512,,,1510,,1555
+35b-gbs512-fix,35b-a3b,MoE expert fc2 (+ shared),24,24,7,50-100%,1512,1512,,,1510,,1555
+35b-gbs512-fix,35b-a3b,attn K,24,24,0,rank 1,1512,1512,1512,1512,,,1555
+35b-gbs512-fix,35b-a3b,attn K,24,24,1,to 1%,1512,1512,1512,1512,,,1555
+35b-gbs512-fix,35b-a3b,attn K,24,24,2,1-2%,1512,1512,1512,1512,,,1555
+35b-gbs512-fix,35b-a3b,attn K,24,24,3,2-5%,1512,1512,1512,1512,,,1555
+35b-gbs512-fix,35b-a3b,attn K,24,24,4,5-10%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,attn K,24,24,5,10-25%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,attn K,24,24,6,25-50%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,attn K,24,24,7,50-100%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,attn Q,24,24,0,rank 1,1512,1512,1512,1512,,,1555
+35b-gbs512-fix,35b-a3b,attn Q,24,24,1,to 1%,1512,1512,1518,1518,,,1555
+35b-gbs512-fix,35b-a3b,attn Q,24,24,2,1-2%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,attn Q,24,24,3,2-5%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,attn Q,24,24,4,5-10%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,attn Q,24,24,5,10-25%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,attn Q,24,24,6,25-50%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,attn Q,24,24,7,50-100%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,attn V,24,24,0,rank 1,1512,1512,1512,1512,,,1555
+35b-gbs512-fix,35b-a3b,attn V,24,24,1,to 1%,1512,1512,1512,1512,,,1555
+35b-gbs512-fix,35b-a3b,attn V,24,24,2,1-2%,1512,1512,1512,1512,,,1555
+35b-gbs512-fix,35b-a3b,attn V,24,24,3,2-5%,1512,1512,1512,1512,,,1555
+35b-gbs512-fix,35b-a3b,attn V,24,24,4,5-10%,1512,1512,1512,1512,,,1555
+35b-gbs512-fix,35b-a3b,attn V,24,24,5,10-25%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,attn V,24,24,6,25-50%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,attn V,24,24,7,50-100%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,attn gate,24,24,0,rank 1,1512,1512,1512,1512,,,1555
+35b-gbs512-fix,35b-a3b,attn gate,24,24,1,to 1%,1512,1512,1512,1512,,,1555
+35b-gbs512-fix,35b-a3b,attn gate,24,24,2,1-2%,1512,1512,1512,1512,,,1555
+35b-gbs512-fix,35b-a3b,attn gate,24,24,3,2-5%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,attn gate,24,24,4,5-10%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,attn gate,24,24,5,10-25%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,attn gate,24,24,6,25-50%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,attn gate,24,24,7,50-100%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,router,24,24,0,rank 1,1512,1512,1512,1512,,,1555
+35b-gbs512-fix,35b-a3b,router,24,24,1,to 1%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,router,24,24,2,1-2%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,router,24,24,3,2-5%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,router,24,24,4,5-10%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,router,24,24,5,10-25%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,router,24,24,6,25-50%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,router,24,24,7,50-100%,1512,1512,,,,,1555
+35b-gbs512-fix,35b-a3b,shared-expert gate,24,24,0,rank 1,1512,1512,1524,1524,,,1555
+35b-gbs512-fix,35b-a3b,shared-expert gate,24,24,1,to 1%,,,,,,,1555
+35b-gbs512-fix,35b-a3b,shared-expert gate,24,24,2,1-2%,,,,,,,1555
+35b-gbs512-fix,35b-a3b,shared-expert gate,24,24,3,2-5%,,,,,,,1555
+35b-gbs512-fix,35b-a3b,shared-expert gate,24,24,4,5-10%,,,,,,,1555
+35b-gbs512-fix,35b-a3b,shared-expert gate,24,24,5,10-25%,,,,,,,1555
+35b-gbs512-fix,35b-a3b,shared-expert gate,24,24,6,25-50%,,,,,,,1555
+35b-gbs512-fix,35b-a3b,shared-expert gate,24,24,7,50-100%,,,,,,,1555

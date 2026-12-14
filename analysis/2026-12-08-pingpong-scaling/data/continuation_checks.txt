@@ -1,0 +1,10 @@
+# 2026-12-09 checks for the 35B-A3B continuation 500 -> 1000 (WORKLOG §16)
+## step-500 checkpoint of 5567432 at submission
+tracker=500 files=42 bytes=365461336028 newest=2026-12-08 17:13
+## shard epochs of 5567432's train index (/usr/bin/python3 analysis/2026-12-08-pingpong-scaling/scripts/shard_epochs.py <hash list from the job log>)
+shards 964 epochs (doc_index / train docs) min 1.0000 max 1.0000
+samples per epoch / target: min 5.3 median 192.4
+sum of per-shard targets 1318646
+  tightest: (1.0, 305676, 57291, 'nemotron-pretraining-scientific-coding/part_000000')
+  tightest: (1.0, 259858, 7717, 'nemotron-pretraining-wiki-rewrite/part_000006')
+  tightest: (1.0, 281083, 8343, 'nemotron-pretraining-wiki-rewrite/part_000000')
