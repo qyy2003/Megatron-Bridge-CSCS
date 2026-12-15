@@ -1,0 +1,7 @@
+SELFTEST PASS: pooled mismatch none; jackknife s.e.(r) 0.02236 vs delta 0.02235
+run /capstor/scratch/cscs/yqin/mbcscs/runs/train-q35-0.8b-gbs512to2560-sl4096-muon-zero1-gradstat-gdp2-max2000/logs/gradstat: steps 1-2000 (2000), 101 matrices
+run /capstor/scratch/cscs/yqin/mbcscs/runs/train-q35-0.8b-gbs512to2560-sl4096-muon-zero1-gradstat-gdp2-max2400/logs/gradstat: steps 2001-2400 (400), 101 matrices
+blocks >= 50 steps, s.e. / delete-one s.e., r: 5-step groups median 1.69 (90% 2.03); used (10 groups) median 1.84 (90% 2.45)
+blocks >= 50 steps, s.e. / delete-one s.e., sl1: 5-step groups median 1.53 (90% 1.96); used (10 groups) median 1.53 (90% 2.03)
+blocks >= 50 steps, s.e. / delete-one s.e., wl1: 5-step groups median 1.69 (90% 2.05); used (10 groups) median 1.68 (90% 2.32)
+cross-check vs gradstat_blocks.csv (200 values): max rel diff 3.99e-05

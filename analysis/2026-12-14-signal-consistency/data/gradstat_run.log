@@ -1,0 +1,4 @@
+run gbs512: GBS 512, steps 1-2000 (2000), 101 matrices
+run gbs512-2400: GBS 512, steps 2001-2400 (400), 101 matrices
+run gbs64: GBS 64, steps 1-1000 (1000), 101 matrices
+run gbs16: GBS 16, steps 1-1000 (1000), 101 matrices

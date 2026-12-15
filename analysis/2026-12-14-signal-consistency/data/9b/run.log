@@ -1,0 +1,18 @@
+selftest PASS  tracked = the 4 matrices  4
+selftest PASS  stages  {'module.module.decoder.layers.0.self_attention.linear_qkv.weight': 0, 'module.module.decoder.layers.1.mlp.linear_fc1.weight': 0, 'module.module.decoder.layers.2.mlp.linear_fc2.weight': 1, 'module.module.mtp.layers.0.mtp_model_layer.mlp.linear_fc1.weight': 1}
+selftest PASS  ab = <a, b>, bb = |b|^2  worst rel 7.6e-15
+selftest PASS  sl1 = direct ratio of sums  -0.701177 vs -0.701177
+selftest PASS  wl1 = direct ratio of sums  -0.622816 vs -0.622816
+selftest PASS  cgM = direct ratio of sums  -0.004790 vs -0.004790
+selftest PASS  r = direct ratio of sums  0.125838 vs 0.125838
+selftest PASS  river / hill from the model (0.1 / 0.8)  river 0.099 hill 0.800
+selftest PASS  r from the model (0.125 / 1.0)  0.126
+run from500: 48 files, world 16, lags [1, 2, 4, 8], steps 501-524 (24), tracked matrices 133, per instance and step [133]; steps only in one instance []; partial 0, missing 0; no kind []; multi-stage []
+run from500: instance 1 vs 0, max rel diff |G|^2 0.00e+00, cross-step fields 0.00e+00; finite terms {'mm': 3192, 'gm': 3192, 'gg_l1': 3059, 'gg_l2': 2926, 'gg_l4': 2660, 'gg_l8': 2128}
+run from500: --split 16 check: 0 matrices on the wrong stage []
+run from500: validation PASS
+run from1000: 48 files, world 16, lags [1, 2, 4, 8], steps 1001-1024 (24), tracked matrices 133, per instance and step [133]; steps only in one instance []; partial 0, missing 0; no kind []; multi-stage []
+run from1000: instance 1 vs 0, max rel diff |G|^2 0.00e+00, cross-step fields 0.00e+00; finite terms {'mm': 3192, 'gm': 3192, 'gg_l1': 3059, 'gg_l2': 2926, 'gg_l4': 2660, 'gg_l8': 2128}
+run from1000: --split 16 check: 0 matrices on the wrong stage []
+run from1000: validation PASS
+share closure (model = 1; kinds, stages, layers sum to 1): max |dev| 5.6e-16  PASS

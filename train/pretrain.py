@@ -79,6 +79,10 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
                         help="Norm-only mode of xdc-gradstat (needs ddp.record_pre_inter_instance_sqnorms): "
                              "every step every instance writes |own gradient|^2 and |reduced gradient|^2 "
                              "per parameter segment, and the tokens per expert, to this directory.")
+    parser.add_argument("--gradstat-norms-lags", default="",
+                        help="With --gradstat-norms-dir: lags k, e.g. '1,2,4,8': per Muon matrix also |M|^2, "
+                             "<G, M> and <G_t, G_{t-k}> (history in host memory). The run stops with an error "
+                             "if a lag's field is missing on the step it first becomes available.")
     parser.add_argument("--xdc-codec", default="",
                         help="SCHEME:ALPHA (B or E, step size alpha): emulate a compressed exchange of the Muon "
                              "gradients between the two optimizer instances (patch set xdc-codec).")
@@ -107,6 +111,14 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
                         help="Sequences of each evaluation batch (A' from batch S+1, B' from batch S+2).")
     parser.add_argument("--lookahead-alphas", default="0.5,1,2,4", help="Step multiples (all matrices).")
     parser.add_argument("--lookahead-kind-alphas", default="1,4", help="Step multiples (one matrix kind at a time).")
+    parser.add_argument("--perbin", default="",
+                        help="first:count: per-bin signal, noise, step response and basis persistence of Muon's "
+                             "directions (train/perbin.py) at the end of iterations first .. first+count-1; needs "
+                             "GLOBAL_DP >= 2 and ddp.record_pre_inter_instance_grads (patch set xdc-gradstat).")
+    parser.add_argument("--perbin-dir", default="", help="Output directory of --perbin (one CSV per rank + steps.csv).")
+    parser.add_argument("--perbin-smoke", type=int, default=1,
+                        help="1 = on the first measured step re-evaluate the batch at the old weights and stop the "
+                             "run unless loss and gradients reproduce training's.")
     parser.add_argument("--dry-run", action="store_true", help="Resolve and print the config, then exit.")
     args, rest = parser.parse_known_args(argv)
     overrides = []
@@ -751,16 +763,29 @@ class GradStatCallback:
     every instance writes its own gradients, as sent, to ``trace_dir``; at the first step of a
     window and at the step after its last one, instance 0 also writes the momenta before the
     step and the reduced gradients, so a window can be replayed and the replay checked.
-    With ``norms_dir`` every instance writes the norm-only records of every step there.
+    With ``norms_dir`` every instance writes the norm-only records of every step there; with
+    ``norms_lags`` ("1,2,4,8") also the cross-step fields (|M|^2, <G, M>, <G_t, G_{t-k}>) per Muon
+    matrix. On the step where lag k first becomes available (k steps after the first recorded one)
+    all ranks check that every matrix with cross-step fields has a finite <G_t, G_{t-k}>, and
+    stop the run with an error if not (or if no rank has such a matrix); a missing momentum
+    field is only logged.
     """
 
-    def __init__(self, stats_dir: str, windows: str, trace_dir: str, norms_dir: str = "") -> None:
+    def __init__(self, stats_dir: str, windows: str, trace_dir: str, norms_dir: str = "",
+                 norms_lags: str = "") -> None:
         from megatron.core.optimizer import xdc_gradstat
 
         self.mod = xdc_gradstat
         self.stats_dir = stats_dir or None
         self.trace_dir = trace_dir or None
         self.norms_dir = norms_dir or None
+        try:
+            self.norms_lags = tuple(sorted({int(k) for k in norms_lags.split(",") if k.strip()}))
+        except ValueError:
+            raise SystemExit(f"--gradstat-norms-lags {norms_lags!r}: expected integers like 1,2,4,8")
+        if self.norms_lags and (self.norms_dir is None or min(self.norms_lags) < 1):
+            raise SystemExit("--gradstat-norms-lags needs --gradstat-norms-dir and lags >= 1")
+        self.first_recorded = None
         self.windows = []
         for part in windows.split(",") if windows else []:
             first, steps = (int(x) for x in part.split(":"))
@@ -777,8 +802,44 @@ class GradStatCallback:
 
             if dist.get_rank() == 0:
                 logger.info("gradient trace: iterations %d-%d -> %s", window[0], window[1] - 1, self.trace_dir)
+        lags = {"norm_lags": self.norms_lags} if self.norms_lags else {}
         self.mod.request(step, stats_dir=self.stats_dir, trace_dir=self.trace_dir,
-                         trace=window is not None, buffers=buffers, norms_dir=self.norms_dir)
+                         trace=window is not None, buffers=buffers, norms_dir=self.norms_dir, **lags)
+        self.current = step
+        if self.first_recorded is None:
+            self.first_recorded = step
+
+    def on_train_step_end(self, context) -> None:
+        self.mod.request(None)
+        if not self.norms_lags or self.first_recorded is None:
+            return
+        # Decided from the step numbers only, so every rank takes part in the collective below.
+        due = [k for k in self.norms_lags if self.current == self.first_recorded + k]
+        if not due:
+            return
+        import torch
+        import torch.distributed as dist
+
+        status = self.mod.norm_lag_status()
+        if status is None or status["step"] != self.current:  # this rank recorded nothing this step
+            status = {"tracked": 0, "gm": 0, **{f"l{k}": 0 for k in self.norms_lags}}
+        tracked = status["tracked"]
+        missing_lag = sum(tracked - status[f"l{k}"] for k in due)
+        missing_gm = tracked - status["gm"]
+        tot = torch.tensor([tracked, missing_lag, missing_gm], dtype=torch.float64, device="cuda")
+        dist.all_reduce(tot)
+        tracked_all, missing_lag_all, missing_gm_all = (int(x) for x in tot.tolist())
+        if dist.get_rank() == 0:
+            logger.info("gradstat norms lag check at iteration %d (lags %s): %d matrices with cross-step "
+                        "fields over all ranks, %d lag values missing, %d momentum values missing",
+                        self.current, due, tracked_all, missing_lag_all, missing_gm_all)
+            if missing_gm_all:
+                logger.warning("gradstat norms: <G, M> missing for %d matrix-steps (no momentum_buffer?)",
+                               missing_gm_all)
+        if tracked_all == 0 or missing_lag_all > 0:
+            raise RuntimeError(f"gradstat norms lag check failed at iteration {self.current} (lags {due}): "
+                               f"{tracked_all} matrices with cross-step fields, {missing_lag_all} lag values "
+                               f"missing (on this rank: {tracked} matrices, {missing_lag} missing)")
 
     def on_train_end(self, context) -> None:
         self.mod.request(None)
@@ -1146,6 +1207,23 @@ def main(argv: list[str] | None = None) -> None:
         callbacks.register("on_train_step_start", look.on_train_step_start)
         callbacks.register("on_train_step_end", look.on_train_step_end)
         forward_step = look.wrap(forward_step)  # outermost: sees training's own data iterator
+    if args.perbin:
+        if args.lookahead:
+            raise SystemExit("--perbin and --lookahead both tap the data iterator: use one")
+        from perbin import PerBinProbe
+
+        try:
+            first, count = (int(x) for x in args.perbin.split(":"))
+        except ValueError:
+            raise SystemExit(f"--perbin {args.perbin!r}: expected first:count")
+        if not args.perbin_dir:
+            raise SystemExit("--perbin needs --perbin-dir")
+        if cfg.train.train_iters < first + count - 1:
+            raise SystemExit(f"--perbin {args.perbin} needs train_iters >= {first + count - 1}")
+        probe = PerBinProbe(first, count, args.perbin_dir, raw_forward_step, bool(args.perbin_smoke))
+        callbacks.register("on_train_step_start", probe.on_train_step_start)
+        callbacks.register("on_train_step_end", probe.on_train_step_end)
+        forward_step = probe.wrap(forward_step)  # outermost: records training's microbatches
     if args.train_time_log:
         tt = TrainTimeCallback(args.train_time_log, data_wait)
         callbacks.register("on_train_start", tt.on_train_start)
@@ -1165,9 +1243,9 @@ def main(argv: list[str] | None = None) -> None:
         if args.gradstat_trace and not args.gradstat_trace_dir:
             raise SystemExit("--gradstat-trace needs --gradstat-trace-dir")
         gradstat = GradStatCallback(args.gradstat_dir, args.gradstat_trace, args.gradstat_trace_dir,
-                                    args.gradstat_norms_dir)
+                                    args.gradstat_norms_dir, args.gradstat_norms_lags)
         callbacks.register("on_train_step_start", gradstat.on_train_step_start)
-        callbacks.register("on_train_step_end", lambda context: gradstat.mod.request(None))
+        callbacks.register("on_train_step_end", gradstat.on_train_step_end)
         callbacks.register("on_train_end", gradstat.on_train_end)
     if args.xdc_codec:  # before the batch-size step callback, which may exit
         codec = XdcCodecCallback(args.xdc_codec, args.xdc_codec_dir, args.xdc_codec_diag_every,

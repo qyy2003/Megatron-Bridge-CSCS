@@ -24,6 +24,11 @@
 #            --gradstat-norms-dir), with names carrying the global layer and expert numbers, and the
 #            routers' tokens per expert of the step (TopKRouter.reset_global_aux_loss_tracker keeps
 #            them in last_global_tokens_per_expert before zeroing).
+#            Cross-step fields of the norm-only mode (opt-in: request(norm_lags=...),
+#            train/pretrain.py --gradstat-norms-lags): per whole Muon matrix of the rank's shards
+#            also |M|^2, <G, M> (M = momentum before the step) and <G_t, G_{t-k}>; the reduced
+#            gradients of the last max(lags) steps are kept in host memory (pinned), in the
+#            buffer's dtype, and moved back to the GPU in chunks (norm_lag_status for a run check).
 #            Training is unchanged: the patch only reads.
 # Porting:   the copy and the norms go between the intra-instance reduce-scatter and the
 #            inter-instance all-reduce in start_grad_sync; the hook goes before
@@ -31,7 +36,8 @@
 #            on Float16OptimizerWithFloat16Params (float16_groups / fp32_from_float16_groups), on
 #            param.main_grad being a view into the bucket's grad buffer and on the optimizer state
 #            key "momentum_buffer"; the norm-only mode on bucket.param_to_index (bucket-local
-#            offsets) and on the routers' global_tokens_per_expert (global_aux_loss).
+#            offsets) and on the routers' global_tokens_per_expert (global_aux_loss); its
+#            cross-step fields on the same float16_groups and "momentum_buffer" as the statistics.
 #
 # Applied to: Megatron-LM a0f793d + patches/optional/muon-zero1
 diff --git a/megatron/core/distributed/distributed_data_parallel_config.py b/megatron/core/distributed/distributed_data_parallel_config.py
@@ -61,7 +67,7 @@ index 8c4ede3..4b9be2f 100644
      """Sets the factor by which the DP domain is sharded to have the partial DistOpt
         enabled. Defaults to 1, which means DistOpt is across entire DP domain.
 diff --git a/megatron/core/distributed/param_and_grad_buffer.py b/megatron/core/distributed/param_and_grad_buffer.py
-index 50fa566..b56eab4 100644
+index 5e2994a..774e394 100644
 --- a/megatron/core/distributed/param_and_grad_buffer.py
 +++ b/megatron/core/distributed/param_and_grad_buffer.py
 @@ -78,6 +78,36 @@ def shard_buffer(buffer: torch.Tensor, data_parallel_world_size: int):
@@ -116,7 +122,7 @@ index 50fa566..b56eab4 100644
          if self.ddp_config.num_distributed_optimizer_instances > 1:
              self.inter_distributed_optimizer_instance_group = None
              self.communication_stream = None
-@@ -731,6 +769,37 @@ class _ParamAndGradBucketGroup:
+@@ -742,6 +780,37 @@ class _ParamAndGradBucketGroup:
              and self.ddp_config.num_distributed_optimizer_instances > 1
          ):
              assert self.inter_distributed_optimizer_instance_group is not None
@@ -180,10 +186,10 @@ index 1053ac1..4e8fe90 100644
          # All-gather updated params. If overlap_param_gather is True, the all-gather
 diff --git a/megatron/core/optimizer/xdc_gradstat.py b/megatron/core/optimizer/xdc_gradstat.py
 new file mode 100644
-index 0000000..ef0abe2
+index 0000000..bc51f13
 --- /dev/null
 +++ b/megatron/core/optimizer/xdc_gradstat.py
-@@ -0,0 +1,723 @@
+@@ -0,0 +1,864 @@
 +# Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
 +
 +"""Statistics and trace of the gradients that cross between optimizer instances ("datacenters").
@@ -221,6 +227,16 @@ index 0000000..ef0abe2
 +``router_gids``). Every element lies in exactly one rank's shard per instance, so squared norms
 +add up over ranks and segments.
 +
++Cross-step fields of the norm-only mode (opt-in, ``request(norm_lags=(1, 2, ...))``): for every
++segment that is a whole matrix of the Muon optimizer (2-D, in its ``float16_groups``, so on the
++rank that owns it and its momentum) also ``mm`` = |M|^2 and ``gm`` = <G, M> with M the momentum
++before the step, and ``gg_l<k>`` = <G_t, G_{t-k}> for the requested lags; nan for other segments
++and where step t - k was not recorded. ``data`` is then [T, P, 4 + len(lags)] in the order of
++``fields``; ``lags`` is saved too. The reduced gradients of the last max(lags) steps are kept in
++host memory (pinned if possible), in the gradient buffer's dtype (a bf16 buffer is copied
++exactly), and are moved back to the GPU in chunks for the inner products, so the GPU only holds a
++few chunks more.
++
 +Nothing happens unless ``request`` was called for the step (train/pretrain.py does that from a
 +callback), so the module costs nothing in other runs.
 +"""
@@ -230,7 +246,7 @@ index 0000000..ef0abe2
 +import os
 +import re
 +from collections import deque
-+from typing import Dict, List, Optional
++from typing import Dict, List, Optional, Tuple
 +
 +import numpy as np
 +import torch
@@ -296,6 +312,7 @@ index 0000000..ef0abe2
 +    "trace": False,
 +    "buffers": False,
 +    "norms_dir": None,
++    "norm_lags": (),
 +}
 +_recorder: Optional["_Recorder"] = None
 +_norm_recorder: Optional["_NormRecorder"] = None
@@ -308,6 +325,7 @@ index 0000000..ef0abe2
 +    trace: bool = False,
 +    buffers: bool = False,
 +    norms_dir: Optional[str] = None,
++    norm_lags: Tuple[int, ...] = (),
 +) -> None:
 +    """Ask for the next optimizer step to be recorded as iteration ``step`` (None = off).
 +
@@ -318,6 +336,8 @@ index 0000000..ef0abe2
 +        trace: write every instance's own gradients of this step.
 +        buffers: instance 0 also writes the momenta before the step and the reduced gradients.
 +        norms_dir: directory of the norm-only files (every instance); None = none.
++        norm_lags: with ``norms_dir``, the lags k (>= 1) of the cross-step fields gg_l<k>, plus the
++            momentum fields; () = norms only. Fixed by the first recorded step.
 +    """
 +    _request.update(
 +        step=step,
@@ -326,7 +346,18 @@ index 0000000..ef0abe2
 +        trace=trace,
 +        buffers=buffers,
 +        norms_dir=norms_dir,
++        norm_lags=tuple(int(k) for k in norm_lags),
 +    )
++
++
++def norm_lag_status() -> Optional[Dict[str, int]]:
++    """Of the norm recorder's last recorded step on this rank: the number of matrices with
++    cross-step fields (``tracked``), of those with a finite ``gm`` and with a finite ``gg_l<k>`` for
++    each lag (``l<k>``), and ``step``; None if there is no such recorder or no step yet."""
++    rec = _norm_recorder
++    if rec is None or not rec.lags or rec.last_status is None:
++        return None
++    return dict(rec.last_status)
 +
 +
 +def flush() -> None:
@@ -355,7 +386,7 @@ index 0000000..ef0abe2
 +        )
 +    if _request["norms_dir"] is not None:
 +        if _norm_recorder is None:
-+            _norm_recorder = _NormRecorder(optimizer)
++            _norm_recorder = _NormRecorder(optimizer, lags=_request["norm_lags"])
 +        _norm_recorder.record(int(step), _request["norms_dir"])
 +    _request["step"] = None  # one record per request
 +
@@ -753,6 +784,45 @@ index 0000000..ef0abe2
 +
 +NORM_FIELDS = ("aa", "gg")
 +NORM_FLUSH_EVERY = 10
++# Cross-step fields (request(norm_lags=...)): |M|^2, <G, M>, then gg_l<k> per lag.
++NORM_MOMENTUM_FIELDS = ("mm", "gm")
++# Elements per chunk of the cross-step inner products (bounds the GPU temporaries: ~10 bytes each).
++NORM_LAG_CHUNK = 1 << 24
++
++
++def _dot64(x: torch.Tensor, y: torch.Tensor, chunk: int = NORM_LAG_CHUNK) -> torch.Tensor:
++    """<x, y> (float64 on x's device) of two flat tensors; y may live on another device (it is
++    moved over chunk by chunk). float32 products, float64 sums."""
++    acc = torch.zeros((), dtype=torch.float64, device=x.device)
++    for s in range(0, x.numel(), chunk):
++        xs = x[s : s + chunk].float()
++        ys = y[s : s + chunk].to(x.device, non_blocking=True).float()
++        acc += (xs * ys).sum(dtype=torch.float64)
++    return acc
++
++
++def _host_buffer(numel: int, dtype: torch.dtype) -> torch.Tensor:
++    try:
++        return torch.empty(numel, dtype=dtype, pin_memory=torch.cuda.is_available())
++    except RuntimeError:  # pinning refused: pageable copies are slower, not wrong
++        return torch.empty(numel, dtype=dtype)
++
++
++def muon_matrices(optimizer) -> Dict[torch.nn.Parameter, tuple]:
++    """Model param -> (torch optimizer, fp32 main param) for the 2-D params of the chained
++    optimizers' float16 groups (Muon under LayerWiseDistributedOptimizer: the matrices this rank
++    owns; the momentum is ``torch_optimizer.state[main_param]["momentum_buffer"]``)."""
++    out = {}
++    for child in getattr(optimizer, "chained_optimizers", None) or []:
++        model_groups = getattr(child, "float16_groups", None)
++        main_groups = getattr(child, "fp32_from_float16_groups", None)
++        if model_groups is None or main_groups is None:
++            continue
++        for model_group, main_group in zip(model_groups, main_groups):
++            for model_param, main_param in zip(model_group, main_group):
++                if model_param.dim() == 2:
++                    out[model_param] = (child.optimizer, main_param)
++    return out
 +
 +
 +def global_param_names(chunk) -> Dict[torch.nn.Parameter, str]:
@@ -793,10 +863,21 @@ index 0000000..ef0abe2
 +class _NormRecorder:
 +    """Norm-only mode: the squared norms of every parameter segment of this rank's shards."""
 +
-+    def __init__(self, optimizer) -> None:
++    def __init__(self, optimizer, lags: Tuple[int, ...] = ()) -> None:
 +        from megatron.core.distributed.param_and_grad_buffer import segment_sqnorms
 +
 +        self.segment_sqnorms = segment_sqnorms
++        self.lags = tuple(sorted({int(k) for k in lags}))
++        if any(k < 1 for k in self.lags):
++            raise ValueError(f"xdc_gradstat: norm lags must be >= 1, got {lags}")
++        muon = muon_matrices(optimizer) if self.lags else {}
++        # Cross-step fields: (segment index, bucket group, bucket index, start, end, position in the
++        # host history, torch optimizer, main param) of every whole Muon matrix in this rank's shards.
++        self.tracked = []
++        self.hist_numel = 0
++        self.hist: Optional[List[torch.Tensor]] = None  # max(lags) slots, filled on first use
++        self.hist_step: List[Optional[int]] = []
++        self.last_status: Optional[Dict[str, int]] = None
 +        self.rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
 +        self.instance = int(getattr(optimizer, "distributed_optimizer_instance_id", 0))
 +        chunks = list(getattr(optimizer, "model_chunks", []) or [])
@@ -820,6 +901,12 @@ index 0000000..ef0abe2
 +                            continue
 +                        self.buckets.append((group, idx))
 +                        for param, start, end, offset in segment:
++                            if param in muon and offset == 0 and end - start == param.numel():
++                                opt, main = muon[param]
++                                self.tracked.append(
++                                    (len(names), group, idx, start, end, self.hist_numel, opt, main)
++                                )
++                                self.hist_numel += end - start
 +                            names.append(local.get(param, "?"))
 +                            gids.append(gnames.get(param, "?"))
 +                            segs.append((offset, offset + end - start, param.numel()))
@@ -833,11 +920,26 @@ index 0000000..ef0abe2
 +            gids=np.asarray(gids),
 +            segs=np.asarray(segs, dtype=np.int64).reshape(-1, 3),
 +            expert=np.asarray(expert, dtype=bool),
-+            fields=np.asarray(NORM_FIELDS),
++            fields=np.asarray(
++                NORM_FIELDS
++                + ((NORM_MOMENTUM_FIELDS + tuple(f"gg_l{k}" for k in self.lags)) if self.lags else ())
++            ),
 +            router_gids=np.asarray(router_gids),
 +            instance=np.int64(self.instance),
 +            num_instances=np.int64(self.num_instances),
 +        )
++        if self.lags:
++            self.meta["lags"] = np.asarray(self.lags, dtype=np.int64)
++            logger.info(
++                "xdc_gradstat (norms): rank %d cross-step fields (lags %s) for %d of %d Muon "
++                "matrices (%d values; host history %.2f GB if bf16)",
++                self.rank,
++                ",".join(str(k) for k in self.lags),
++                len(self.tracked),
++                len(muon),
++                self.hist_numel,
++                max(self.lags) * self.hist_numel * 2 / 1e9,
++            )
 +        self.rows: List[torch.Tensor] = []
 +        self.tokens: List[torch.Tensor] = []
 +        self.steps: List[int] = []
@@ -872,7 +974,18 @@ index 0000000..ef0abe2
 +                    group.buckets[idx].grad_data, group.pre_inter_instance_segments[idx]
 +                )
 +            )
-+        self.rows.append(torch.stack([torch.cat(own), torch.cat(reduced)], dim=1).cpu())
++        row = torch.stack([torch.cat(own), torch.cat(reduced)], dim=1)
++        if self.lags:
++            row = torch.cat([row, self._cross_step(step, row.device)], dim=1)
++        row = row.cpu()
++        if self.lags:
++            sel = [t[0] for t in self.tracked]
++            fin = torch.isfinite(row[sel, len(NORM_FIELDS) :])
++            status = {"step": step, "tracked": len(sel), "gm": int(fin[:, 1].sum())}
++            for j, k in enumerate(self.lags):
++                status[f"l{k}"] = int(fin[:, len(NORM_MOMENTUM_FIELDS) + j].sum())
++            self.last_status = status
++        self.rows.append(row)
 +        if self.routers:
 +            counts = [getattr(m, "last_global_tokens_per_expert", None) for m in self.routers]
 +            if all(c is not None for c in counts):
@@ -882,6 +995,40 @@ index 0000000..ef0abe2
 +        self.steps.append(step)
 +        if len(self.rows) >= NORM_FLUSH_EVERY:
 +            self.flush()
++
++    @torch.no_grad()
++    def _cross_step(self, step: int, device) -> torch.Tensor:
++        """[P, 2 + len(lags)] float64: mm, gm, gg_l<k> per segment (nan where not available),
++        then the tracked segments' reduced gradients of this step go into the host history."""
++        nfix = len(NORM_MOMENTUM_FIELDS)
++        out = torch.full(
++            (len(self.meta["names"]), nfix + len(self.lags)), _NAN, dtype=torch.float64, device=device
++        )
++        if not self.tracked:
++            return out
++        depth = max(self.lags)
++        if self.hist is None:
++            group, idx = self.tracked[0][1], self.tracked[0][2]
++            dtype = group.buckets[idx].grad_data.dtype
++            self.hist = [_host_buffer(self.hist_numel, dtype) for _ in range(depth)]
++            self.hist_step = [None] * depth
++        for seg, group, idx, start, end, pos, opt, main in self.tracked:
++            g = group.buckets[idx].grad_data[start:end]
++            mom = opt.state.get(main, {}).get("momentum_buffer")
++            if mom is not None and mom.numel() == g.numel():
++                m = mom.reshape(-1)
++                out[seg, 0] = _dot64(m, m)
++                out[seg, 1] = _dot64(g, m)
++            for j, k in enumerate(self.lags):
++                slot = (step - k) % depth
++                if self.hist_step[slot] == step - k:
++                    out[seg, nfix + j] = _dot64(g, self.hist[slot][pos : pos + end - start])
++        # After all reads: with k = max(lags) this step's slot is the one just read.
++        slot = step % depth
++        for _, group, idx, start, end, pos, _, _ in self.tracked:
++            self.hist[slot][pos : pos + end - start].copy_(group.buckets[idx].grad_data[start:end])
++        self.hist_step[slot] = step
++        return out
 +
 +    def flush(self) -> None:
 +        if not self.rows or self.norms_dir is None:

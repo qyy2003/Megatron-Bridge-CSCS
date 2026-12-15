@@ -183,6 +183,11 @@
 #                       expert numbers in the names), and the routers' tokens per expert, to
 #                       <run>/logs/gradnorms/norms_r<rank>_s<step>.npz. Run name "-gnorms".
 #                       both = 1 and norms together (validation). Run name "-gradstat-gnorms"
+#   GRADSTAT_LAGS []    with GRADSTAT=norms or both, lags "k[,k...]" (e.g. 1,2,4,8): the norm records also hold,
+#                       per whole Muon matrix, |M|^2, <G, M> (momentum before the step) and <G_t, G_{t-k}>
+#                       (fields mm, gm, gg_l<k>); the last max(k) reduced gradients of the rank's Muon
+#                       matrices are kept in pinned host memory (9B: ~2 GB per lag slot and rank). The run
+#                       stops with an error if a lag's field is missing on the step it first becomes available
 #   GRADSTAT_TRACE []   with GRADSTAT=1, "first:steps[,first:steps...]": in these windows of iterations
 #                       every datacenter writes its own gradient of every Muon matrix, as sent (bf16;
 #                       2.6 GB per step for 0.8B with two datacenters), and at the first step of a
@@ -211,6 +216,14 @@
 #                       at several step sizes, actual vs first-order LM-loss change on batch S+1 and held-out
 #                       batch S+2, then training goes on unchanged. CSVs in <run>/logs/lookahead/.
 #                       LOOKAHEAD_EVAL_SEQS [128] sequences per evaluation batch
+#   PERBIN []           "first:count" (OPTIMIZER=muon-zero1, GLOBAL_DP>=2, GRADSTAT=1 or both, TP=PP=CP=1): at the
+#                       end of iterations first .. first+count-1, per Muon matrix part and rank bin of the Nesterov
+#                       momentum's singular basis: signal and half-batch noise of the gradient, the deterministic
+#                       response to the step (the same batch re-evaluated at the new weights), the two-sided
+#                       uphill share, and the basis overlap with 1 and 5 steps before (train/perbin.py;
+#                       analysis/2026-12-14-perbin-snr). One extra forward-backward per measured step; on the
+#                       first one a smoke check (re-evaluation at the old weights must reproduce training's loss
+#                       and gradients, else the run stops). Training is unchanged. CSVs in <run>/logs/perbin/
 #   PATCHES             optional patch sets for this job only, comma-separated:
 #                       patches/optional/<set>/{megatron-bridge,megatron-lm}/*.patch, applied after the
 #                       always-on patches. Each combination gets its own code snapshot and the run its own
@@ -306,6 +319,11 @@ fi
 if [ -n "$GRADSTAT_TRACE" ] && [ "$GRADSTAT_FULL" != 1 ]; then
     echo "GRADSTAT_TRACE needs GRADSTAT=1 or both"; exit 1
 fi
+GRADSTAT_LAGS=${GRADSTAT_LAGS:-}
+if [ -n "$GRADSTAT_LAGS" ]; then
+    [[ $GRADSTAT_LAGS =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] || { echo "GRADSTAT_LAGS must be k[,k...] with k >= 1"; exit 1; }
+    [ "$GRADSTAT_NORMS" = 1 ] || { echo "GRADSTAT_LAGS needs GRADSTAT=norms or both"; exit 1; }
+fi
 XDC_CODEC=${XDC_CODEC:-}; XDC_CODEC_DIAG_EVERY=${XDC_CODEC_DIAG_EVERY:-5}; XDC_CODEC_GAIN_EVERY=${XDC_CODEC_GAIN_EVERY:-10}
 XDC_CODEC_EF=${XDC_CODEC_EF:-0}
 [[ $XDC_CODEC_EF =~ ^[01]$ ]] || { echo "XDC_CODEC_EF must be 0 or 1"; exit 1; }
@@ -329,6 +347,12 @@ DION_DRAIN=${DION_DRAIN:-}; DION_RANDOM=${DION_RANDOM:-0}; DION_DIAG=${DION_DIAG
 DION_TRACE=${DION_TRACE:-}
 SAVE_STEPS=${SAVE_STEPS:-}; LOOKAHEAD=${LOOKAHEAD:-}; LOOKAHEAD_EVAL_SEQS=${LOOKAHEAD_EVAL_SEQS:-128}
 if [ -n "$LOOKAHEAD" ] && (( GLOBAL_DP != 1 )); then echo "LOOKAHEAD needs GLOBAL_DP=1"; exit 1; fi
+PERBIN=${PERBIN:-}
+if [ -n "$PERBIN" ]; then
+    [[ $PERBIN =~ ^[1-9][0-9]*:[1-9][0-9]*$ ]] || { echo "PERBIN must be first:count"; exit 1; }
+    [ "$GRADSTAT_FULL" = 1 ] || { echo "PERBIN needs GRADSTAT=1 or both (the gradient copies of xdc-gradstat)"; exit 1; }
+    [ -z "$LOOKAHEAD" ] || { echo "PERBIN and LOOKAHEAD both tap the data iterator: use one"; exit 1; }
+fi
 DION_QUANT=${DION_QUANT:-0}; DION_QUANT_P=${DION_QUANT_P:-$DION_QUANT}; DION_QUANT_R=${DION_QUANT_R:-$DION_QUANT}
 DION_QUANT_DITHER=${DION_QUANT_DITHER:-1}
 for x in "$DION_QUANT_P" "$DION_QUANT_R"; do
@@ -723,11 +747,13 @@ if [ "$DION_DIAG" != 0 ]; then TRAIN_ARGS+=(--dion-diag-interval "$DION_DIAG"); 
 if [ -n "$DION_TRACE" ]; then TRAIN_ARGS+=(--dion-trace "$DION_TRACE" --dion-trace-dir "$MBCSCS_CAP/traces/$EXP_NAME"); fi
 if [ "$GRADSTAT_FULL" = 1 ]; then TRAIN_ARGS+=(--gradstat-dir "$RUN_DIR/logs/gradstat"); fi
 if [ "$GRADSTAT_NORMS" = 1 ]; then TRAIN_ARGS+=(--gradstat-norms-dir "$RUN_DIR/logs/gradnorms"); fi
+if [ -n "$GRADSTAT_LAGS" ]; then TRAIN_ARGS+=(--gradstat-norms-lags "$GRADSTAT_LAGS"); fi
 if [ -n "$GRADSTAT_TRACE" ]; then TRAIN_ARGS+=(--gradstat-trace "$GRADSTAT_TRACE" --gradstat-trace-dir "$MBCSCS_CAP/traces/$EXP_NAME"); fi
 if [ -n "$SAVE_STEPS" ]; then TRAIN_ARGS+=(--save-steps "$SAVE_STEPS"); fi
 if [ -n "$LOOKAHEAD" ]; then
     TRAIN_ARGS+=(--lookahead "$LOOKAHEAD" --lookahead-dir "$RUN_DIR/logs/lookahead" --lookahead-eval-seqs "$LOOKAHEAD_EVAL_SEQS")
 fi
+if [ -n "$PERBIN" ]; then TRAIN_ARGS+=(--perbin "$PERBIN" --perbin-dir "$RUN_DIR/logs/perbin"); fi
 if [ -n "$XDC_CODEC" ]; then
     TRAIN_ARGS+=(--xdc-codec "$XDC_CODEC" --xdc-codec-dir "$RUN_DIR/logs/xdc_codec"
                  --xdc-codec-diag-every "$XDC_CODEC_DIAG_EVERY" --xdc-codec-gain-every "$XDC_CODEC_GAIN_EVERY")

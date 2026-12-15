@@ -1,0 +1,15 @@
+OLD test (job 5629338): r=256 trials=60, 4000 simulated runs
+bin      true   mean    sd(sim) sd(formula) old_tol  P(fail old)  observed  z_obs  P(|dev|>=obs)
+rank 1    4.00   4.160   1.1479   1.0646     3.689     0.007      3.908  -0.09  0.9375
+10-25%    0.25   0.250   0.0522   0.0518     0.061     0.240      0.167  -1.60  0.1115
+25-50%    0.10   0.101   0.0354   0.0354     0.031     0.372      0.206  +2.99  0.0030
+50-100%   0.02   0.021   0.0232   0.0233     0.014     0.564      0.019  -0.04  0.9657
+P(at least one of the four SNR checks fails with the old tolerance) = 0.796
+
+NEW test: r=256 trials=600, 2000 simulated runs, tol = 5 sd(formula) + 0.02 snr
+bin      true   mean    sd(sim) sd(formula) new_tol  P(fail new)  max|z| over runs
+rank 1    4.00   4.011   0.3284   0.3367     1.763    0.0000      3.86
+10-25%    0.25   0.250   0.0162   0.0164     0.087    0.0000      3.57
+25-50%    0.10   0.100   0.0111   0.0112     0.058    0.0000      3.37
+50-100%   0.02   0.020   0.0074   0.0074     0.037    0.0000      3.35
+P(at least one of the four SNR checks fails with the new tolerance) = 0.0000

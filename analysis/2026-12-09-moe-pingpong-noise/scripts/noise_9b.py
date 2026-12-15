@@ -58,7 +58,7 @@ def load(path):
         d = np.load(f)
         r = int(re.search(r"norms_r(\d+)_", f).group(1))
         inst, gids, steps, data, segs = int(d["instance"]), d["gids"], d["steps"], d["data"], d["segs"]
-        assert np.all(np.isfinite(data)), f
+        assert np.all(np.isfinite(data[..., :2])), f  # aa, gg (cross-step fields may be nan)
         rank_steps[(r, inst)] += [int(s) for s in steps]
         for t, s in enumerate(steps):
             for i, gid in enumerate(gids):

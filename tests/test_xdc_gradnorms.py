@@ -200,6 +200,108 @@ def test_norm_recorder():
                                                                 "decoder.layers.23.mlp.router.weight"])
 
 
+def test_dot64_chunks():
+    torch.manual_seed(4)
+    x = torch.randn(1001, device=DEV).to(torch.bfloat16)
+    y = torch.randn(1001)  # host side, as the lag history
+    ref = (x.double().cpu() * y.double()).sum()
+    for chunk in (7, 1000, 1 << 24):
+        got = X._dot64(x, y, chunk=chunk)
+        check(f"dot64: chunk {chunk}", got.dtype == torch.float64 and rel(got, ref) < 1e-6, f"rel {rel(got, ref):.1e}")
+
+
+def test_norm_lags():
+    """Cross-step fields of the norm-only mode: |M|^2, <G, M>, <G_t, G_{t-k}> per whole Muon matrix."""
+    torch.manual_seed(3)
+    X._norm_recorder = None
+    chunk = torch.nn.Module()
+    shapes = {"w1": (30, 20), "w2": (10, 7), "v": (50,), "w4": (5, 6), "w3": (40, 30)}
+    for n, s in shapes.items():
+        setattr(chunk, n, torch.nn.Parameter(torch.zeros(*s, device=DEV)))
+    P = {n: getattr(chunk, n) for n in shapes}
+    index, pos = {}, 0
+    for n in shapes:  # w1 0-600, w2 600-670, v 670-720, w4 720-750, w3 750-1950: shard 0 of 2 = [0, 975)
+        index[P[n]] = (pos, pos + P[n].numel())
+        pos += P[n].numel()
+    b = SimpleNamespace(params_list=list(P.values()), param_to_index=index,
+                        grad_data=torch.zeros(pos, device=DEV, dtype=torch.bfloat16))
+    segs = local_param_segments(b, 0, 2)
+    group = SimpleNamespace(buckets=[b], pre_inter_instance_segments=[segs],
+                            pre_inter_instance_sqnorms=[segment_sqnorms(b.grad_data, segs)])
+    chunk.bucket_groups, chunk.expert_parallel_bucket_groups = [group], []
+    chunk.ddp_config = SimpleNamespace(num_distributed_optimizer_instances=2)
+    main = {n: P[n].detach().clone().float() for n in ("w1", "w2", "v", "w3")}
+    mom = {n: torch.zeros(shapes[n], device=DEV) for n in ("w1", "w3")}  # w2: no momentum_buffer
+    state = {main[n]: {"momentum_buffer": mom[n]} for n in mom}
+    muon = SimpleNamespace(float16_groups=[[P["w1"], P["w2"], P["v"], P["w3"]]],
+                           fp32_from_float16_groups=[[main["w1"], main["w2"], main["v"], main["w3"]]],
+                           optimizer=SimpleNamespace(state=state))
+    other = SimpleNamespace(optimizer=None)  # e.g. the DistributedOptimizer of the non-Muon params
+    opt = SimpleNamespace(model_chunks=[chunk], distributed_optimizer_instance_id=0, chained_optimizers=[muon, other])
+    lags = (1, 2, 4, 8)
+    steps = [10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 21, 22]  # 19 skipped
+    G, M, status = {}, {}, {}
+    with tempfile.TemporaryDirectory() as tmp:
+        for step in steps:
+            b.grad_data.copy_((2 * torch.randn(pos, device=DEV)).to(torch.bfloat16))
+            group.pre_inter_instance_sqnorms[0] = segment_sqnorms(b.grad_data, segs)
+            for n in mom:
+                mom[n].copy_(torch.randn(shapes[n], device=DEV))
+            G[step] = b.grad_data.double().cpu()
+            M[step] = {n: mom[n].double().cpu().reshape(-1) for n in mom}
+            X.request(step, norms_dir=tmp, norm_lags=lags)
+            X.before_step(opt)
+            X.request(None)
+            status[step] = X.norm_lag_status()
+        X.flush()
+        files = sorted(os.listdir(tmp))
+        check("lags: two files (flush after 10 rows)", files == ["norms_r000_s0000010.npz", "norms_r000_s0000021.npz"],
+              str(files))
+        ds = [np.load(os.path.join(tmp, f)) for f in files]
+    d = ds[0]
+    fields = [str(f) for f in d["fields"]]
+    check("lags: fields", fields == ["aa", "gg", "mm", "gm", "gg_l1", "gg_l2", "gg_l4", "gg_l8"], str(fields))
+    check("lags: lags saved", list(d["lags"]) == list(lags))
+    data = np.concatenate([x["data"] for x in ds], 0)
+    got_steps = [int(s) for x in ds for s in x["steps"]]
+    check("lags: steps", got_steps == steps, str(got_steps))
+    names = [str(n) for n in d["names"]]
+    check("lags: segments", names == ["w1", "w2", "v", "w4", "w3"], str(names))
+    check("lags: data shape", data.shape == (len(steps), 5, 8), str(data.shape))
+    worst, nan_ok = 0.0, True
+    for t, step in enumerate(steps):
+        for j, (_, s, e, _) in enumerate(segs):
+            n = names[j]
+            g = G[step][s:e]
+            row = data[t, j]
+            worst = max(worst, rel(row[1], (g * g).sum()))
+            tracked = n in ("w1", "w2")
+            want = {}
+            if tracked and n in M[step]:
+                want[2] = (M[step][n] ** 2).sum()
+                want[3] = (g * M[step][n]).sum()
+            if tracked:
+                for i, k in enumerate(lags):
+                    if step - k in G:
+                        want[4 + i] = (g * G[step - k][s:e]).sum()
+            for c in range(2, 8):
+                if c in want:
+                    worst = max(worst, rel(row[c], want[c]))
+                elif np.isfinite(row[c]):
+                    nan_ok = False
+    check("lags: |M|^2, <G, M>, <G_t, G_t-k> = float64 sums", worst < 1e-5, f"worst rel {worst:.1e}")
+    check("lags: nan exactly where not available (no momentum, step 19, untracked, partial w3)", nan_ok)
+    st = status[22]
+    check("lags: status", st == {"step": 22, "tracked": 2, "gm": 1, "l1": 2, "l2": 2, "l4": 2, "l8": 2}, str(st))
+    check("lags: status after the gap", status[20]["l1"] == 0 and status[20]["l2"] == 2 and status[21]["l2"] == 0,
+          f"{status[20]} {status[21]}")
+    check("lags: status before lag 8", status[17]["l8"] == 0 and status[18]["l8"] == 2, f"{status[17]} {status[18]}")
+    rec = X._norm_recorder
+    check("lags: host history", rec.hist is not None and all(h.device.type == "cpu" for h in rec.hist)
+          and len(rec.hist) == 8 and rec.hist[0].numel() == 670 and rec.hist[0].dtype == torch.bfloat16)
+    X._norm_recorder = None
+
+
 def test_router_keeps_counts():
     ns = SimpleNamespace(global_tokens_per_expert=torch.tensor([3.0, 0.0, 5.0]), ga_steps=torch.tensor(2.0))
     TopKRouter.reset_global_aux_loss_tracker(ns)
@@ -213,6 +315,7 @@ def test_router_keeps_counts():
 if __name__ == "__main__":
     print(f"device {DEV}")
     for test in (test_segment_sqnorms, test_segments_cover_once, test_global_names, test_norm_recorder,
+                 test_dot64_chunks, test_norm_lags,
                  test_router_keeps_counts):
         test()
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
