@@ -36,6 +36,9 @@ new account or cluster. Read it first. Then use the other documents for detail.
   Adam's early lead is first order; it is not a curvature cost of Muon. Adam fits the top directions by ~20, then v
   shrinks its step. Muon fits them ~15 steps later and overtakes at 50. Checkpoints 10/25/60/100 are kept in the run
   dirs.
+- 2026-12-15/16 (WORKLOG §27–28): `analysis/2026-12-15-adam-consistency/`: AdamW's gradient also reverses from ~step 57
+  but does not bounce with period 2. `analysis/2026-12-15-codec-basis-predictor/` (2.13 node-h): no computable basis beats
+  `cur`; EF is within ~30% of the filter floor; a 1.58× cap saves 12–17% bits for 29–37% more update error (needs in-loop).
 - **Open decisions (user):**
   - MoE-aware Muon two-sided sign test with a control arm on the fixed base, ~30 node-h expected (§21);
   - stage-1 gradient-norm rerun with the fix, ~7 node-h;

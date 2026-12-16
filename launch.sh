@@ -224,6 +224,13 @@
 #                       analysis/2026-12-14-perbin-snr). One extra forward-backward per measured step; on the
 #                       first one a smoke check (re-evaluation at the old weights must reproduce training's loss
 #                       and gradients, else the run stops). Training is unchanged. CSVs in <run>/logs/perbin/
+#   ADAMSTAT [0]        1 = (OPTIMIZER=adam, GLOBAL_DP=1, TP=PP=CP=1; not with LOOKAHEAD / PERBIN) every step, per
+#                       hidden matrix (Muon's set, 101 at 0.8B): |G|^2 of the pre-clip reduced gradient, the ranks'
+#                       own gradients before the reduction (noise split, halves a/b as two "datacenters"), lags
+#                       1/2/4/8, Adam's m before the step, the real update D (before <G_t,D_t> / after
+#                       <G_{t+1},D_t>) and (ADAMSTAT_SVD [1]) the top singular value and its signed overlap with the
+#                       previous step (train/adamstat.py; analysis/2026-12-15-adam-consistency). In-run checks stop
+#                       the run if they fail. Training is unchanged. CSVs in <run>/logs/adamstat/
 #   PATCHES             optional patch sets for this job only, comma-separated:
 #                       patches/optional/<set>/{megatron-bridge,megatron-lm}/*.patch, applied after the
 #                       always-on patches. Each combination gets its own code snapshot and the run its own
@@ -352,6 +359,14 @@ if [ -n "$PERBIN" ]; then
     [[ $PERBIN =~ ^[1-9][0-9]*:[1-9][0-9]*$ ]] || { echo "PERBIN must be first:count"; exit 1; }
     [ "$GRADSTAT_FULL" = 1 ] || { echo "PERBIN needs GRADSTAT=1 or both (the gradient copies of xdc-gradstat)"; exit 1; }
     [ -z "$LOOKAHEAD" ] || { echo "PERBIN and LOOKAHEAD both tap the data iterator: use one"; exit 1; }
+fi
+ADAMSTAT=${ADAMSTAT:-0}; ADAMSTAT_SVD=${ADAMSTAT_SVD:-1}
+case $ADAMSTAT in 0|1) ;; *) echo "ADAMSTAT must be 0 or 1"; exit 1 ;; esac
+case $ADAMSTAT_SVD in 0|1) ;; *) echo "ADAMSTAT_SVD must be 0 or 1"; exit 1 ;; esac
+if [ "$ADAMSTAT" = 1 ]; then
+    [ "$OPTIMIZER" = adam ] || { echo "ADAMSTAT=1 needs OPTIMIZER=adam"; exit 1; }
+    (( GLOBAL_DP == 1 )) || { echo "ADAMSTAT=1 needs GLOBAL_DP=1"; exit 1; }
+    { [ -z "$LOOKAHEAD" ] && [ -z "$PERBIN" ]; } || { echo "ADAMSTAT=1 cannot be combined with LOOKAHEAD or PERBIN"; exit 1; }
 fi
 DION_QUANT=${DION_QUANT:-0}; DION_QUANT_P=${DION_QUANT_P:-$DION_QUANT}; DION_QUANT_R=${DION_QUANT_R:-$DION_QUANT}
 DION_QUANT_DITHER=${DION_QUANT_DITHER:-1}
@@ -754,6 +769,7 @@ if [ -n "$LOOKAHEAD" ]; then
     TRAIN_ARGS+=(--lookahead "$LOOKAHEAD" --lookahead-dir "$RUN_DIR/logs/lookahead" --lookahead-eval-seqs "$LOOKAHEAD_EVAL_SEQS")
 fi
 if [ -n "$PERBIN" ]; then TRAIN_ARGS+=(--perbin "$PERBIN" --perbin-dir "$RUN_DIR/logs/perbin"); fi
+if [ "$ADAMSTAT" = 1 ]; then TRAIN_ARGS+=(--adamstat-dir "$RUN_DIR/logs/adamstat" --adamstat-svd "$ADAMSTAT_SVD"); fi
 if [ -n "$XDC_CODEC" ]; then
     TRAIN_ARGS+=(--xdc-codec "$XDC_CODEC" --xdc-codec-dir "$RUN_DIR/logs/xdc_codec"
                  --xdc-codec-diag-every "$XDC_CODEC_DIAG_EVERY" --xdc-codec-gain-every "$XDC_CODEC_GAIN_EVERY")

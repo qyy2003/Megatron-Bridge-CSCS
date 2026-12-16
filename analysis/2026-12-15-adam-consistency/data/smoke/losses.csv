@@ -1,0 +1,7 @@
+step,adam_lm,muon_lm,adam_mtp,muon_mtp,adam_val_lm,muon_val_lm
+50,nan,9.596882,nan,12.25825,nan,nan
+100,nan,6.9118,nan,9.986644,nan,nan
+200,nan,4.840288,nan,5.828303,nan,nan
+300,nan,3.691845,nan,4.563547,nan,nan
+400,nan,3.122451,nan,3.611132,nan,nan
+500,nan,2.88447,nan,3.256286,nan,2.916137

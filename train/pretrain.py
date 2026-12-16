@@ -119,6 +119,14 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
     parser.add_argument("--perbin-smoke", type=int, default=1,
                         help="1 = on the first measured step re-evaluate the batch at the old weights and stop the "
                              "run unless loss and gradients reproduce training's.")
+    parser.add_argument("--adamstat-dir", default="",
+                        help="AdamW gradient recorder (train/adamstat.py): every step, per hidden matrix, |G|^2, the "
+                             "ranks' own gradients (noise split), lags 1/2/4/8, Adam's m before the step and the real "
+                             "update (before / after inner products); CSVs in this directory. Needs Adam with the "
+                             "distributed optimizer, GLOBAL_DP=1, TP=PP=CP=1; not with --lookahead / --perbin.")
+    parser.add_argument("--adamstat-svd", type=int, default=1,
+                        help="1 = --adamstat-dir also records the top singular value of G and its signed overlap "
+                             "with the previous step's top singular vectors.")
     parser.add_argument("--dry-run", action="store_true", help="Resolve and print the config, then exit.")
     args, rest = parser.parse_known_args(argv)
     overrides = []
@@ -1224,6 +1232,16 @@ def main(argv: list[str] | None = None) -> None:
         callbacks.register("on_train_step_start", probe.on_train_step_start)
         callbacks.register("on_train_step_end", probe.on_train_step_end)
         forward_step = probe.wrap(forward_step)  # outermost: records training's microbatches
+    if args.adamstat_dir:  # before the batch-size step callback, which may exit
+        if args.lookahead or args.perbin:
+            raise SystemExit("--adamstat-dir cannot be combined with --lookahead or --perbin")
+        if "adam" not in str(cfg.optimizer.optimizer).lower():
+            raise SystemExit(f"--adamstat-dir needs the Adam optimizer, not {cfg.optimizer.optimizer}")
+        from adamstat import AdamStat
+
+        adamstat = AdamStat(args.adamstat_dir, bool(args.adamstat_svd))
+        callbacks.register("on_train_step_start", adamstat.on_train_step_start)
+        callbacks.register("on_train_step_end", adamstat.on_train_step_end)
     if args.train_time_log:
         tt = TrainTimeCallback(args.train_time_log, data_wait)
         callbacks.register("on_train_start", tt.on_train_start)
