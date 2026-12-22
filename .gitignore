@@ -5,3 +5,4 @@ patches/*/1000-cache.patch
 core*
 __pycache__/
 *.pyc
+6b29b19310fb7863c4cc2a4a/

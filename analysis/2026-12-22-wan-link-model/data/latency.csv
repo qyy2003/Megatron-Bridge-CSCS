@@ -1,0 +1,29 @@
+item,RTT_ms,seconds,slowdown_pct
+662 tiny all-reduces x 1 RTT,1,0.6615,5.06
+662 tiny all-reduces x 1 RTT,2,1.3231,10.12
+662 tiny all-reduces x 1 RTT,5,3.3077,25.31
+662 tiny all-reduces x 1 RTT,10,6.6155,50.61
+662 tiny all-reduces x 1 RTT,20,13.231,101.23
+662 tiny all-reduces x 1 RTT,50,33.0775,253.06
+662 tiny all-reduces x 1 RTT,100,66.155,506.13
+"Muon: 58 bucket calls x RTT/2, if serial",1,0.029,0.22
+"Muon: 58 bucket calls x RTT/2, if serial",2,0.058,0.44
+"Muon: 58 bucket calls x RTT/2, if serial",5,0.1449,1.11
+"Muon: 58 bucket calls x RTT/2, if serial",10,0.2898,2.22
+"Muon: 58 bucket calls x RTT/2, if serial",20,0.5797,4.44
+"Muon: 58 bucket calls x RTT/2, if serial",50,1.4492,11.09
+"Muon: 58 bucket calls x RTT/2, if serial",100,2.8985,22.18
+"Dion r=1/4: 16 calls x RTT/2, if serial",1,0.0078,0.06
+"Dion r=1/4: 16 calls x RTT/2, if serial",2,0.0156,0.12
+"Dion r=1/4: 16 calls x RTT/2, if serial",5,0.0391,0.3
+"Dion r=1/4: 16 calls x RTT/2, if serial",10,0.0782,0.6
+"Dion r=1/4: 16 calls x RTT/2, if serial",20,0.1563,1.2
+"Dion r=1/4: 16 calls x RTT/2, if serial",50,0.3907,2.99
+"Dion r=1/4: 16 calls x RTT/2, if serial",100,0.7815,5.98
+one coded message per step x RTT/2,1,0.0005,0.0
+one coded message per step x RTT/2,2,0.001,0.01
+one coded message per step x RTT/2,5,0.0025,0.02
+one coded message per step x RTT/2,10,0.005,0.04
+one coded message per step x RTT/2,20,0.01,0.08
+one coded message per step x RTT/2,50,0.025,0.19
+one coded message per step x RTT/2,100,0.05,0.38
