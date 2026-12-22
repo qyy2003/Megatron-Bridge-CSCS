@@ -93,6 +93,9 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
                         help="Scheme B: re-measure the Newton-Schulz gains every N coded steps.")
     parser.add_argument("--xdc-codec-ef", action="store_true",
                         help="Error feedback: each instance adds its residual to the next gradient before encoding.")
+    parser.add_argument("--xdc-codec-clock", default="",
+                        help="k:h:mode (scheme B with --xdc-codec-ef only): two clocks, the head (rank bins to h%%, "
+                             "h 1 or 5) every coded step, the bulk every k-th (mode burst or hold).")
     parser.add_argument("--exit-deadline", type=float, default=0.0,
                         help="UNIX time (job_body.sh: Slurm end time - EXIT_MARGIN_MINS): save and exit at the first "
                              "step end after it. Lowers train.exit_duration_in_mins, which counts from Megatron's "
@@ -862,7 +865,8 @@ class XdcCodecCallback:
     tells it the iteration about to run (dither seeds, log rows).
     """
 
-    def __init__(self, spec: str, out_dir: str, diag_every: int, gain_every: int, ef: bool = False) -> None:
+    def __init__(self, spec: str, out_dir: str, diag_every: int, gain_every: int, ef: bool = False,
+                 clock: str = "") -> None:
         from megatron.core.optimizer import xdc_codec
 
         scheme, _, alpha = spec.partition(":")
@@ -870,7 +874,9 @@ class XdcCodecCallback:
             alpha_f = float(alpha)
         except ValueError:
             raise SystemExit(f"--xdc-codec: expected SCHEME:ALPHA, got {spec!r}")
-        xdc_codec.configure(scheme, alpha_f, out_dir or None, diag_every, gain_every, ef=ef)
+        # two clocks only when asked for (older xdc-codec snapshots have no clock argument)
+        xdc_codec.configure(scheme, alpha_f, out_dir or None, diag_every, gain_every, ef=ef,
+                            **({"clock": clock} if clock else {}))
         self.mod = xdc_codec
         # Planned stops (exit timer, exit signal, batch-size step) leave train() through sys.exit
         # without on_train_end: flush the buffered CSV rows at interpreter exit as well (finish()
@@ -1267,7 +1273,7 @@ def main(argv: list[str] | None = None) -> None:
         callbacks.register("on_train_end", gradstat.on_train_end)
     if args.xdc_codec:  # before the batch-size step callback, which may exit
         codec = XdcCodecCallback(args.xdc_codec, args.xdc_codec_dir, args.xdc_codec_diag_every,
-                                 args.xdc_codec_gain_every, args.xdc_codec_ef)
+                                 args.xdc_codec_gain_every, args.xdc_codec_ef, args.xdc_codec_clock)
         callbacks.register("on_train_step_start", codec.on_train_step_start)
         callbacks.register("on_train_end", codec.on_train_end)
     if args.batch_step_marker and cfg.train.step_batch_size_schedule:

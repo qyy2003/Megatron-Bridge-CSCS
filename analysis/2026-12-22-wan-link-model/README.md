@@ -128,16 +128,50 @@ step, so the decoded gradient has exactly the one-message codec's error. Bits pe
   overlap with compute) and a second encode.
 - Runs without gradient accumulation (one micro-batch per step) have no snapshot to send.
 
-## Bench on the existing traces (written, not run)
+## Bench on the existing traces (run 2026-12-22)
 
 `scripts/snapshot_bench.py` tests the entropy model on real gradients without a new trace: the two
 datacenters' gradients of one step are two halves of one batch, so the mean gradient is coded once
 directly and once against one half as the snapshot (k = 16 of 32). `scripts/summarize_snapshot.py`
 compares the measured bits with `scripts/qmodel.py`. Commands, checks and the model's forecast are in
-`BRIEF_snapshot_bench.md`. Tested on the local machine on CPU only (self-tests and a synthetic
-pipeline); it has not run on a GPU or on a trace.
+`BRIEF_snapshot_bench.md`. Tested on the local machine on CPU first (self-tests and a synthetic
+pipeline), then run on the cluster.
 
-**Bench result:** pending (cluster job).
+**Bench result** (jobs 5692578 smoke and 5692605 full, both on the debug partition, COMPLETED;
+`data/snapshot_summary/tables.md`, raw CSVs in `data/snapshot_raw`). Every self-test passed on the
+GPU in all four processes of both jobs. 122 parts and 488 (step, part) messages per window, 518.1 M
+values per step. The decoded error is cf x noise within 0.3% in every row, in both arms. Entropies
+below are bits per value without overhead, at cf 0.5; the tables' "bits" add at most 0.003.
+
+| window | one message: entropy | model | forecast | index at ratio 0.25 / 0.5 / 1 | model | forecast | index share | forecast |
+|---|---:|---:|---:|---|---|---|---|---|
+| 494 | 1.425 | 1.479 | 1.49 | 1.053 / 1.075 / 1.141 | 1.084 / 1.102 / 1.158 | 1.09 / 1.11 / 1.16 | 0.74 / 0.75 / 0.80 | 0.73 / 0.74 / 0.78 |
+| 1004 | 1.309 | 1.340 | 1.36 | 1.019 / 1.039 / 1.093 | 1.046 / 1.061 / 1.109 | 1.05 / 1.07 / 1.12 | 0.78 / 0.79 / 0.84 | 0.77 / 0.79 / 0.82 |
+| 104 | 1.613 | 1.734 | – | 1.073 / 1.104 / 1.193 | 1.120 / 1.142 / 1.213 | – | 0.67 / 0.68 / 0.74 | – |
+
+"model" is `qmodel.py` evaluated on each row's own second moments; "forecast" is the brief's table,
+made from the per-bin summaries before the run.
+
+1. **Does the Gaussian model hold on real gradients?** For the late windows yes, with a one-sided
+   bias: the real gradient always costs fewer bits than the model. One message: −0.054 bits (494),
+   −0.031 (1004), −0.043 pooled; index: −0.016 to −0.031. Window 104 is outside the ±0.05 band for
+   the one message (−0.121; index −0.020 to −0.047). The gap is in the head: in the late windows the
+   model gives 3.20 bits for rank 1 and 2.36 for the top 1% against 2.09 and 1.76 measured, and it is
+   within 0.02–0.04 bits in the three bins below the top 10% (88% of the values; 0.07 in 5–10%). The index is closer
+   to the model than the one message in every bin (largest gap 0.08 bits).
+2. **Is the index share near the forecast 0.73–0.82?** Yes: 0.74–0.80 (494) and 0.78–0.84 (1004),
+   at most 0.02 above the forecast, and only at ratio 1. Residual / noise equals the model's to three
+   digits (0.781, 0.837, 1.048 at 494), but that follows from the second moments alone and does not
+   test the Gaussian assumption. Window 104 has a lower share (0.67–0.74): the gradient carries more
+   signal there (noise share of g 0.029 against 0.053 and 0.122).
+3. **What does the bucketed coder save on the one message?** 0.142 bits at 494 (1.426 → 1.284,
+   10.0%) and 0.163 at 1004 (1.309 → 1.146, 12.5%), with overhead; 0.118 at 104. This is below the
+   forecast 0.17–0.19; the model on the measured moments gives 0.149 and 0.177. On the index it saves
+   more: 0.21–0.22 bits (1.076 → 0.862 at 494, 1.039 → 0.816 at 1004, ratio 0.5). At cf 1 the one
+   message saves 0.193 (494) and 0.214 (1004).
+
+Not tested here, as before: snapshots later than half of the batch, and the previous step's noise
+as the step size (the bench uses the same step's).
 
 ## Further steps (not started)
 
@@ -148,5 +182,7 @@ pipeline); it has not run on a GPU or on a trace.
 
 - `scripts/link_model.py`, `scripts/qmodel.py` (entropy model; `python3 scripts/qmodel.py` checks it)
 - `scripts/snapshot_bench.py`, `scripts/summarize_snapshot.py`, `BRIEF_snapshot_bench.md`
+- `data/snapshot_summary/tables.md` and `pooled.csv` (bench result), `data/snapshot_raw` (36 CSVs, 14 MB),
+  `data/snapshot_smoke`, `data/snapshot_smoke_summary`
 - `data/link_model.md` (all tables), `bytes_per_step.csv`, `exposed_vs_capacity.csv`, `latency.csv`,
   `two_phase_bits.csv`, `two_phase_exposed.csv`

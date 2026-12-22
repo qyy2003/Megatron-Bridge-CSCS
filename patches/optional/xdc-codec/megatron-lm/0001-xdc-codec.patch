@@ -23,6 +23,15 @@
 #            its gradient plus its residual and keeps what it did not send as the next residual.
 #            The first step after configure is exchanged exactly (warm-up). Training otherwise
 #            unchanged; with the codec off the hooks are no-ops.
+#            Two clocks (2026-12-22; configure(..., clock="k:h:mode"), --xdc-codec-clock; scheme B
+#            with error feedback only): the head (rank bins 0-1 for h=1, 0-3 for h=5) is sent every
+#            coded step, the bulk is accumulated per instance (entry space) and sent every k-th coded
+#            step as part of Y = A + eps + acc; burst applies a message when it arrives, hold applies
+#            1/k of a send's bulk in the send step and the k-1 steps after it (one more inter-instance
+#            all-reduce, of the pure messages, for the noise estimate); bulk noise caps from the last
+#            send's D times k / n. Pure functions encode_two_clock / two_clock_state equal
+#            analysis/2026-12-22-codec-two-clock twoclock.enc_t / update_two bitwise (unit test). With
+#            the clock off nothing changes (same calls, bitwise); the CSV gains columns acc2, send.
 # Porting:   the hook goes between the intra-instance reduce-scatter and the inter-instance
 #            all-reduce in start_grad_sync (where xdc-gradstat records its copy: the two sets
 #            touch the same lines, use one); the optimizer hooks around super().step_with_ready_grads()
@@ -82,10 +91,10 @@ index 1053ac1..9a20d2d 100644
          if not self.overlap_param_gather:
 diff --git a/megatron/core/optimizer/xdc_codec.py b/megatron/core/optimizer/xdc_codec.py
 new file mode 100644
-index 0000000..924e235
+index 0000000..f3f3fba
 --- /dev/null
 +++ b/megatron/core/optimizer/xdc_codec.py
-@@ -0,0 +1,970 @@
+@@ -0,0 +1,1288 @@
 +# Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
 +
 +"""Emulated compressed exchange of Muon gradients between optimizer instances ("datacenters").
@@ -138,6 +147,22 @@ index 0000000..924e235
 +approximated per bin by the previous exchange's steps: (step_A,t^2 + step_B,t^2 + step_A,t-1^2 +
 +step_B,t-1^2) / 48. Without the correction the caps would drift up to sqrt(2) x at the cap.
 +
++Two clocks (``configure(..., clock="k:h:mode")``, scheme B with error feedback only; the T family of
++analysis/2026-12-22-codec-two-clock/scripts/twoclock.py, whose enc_t / update_two the unit test checks
++bitwise against ``encode_two_clock`` / ``two_clock_state``): the head H = the coefficients in rank bins
++0, 1 (h = 1) or 0..3 (h = 5) is sent on every coded step, the bulk (the other bins) only on every k-th
++coded step ((n_coded + 1) % k == 0). A non-send step quantizes C = fwd(X), X = A + eps, as B, sends
++inv(C_hat * H) and adds the bulk inv(C * ~H) to an accumulator acc (fp32, entry space, units of A); eps
++becomes X - bulk - message. A send step codes Y = X + acc as B (head bins' steps from rms(X), bulk bins'
++from rms(Y)), eps becomes Y - message, acc is cleared. ``burst``: each message goes into the gradient
++view when it is sent. ``hold``: a send's decoded bulk part is applied as 1/k of it in the send step and
++the k - 1 steps after it (view = head + own held bulk / k); the noise estimate needs the pure messages,
++so their sum comes from one more inter-instance all-reduce. Shared state: head bins' nu^2 from this
++step's D = own pure message - mean of both (dither variance as B + EF); bulk bins' from the D of the last
++send step (an accumulated quantity) in the new basis, minus that send's dither variance (plus the send
++before it), times k / n (n = 1 until the first send, from the warm-up D; then k). Bits: all bins on send
++steps, the head bins (entropy terms + SIDE) on the others. k = 1 with burst is B + EF bitwise.
++
 +The first step after ``configure`` (no shared history yet) is exchanged exactly ("warm-up"): its
 +own gradients and the exact average initialize the state; the codec runs from the second step on.
 +The state is not checkpointed: a restart begins with a warm-up step again.
@@ -161,13 +186,16 @@ index 0000000..924e235
 +- every ``diag_every`` steps: ``eO1_2 / O1_2``: one-step error, O_hat against NS of the coded run's
 +  momentum with the exact gradient (the bench's e_O); ``dn2``: the bench's d_noise^2 (update from
 +  either instance's own exact gradient against O1); ``b1_2`` / ``n1``: running sum of the one-step
-+  errors (O_hat - O1) and its count.
++  errors (O_hat - O1) and its count;
++- ``acc2``: |acc|^2 after the exchange (two clocks; 0 without), ``send``: 1 if the step sent the bulk
++  (always 1 without the two clocks; per row, not additive).
 +
 +Memory per rank (persistent, values = Muon values this rank owns): three bf16 copies of the
 +gradient shard (own exact, own message, exact sum) 6 B, symbols int32 4 B, previous gradient,
 +shadow momentum and two bias sums fp32 16 B, basis (U, Householder reflectors) ~4.5 B for B:
 +~30 B per value (~3.9 GB per GPU for 0.8B on 4 GPUs per instance); error feedback adds the fp32
-+residual, 4 B per value.
++residual, 4 B per value. The two clocks add acc and the last send's D (fp32, 8 B per value); hold
++also the held bulk (fp32, 4 B) and one more copy of the gradient shard (the pure messages' sum, 2 B).
 +"""
 +
 +import csv
@@ -197,11 +225,13 @@ index 0000000..924e235
 +)
 +CAP_FLOOR = 0.25  # the noise estimate of a bin is never below this share of its mean square
 +FLUSH_EVERY = 10  # steps between two appends to the CSV (a planned exit may skip on_train_end)
++CLOCK_HEAD_BINS = {1: 1, 5: 3}  # two clocks: h (% of the rank) -> last head bin (h = 1: bins 0, 1; h = 5: bins 0..3)
++CLOCK_MODES = ("burst", "hold")
 +
 +LOG_FIELDS = (
 +    "step", "instance", "kind", "parts", "values", "bits", "eA2", "A2", "eG2", "G2",
 +    "eO2", "O2", "dM2", "M2", "bS2", "nS", "eO1_2", "O1_2", "dn2", "b1_2", "n1",
-+    "mom_mismatch", "basis_mismatch", "sec_hook", "sec_opt", "eps2",
++    "mom_mismatch", "basis_mismatch", "sec_hook", "sec_opt", "eps2", "acc2", "send",
 +)
 +
 +
@@ -269,6 +299,28 @@ index 0000000..924e235
 +    nz = c > 0
 +    h = torch.where(nz, -c * torch.log2(torch.where(nz, c, torch.ones_like(c)) / tot), torch.zeros_like(c))
 +    return float(h.sum()) + TABLE * float(nz.sum())
++
++
++def entropy_per_bin(q: torch.Tensor, bmap: torch.Tensor) -> List[float]:
++    """Per-bin terms of entropy_bits(q, bmap, NB): entropy of the bin's symbols + TABLE per used symbol
++    (as analysis/2026-12-15-codec-basis-predictor/scripts/codec_detail.entropy_per_bin)."""
++    qi = q.long()
++    lo = int(qi.min())
++    width = int(qi.max()) - lo + 1
++    key = (bmap * width + (qi - lo)).flatten()
++    if NB * width <= (1 << 26):
++        cnt = torch.bincount(key, minlength=NB * width).view(NB, width).double()
++        tot = cnt.sum(1, keepdim=True).clamp_min(1)
++        nz = cnt > 0
++        h = torch.where(nz, -cnt * torch.log2(torch.where(nz, cnt, torch.ones_like(cnt)) / tot), torch.zeros_like(cnt))
++        return (h.sum(1) + TABLE * nz.sum(1)).tolist()
++    out = [0.0] * NB
++    kb, c1 = torch.unique(key, return_counts=True)
++    rows = kb // width
++    for r in rows.unique().tolist():
++        c = c1[rows == r].double()
++        out[r] = float(-(c * torch.log2(c / c.sum())).sum()) + TABLE * c.numel()
++    return out
 +
 +
 +def ns(x: torch.Tensor, steps: int = 5) -> torch.Tensor:
@@ -406,6 +458,100 @@ index 0000000..924e235
 +    return g2.sqrt().float(), gbar.float().reshape(1)
 +
 +
++def parse_clock(spec) -> Optional[tuple]:
++    """Two clocks: 'k:h:mode' (or a (k, h, mode) tuple) -> (k, h, mode); None or '' -> None (off)."""
++    if spec is None or spec == "":
++        return None
++    parts = spec.split(":") if isinstance(spec, str) else list(spec)
++    try:
++        k, h, mode = int(parts[0]), int(parts[1]), str(parts[2])
++        ok = len(parts) == 3
++    except (ValueError, IndexError, TypeError):
++        ok = False
++    if not ok or k < 1 or h not in CLOCK_HEAD_BINS or mode not in CLOCK_MODES:
++        raise ValueError(f"xdc_codec: clock must be k:h:mode (k >= 1, h 1 or 5, mode burst or hold), got {spec!r}")
++    return (k, h, mode)
++
++
++def _as_sent(x: torch.Tensor, dtype) -> torch.Tensor:
++    """x as it is sent in a gradient buffer of this dtype (bf16: rounded), back in fp32."""
++    return x.to(dtype).float()
++
++
++def encode_two_clock(X, basis: Basis, bmap, gains, gbar, cap, alpha: float, gen: torch.Generator, hb: int, send: bool,
++                     acc=None, mode: str = "burst", dtype=torch.bfloat16) -> dict:
++    """Two clocks, one part (wide, units of A; twoclock.enc_t of family T). X = A + eps; head H = coefficients
++    in rank bins <= hb.
++
++    Non-send step: C = fwd(X) quantized with B's steps from rms(X); message = inv(C_hat * H) (non-finite ->
++    X - bulk), bulk = inv(C * ~H) (for the accumulator); the residual is measured against inp = X - bulk.
++    Send step: Y = X + acc (Y = X when acc is None, so k = 1 is scheme B bitwise); steps: head bins' from
++    rms(X), bulk bins' from rms(Y); fwd(Y) quantized; burst: message = inv(C_hat) (non-finite -> Y); hold:
++    head = inv(C_hat * H), bulkm = inv(C_hat * ~H) (non-finite -> 0), message = head + bulkm; inp = Y.
++    The pieces that are sent (message; hold: head, bulkm) are rounded to ``dtype`` (the gradient buffer's).
++
++    Returns dict(msg = pure message as sent (fp32), pre = msg before the rounding (|A_hat - A| diagnostic),
++    head, bulkm (hold send step, else None), bulk (non-send step, else None), inp, q = symbols of all
++    coefficients (a non-send step counts the head bins only), st = steps per bin)."""
++    H = bmap <= hb
++    Hf, nHf = H.float(), (~H).float()
++    hbm = torch.arange(NB, device=X.device) <= hb
++    stX = b_steps(alpha, s64(X).div(X.numel()).sqrt().float(), gains, gbar, cap)
++    if not send:
++        C = basis.fwd(X)
++        Ch, q = quantize(C, stX[bmap], gen)
++        bulk = basis.inv(C * nHf)
++        inp = X - bulk
++        raw = basis.inv(Ch * Hf)
++        pre = torch.where(torch.isfinite(raw), raw, inp)
++        return dict(msg=_as_sent(pre, dtype), pre=pre, head=None, bulkm=None, bulk=bulk, inp=inp, q=q, st=stX)
++    if acc is None:  # nothing accumulated (k = 1): scheme B
++        Y, st = X, stX
++    else:
++        Y = X + acc
++        st = torch.where(hbm, stX, b_steps(alpha, s64(Y).div(Y.numel()).sqrt().float(), gains, gbar, cap))
++    Ch, q = quantize(basis.fwd(Y), st[bmap], gen)
++    if mode == "hold":
++        rh, rb = basis.inv(Ch * Hf), basis.inv(Ch * nHf)
++        ph = torch.where(torch.isfinite(rh), rh, torch.zeros_like(rh))
++        pb = torch.where(torch.isfinite(rb), rb, torch.zeros_like(rb))
++        head, bulkm = _as_sent(ph, dtype), _as_sent(pb, dtype)
++        return dict(msg=head + bulkm, pre=ph + pb, head=head, bulkm=bulkm, bulk=None, inp=Y, q=q, st=st)
++    raw = basis.inv(Ch)
++    pre = torch.where(torch.isfinite(raw), raw, Y)
++    return dict(msg=_as_sent(pre, dtype), pre=pre, head=None, bulkm=None, bulk=None, inp=Y, q=q, st=st)
++
++
++def two_clock_state(p, Nb, D, dvar, D_send, dvar_send, fac: float, hbm, Nprev, k: float, gen, measure: bool) -> None:
++    """Two clocks: scheme B's shared state of part p (twoclock.update_two). Basis of Nb; head bins (hbm) nu^2
++    from D (dither variance dvar), bulk bins' from D_send (dvar_send) in the new basis times fac = k / n_dsend;
++    D_send None (send and warm-up steps): all bins from D (the bulk bins scaled by fac all the same). cap =
++    sqrt(12 nu^2); with ``measure`` the gains around Nprev with the combined nu^2."""
++    p.basis.copy_(Basis.build(Nb))
++    bmap = p.bmap()
++    _, nu2_t = noise_caps(D.contiguous(), p.basis, bmap, p.nvals, dvar)
++    if D_send is None:
++        nu2_b = nu2_t
++    else:
++        _, nu2_b = noise_caps(D_send.contiguous(), p.basis, bmap, p.nvals, dvar_send)
++    nu2 = torch.where(hbm, nu2_t, nu2_b * fac)
++    p.cap.copy_((12.0 * nu2).sqrt().float())
++    p.nu2.copy_(nu2)
++    if measure:
++        gains, gbar = measure_gains(Nprev, k, p.basis, bmap, p.nvals, nu2, gen)
++        p.gains.copy_(gains)
++        p.gbar.copy_(gbar)
++
++
++def two_clock_bits(q, bmap, hb: int, send: bool) -> float:
++    """Two clocks: bits of a message. Send step: all bins (= _Part.bits("B")); else the head bins' entropy
++    terms (entropy_per_bin, TABLE included) + SIDE per head bin."""
++    if send:
++        return entropy_bits(q, bmap, NB) + SIDE * NB
++    ent = entropy_per_bin(q, bmap)
++    return sum([ent[b] + SIDE if b <= hb else 0.0 for b in range(NB)])
++
++
 +def split_parts(x: torch.Tensor, qkv: Optional[List[int]]) -> List[torch.Tensor]:
 +    """The separately orthogonalized parts of a 2-D tensor (Muon's QKV split), as the bench's pieces."""
 +    if not qkv:
@@ -461,7 +607,7 @@ index 0000000..924e235
 +        self.nvals = bin_counts(self.m, self.n)
 +        self.q = torch.zeros(self.m, self.n, dtype=torch.int32, device=device)
 +        self.steps = torch.zeros(NB, dtype=torch.float32, device=device)
-+        self.err = torch.zeros(3, dtype=torch.float64, device=device)  # |A_hat - A|^2, |A|^2, |eps|^2
++        self.err = torch.zeros(4, dtype=torch.float64, device=device)  # |A_hat - A|^2, |A|^2, |eps|^2, |acc|^2
 +        self.bias_s = torch.zeros(self.m, self.n, dtype=torch.float32, device=device)
 +        self.bias_1 = torch.zeros(self.m, self.n, dtype=torch.float32, device=device)
 +        self.basis = None
@@ -501,6 +647,21 @@ index 0000000..924e235
 +            return entropy_bits(self.q) + SIDE
 +        return entropy_bits(self.q, self.bmap(), NB) + SIDE * NB
 +
++    def encode_clock(self, X, A, alpha: float, gen, hb: int, send: bool, acc, mode: str, dtype) -> dict:
++        """Two clocks: encode_two_clock of X = A + eps (wide); keeps the steps, the symbols and |A_hat - A|^2,
++        |A|^2 as encode does (A_hat = the pure message before the rounding)."""
++        o = encode_two_clock(X, self.basis, self.bmap(), self.gains, self.gbar, self.cap, alpha, gen, hb, send, acc,
++                             mode, dtype)
++        self.steps.copy_(o["st"])
++        self.q.copy_(torch.nan_to_num(o["q"], nan=0.0, posinf=0.0, neginf=0.0))
++        self.err[0] = s64(o["pre"] - A)
++        self.err[1] = s64(A)
++        return o
++
++    def bits_clock(self, hb: int, send: bool) -> float:
++        """Two clocks: bits of the last message (all bins on a send step, else the head bins)."""
++        return self.bits("B") if send else two_clock_bits(self.q, self.bmap(), hb, False)
++
 +    def update_state(self, M_next, g, D, dither_var, k: float, mu: float, nesterov: bool, gen, measure: bool) -> None:
 +        """Scheme B's shared state for the next exchange (all wide, this part):
 +        M_next = momentum after the step, g = the clipped decoded gradient the step used,
@@ -519,6 +680,13 @@ index 0000000..924e235
 +            self.gains.copy_(gains)
 +            self.gbar.copy_(gbar)
 +
++    def update_state_two(self, M_next, g, D, dvar, D_send, dvar_send, fac: float, hbm, k: float, mu: float,
++                         nesterov: bool, gen, measure: bool) -> None:
++        """Two clocks: update_state with the bulk bins' noise from D_send (two_clock_state)."""
++        Nb = (mu * mu) * M_next + (1 - mu * mu) * g
++        Nprev = (torch.lerp(g, M_next, mu) if nesterov else M_next) if measure else None
++        two_clock_state(self, Nb, D, dvar, D_send, dvar_send, fac, hbm, Nprev, k, gen, measure)
++
 +    def persistent_bytes(self) -> int:
 +        tensors = [self.q, self.bias_s, self.bias_1]
 +        if self.basis is not None:
@@ -534,11 +702,13 @@ index 0000000..924e235
 +        self.own = torch.empty_like(view)  # own exact gradient (before encoding)
 +        self.msg = None  # own message (decoded), as sent
 +        self.exact = None  # exact sum across instances (diagnostic all-reduce)
++        self.psum = None  # two clocks, hold: sum of the instances' pure messages (noise estimate)
 +        self.entries: List["_Entry"] = []
 +
 +
 +class _Entry:
-+    def __init__(self, name, model_param, main_param, torch_optimizer, rec, offset, qkv, scheme, device, ef=False):
++    def __init__(self, name, model_param, main_param, torch_optimizer, rec, offset, qkv, scheme, device, ef=False,
++                 clock=None):
 +        self.name = name
 +        self.kind = kind_of(name)
 +        self.model_param = model_param
@@ -556,6 +726,13 @@ index 0000000..924e235
 +        self.mstar = torch.zeros(self.shape, dtype=torch.float32, device=device)  # shadow momentum
 +        # error feedback: this instance's residual (units of A), zero until the first coded exchange
 +        self.resid = torch.zeros(self.shape, dtype=torch.float32, device=device) if ef else None
++        # two clocks: bulk accumulated since the last send, D of the last send step, held bulk (hold)
++        self.acc = self.dsend = self.hold = None
++        if clock is not None:
++            self.acc = torch.zeros(self.shape, dtype=torch.float32, device=device)
++            self.dsend = torch.zeros(self.shape, dtype=torch.float32, device=device)
++            if clock[2] == "hold":
++                self.hold = torch.zeros(self.shape, dtype=torch.float32, device=device)
 +        self.c = 1.0
 +
 +    def slice(self, flat: torch.Tensor) -> torch.Tensor:
@@ -593,6 +770,17 @@ index 0000000..924e235
 +        self.gain_every = max(1, int(cfg.get("gain_every", 10)))
 +        self.ef = bool(cfg.get("ef", False))
 +        self.prev_st2 = None  # error feedback, B: both instances' steps^2 of the previous exchange
++        self.clock = cfg.get("clock")  # two clocks: (k, h, mode) or None
++        if self.clock is not None:
++            self.ck, self.hb, self.cmode = self.clock[0], CLOCK_HEAD_BINS[self.clock[1]], self.clock[2]
++        else:
++            self.ck, self.hb, self.cmode = 1, NB - 1, "burst"
++        self.acc_filled = False  # two clocks: acc holds bulk (a non-send step since the last send)
++        self.hold_left = 0  # hold: coded steps after this one in which the last send's bulk is still applied
++        self.n_dsend = 1  # the bulk bins' noise is scaled by k / n_dsend (1 until the first send: warm-up D)
++        self.dvar_send = None  # dither variance of the last send's D (parts x NB)
++        self.prev_send_st2 = None  # both instances' steps^2 of the last send
++        self.debug = None  # tests: a dict -> per entry name what the last exchange sent (_encode_clock)
 +        self.step = 0
 +        self.rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
 +        self.recs: Dict[tuple, _Rec] = {}
@@ -646,10 +834,17 @@ index 0000000..924e235
 +                continue
 +            rec.own.copy_(rec.view)
 +            if self.ready:
++                hold = rec.psum is not None
++                if hold:  # the other values; _encode_clock writes each Muon matrix's pure message (head [+ bulk])
++                    rec.msg.copy_(rec.own)
 +                with torch.no_grad():
 +                    for e in rec.entries:
 +                        self._encode(e)
-+                rec.msg.copy_(rec.view)
++                if hold:  # the views carry the held bulk; the noise estimate needs the pure messages' mean
++                    rec.psum.copy_(rec.msg)
++                    torch.distributed.all_reduce(rec.psum, op=reduce_op, group=self.inter_group)
++                else:
++                    rec.msg.copy_(rec.view)
 +                rec.exact.copy_(rec.own)
 +                torch.distributed.all_reduce(rec.exact, op=reduce_op, group=self.inter_group)
 +            else:
@@ -660,7 +855,14 @@ index 0000000..924e235
 +    def _own_scale(self) -> float:
 +        return float(self.num_instances) if self.reduce_sum else 1.0
 +
++    def _send(self) -> bool:
++        """This coded step sends the bulk (two clocks: (n_coded + 1) % k == 0; always without them)."""
++        return self.clock is None or (self.n_coded + 1) % self.ck == 0
++
 +    def _encode(self, e: _Entry) -> None:
++        if self.clock is not None:
++            self._encode_clock(e)
++            return
 +        scale = self._own_scale()
 +        A_full = e.slice(e.rec.own).float() * scale
 +        if e.resid is None:
@@ -688,6 +890,55 @@ index 0000000..924e235
 +        e.resid.copy_(X_full - sent.float() * scale)
 +        for p, Rp in zip(e.parts, split_parts(e.resid, e.qkv)):
 +            p.err[2] = s64(Rp)
++
++    def _encode_clock(self, e: _Entry) -> None:
++        """Two clocks (encode_two_clock per part): the view gets the message (burst) or head + held bulk / k
++        (hold, from the send step on for k steps); rec.msg the pure message (hold); eps = inp - pure message
++        as sent; acc += bulk (non-send) or 0 (send)."""
++        scale = self._own_scale()
++        send = self._send()
++        hold = self.cmode == "hold"
++        A_full = e.slice(e.rec.own).float() * scale
++        X_full = A_full + e.resid
++        use_acc = send and self.acc_filled
++        dtype = e.rec.view.dtype
++        outs = []
++        for p, Xp, Ap, Cp in zip(e.parts, split_parts(X_full, e.qkv), split_parts(A_full, e.qkv), split_parts(e.acc, e.qkv)):
++            T = p.transpose
++            Xw = wide(Xp, T).contiguous()
++            gen = make_gen(Xw.device, "xdc", self.step, e.name, p.idx, self.instance)
++            accw = wide(Cp, T).contiguous() if use_acc else None
++            outs.append(p.encode_clock(Xw, wide(Ap, T), self.alpha, gen, self.hb, send, accw, self.cmode, dtype))
++
++        def full(key):
++            return merge_parts([wide(o[key], p.transpose) for o, p in zip(outs, e.parts)], e.qkv, e.shape)
++
++        msg = full("msg")  # pure message as sent (head [+ bulk]), units of A
++        sent = e.slice(e.rec.view)
++        if hold:
++            if send:
++                e.hold.copy_(full("bulkm"))
++            view = full("head") if send else msg
++            if send or self.hold_left > 0:
++                view = view + e.hold / self.ck
++            sent.copy_(view / scale)
++            e.slice(e.rec.msg).copy_(msg / scale)
++            e.resid.copy_(full("inp") - msg)
++        else:
++            view = msg
++            sent.copy_(msg / scale)
++            e.resid.copy_(full("inp") - sent.float() * scale)
++        if send:
++            e.acc.zero_()
++        elif self.acc_filled:
++            e.acc.add_(full("bulk"))
++        else:
++            e.acc.copy_(full("bulk"))
++        for p, Rp, Cp in zip(e.parts, split_parts(e.resid, e.qkv), split_parts(e.acc, e.qkv)):
++            p.err[2] = s64(Rp)
++            p.err[3] = s64(Cp)
++        if self.debug is not None:
++            self.debug[e.name] = dict(msg=msg, view=view, A=A_full, send=send)
 +
 +    # ---------------- registration (first optimizer step) --------------------------------------
 +
@@ -735,7 +986,7 @@ index 0000000..924e235
 +                    e = _Entry(
 +                        names.get(model_param, f"param{len(entries)}"), model_param, main_param,
 +                        torch_opt, rec, off, _qkv_shapes(torch_opt, main_param), self.scheme, grad.device,
-+                        self.ef,
++                        self.ef, self.clock,
 +                    )
 +                    rec.entries.append(e)
 +                    entries.append(e)
@@ -744,6 +995,8 @@ index 0000000..924e235
 +        for r in self.recs.values():
 +            r.msg = r.own.clone()  # the warm-up step's message is the exact own gradient
 +            r.exact = torch.empty_like(r.view)
++            if self.clock is not None and self.cmode == "hold":
++                r.psum = torch.empty_like(r.view)
 +        self.entries = entries
 +        if entries:
 +            g = entries[0].group()
@@ -751,6 +1004,11 @@ index 0000000..924e235
 +            self.nesterov = bool(getattr(entries[0].opt, "nesterov", g.get("nesterov", True)))
 +        nbytes = sum(3 * r.view.numel() * r.view.element_size() for r in self.recs.values())
 +        nbytes += sum((12 if self.ef else 8) * e.numel + sum(p.persistent_bytes() for p in e.parts) for e in entries)
++        if self.clock is not None:  # acc, dsend (fp32); hold: held bulk (fp32) and the pure messages' sum (shard)
++            hold = self.cmode == "hold"
++            nbytes += sum((12 if hold else 8) * e.numel for e in entries)
++            if hold:
++                nbytes += sum(r.view.numel() * r.view.element_size() for r in self.recs.values())
 +        values = sum(e.numel for e in entries)
 +        stats = torch.tensor([nbytes, values, len(entries)], dtype=torch.float64, device="cuda")
 +        mx = stats.clone()
@@ -763,6 +1021,11 @@ index 0000000..924e235
 +            f"({sum(len(e.parts) for e in entries)} parts, {values / 1e6:.1f}M values), {skipped} skipped; "
 +            f"codec memory {nbytes / 2**30:.2f} GiB here, max over ranks {float(mx[0]) / 2**30:.2f} GiB"
 +        )
++        if self.clock is not None:
++            msg += (
++                f"; two clocks {self.ck}:{self.clock[1]}:{self.cmode}: head = rank bins 0-{self.hb} every coded step, "
++                f"bulk every {self.ck}-th coded step" + (" (held: 1/k per step)" if self.cmode == "hold" else "")
++            )
 +        if self.rank == 0:
 +            print(msg, flush=True)
 +        logger.info(msg)
@@ -779,6 +1042,7 @@ index 0000000..924e235
 +        if not self.coded:
 +            self.hook_events = []
 +        diag = self.coded and (self.n_coded % self.diag_every == 0)
++        send_all = self._send()  # two clocks: all bins coded this step
 +        mu = self.mu
 +        acc: Dict[str, List[float]] = {}
 +        dev = torch.device("cuda", torch.cuda.current_device())
@@ -818,7 +1082,7 @@ index 0000000..924e235
 +                Nhat = torch.lerp(gp, Mnew, mu) if self.nesterov else Mnew
 +                Nst = torch.lerp(gsp, Msnp, mu) if self.nesterov else Msnp
 +                Oh, Os = ns(Nhat), ns(Nst)
-+                r = torch.full((14,), float("nan"), dtype=torch.float64, device=dev)
++                r = torch.full((15,), float("nan"), dtype=torch.float64, device=dev)
 +                r[0] = s64(Sp - Gp)
 +                r[1] = s64(Gp)
 +                r[2] = p.s2 * s64(Oh - Os)
@@ -830,6 +1094,7 @@ index 0000000..924e235
 +                r[7] = p.err[0]
 +                r[8] = p.err[1]
 +                r[13] = p.err[2]
++                r[14] = p.err[3]
 +                if diag:
 +                    M1 = torch.lerp(Mp, gsp, 1 - mu)
 +                    O1 = ns(torch.lerp(gsp, M1, mu) if self.nesterov else M1)
@@ -844,8 +1109,8 @@ index 0000000..924e235
 +                    r[11] = p.s2 * dn / 2
 +                    p.bias_1.add_(Oh - O1)
 +                    r[12] = p.s2 * s64(p.bias_1)
-+                bits = p.bits(self.scheme)
-+                a = acc.setdefault(p.kind, [0.0] * 17)
++                bits = p.bits(self.scheme) if send_all else p.bits_clock(self.hb, False)
++                a = acc.setdefault(p.kind, [0.0] * 18)
 +                a[0] += 1
 +                a[1] += p.m * p.n
 +                a[2] += bits
@@ -889,28 +1154,83 @@ index 0000000..924e235
 +                self.prev_st2 = st2.clone()
 +            gain_step = (self.n_coded % self.gain_every) == 0
 +            scale = self._own_scale()
-+            pi = 0
-+            for e in self.entries:
-+                Mn = e.momentum()
-+                if Mn is None:
-+                    Mn = torch.zeros(e.shape, dtype=torch.float32, device=dev)
-+                D_full = e.slice(e.rec.msg).float() * scale - e.model_param.main_grad.float()  # A_hat - G_hat
-+                for p, Mp, gp, Dp in zip(e.parts, split_parts(Mn, e.qkv), split_parts(e.ghat, e.qkv), split_parts(D_full, e.qkv)):
-+                    T = p.transpose
-+                    gen = make_gen(dev, "gain", self.step, e.name, p.idx)
-+                    p.update_state(
-+                        wide(Mp, T), wide(gp, T), wide(Dp, T), dvar[pi], (1 - mu * mu) * e.c, mu,
-+                        self.nesterov, gen, gain_step or not self.ready,
-+                    )
-+                    pi += 1
++            if self.clock is not None:
++                self._state_two(dev, st2, dvar, gain_step or not self.ready)
++            else:
++                pi = 0
++                for e in self.entries:
++                    Mn = e.momentum()
++                    if Mn is None:
++                        Mn = torch.zeros(e.shape, dtype=torch.float32, device=dev)
++                    D_full = e.slice(e.rec.msg).float() * scale - e.model_param.main_grad.float()  # A_hat - G_hat
++                    for p, Mp, gp, Dp in zip(e.parts, split_parts(Mn, e.qkv), split_parts(e.ghat, e.qkv), split_parts(D_full, e.qkv)):
++                        T = p.transpose
++                        gen = make_gen(dev, "gain", self.step, e.name, p.idx)
++                        p.update_state(
++                            wide(Mp, T), wide(gp, T), wide(Dp, T), dvar[pi], (1 - mu * mu) * e.c, mu,
++                            self.nesterov, gen, gain_step or not self.ready,
++                        )
++                        pi += 1
 +            if check:
 +                bases = [t for e in self.entries for p in e.parts for t in (p.basis.U, p.basis.hh)]
 +                self.basis_mismatch = self._mismatch(int_checksum(bases, dev) if bases else torch.zeros((), dtype=torch.int64, device=dev))
++        if self.coded and self.clock is not None:  # two clocks, after this step (before n_coded moves on)
++            send = self._send()
++            if send:
++                self.hold_left = self.ck
++            self.hold_left = max(self.hold_left - 1, 0)
++            self.acc_filled = not send
 +        if self.coded:
 +            self.n_coded += 1
 +        self.ready = True
 +        torch.cuda.synchronize()
 +        self.t_opt += time.perf_counter() - t0
++
++    def _state_two(self, dev, st2, dvar, measure: bool) -> None:
++        """Two clocks: shared state after the step (twoclock.update_two per part). D = own pure message - mean of
++        both (hold: from the extra all-reduce; else the decoded sum). Head bins' noise from D (dither variance
++        dvar as B + EF), bulk bins' from the last send's D (dvar_send) times k / n_dsend. A send step: dvar_send
++        = (its steps^2 + the previous send's) / 48, n_dsend = k, all bins from D, which becomes dsend; the
++        warm-up step likewise with no dither and n_dsend = 1."""
++        mu, scale = self.mu, self._own_scale()
++        hbm = torch.arange(NB, device=dev) <= self.hb
++        if not self.ready:  # warm-up (exact)
++            send = True
++            self.n_dsend, self.dvar_send = 1, torch.zeros_like(st2)
++            dv = dvar
++        elif self._send():
++            send = True
++            dvs = st2 / 48.0
++            if self.prev_send_st2 is not None:
++                dvs = dvs + self.prev_send_st2 / 48.0
++            self.prev_send_st2 = st2.clone()
++            self.n_dsend, self.dvar_send = self.ck, dvs
++            dv = torch.where(hbm, dvar, dvs)
++        else:
++            send = False
++            dv = dvar
++        fac = self.ck / self.n_dsend
++        pi = 0
++        for e in self.entries:
++            Mn = e.momentum()
++            if Mn is None:
++                Mn = torch.zeros(e.shape, dtype=torch.float32, device=dev)
++            if e.rec.psum is not None and self.ready:  # hold: mean of the pure messages, not of the applied views
++                mean = e.slice(e.rec.psum).float()
++            else:
++                mean = e.model_param.main_grad.float()
++            D_full = e.slice(e.rec.msg).float() * scale - mean
++            for p, Mp, gp, Dp, Sp in zip(e.parts, split_parts(Mn, e.qkv), split_parts(e.ghat, e.qkv),
++                                         split_parts(D_full, e.qkv), split_parts(e.dsend, e.qkv)):
++                T = p.transpose
++                gen = make_gen(dev, "gain", self.step, e.name, p.idx)
++                p.update_state_two(
++                    wide(Mp, T), wide(gp, T), wide(Dp, T), dv[pi], None if send else wide(Sp, T), self.dvar_send[pi],
++                    fac, hbm, (1 - mu * mu) * e.c, mu, self.nesterov, gen, measure,
++                )
++                pi += 1
++            if send:
++                e.dsend.copy_(D_full)
 +
 +    def _mismatch(self, checksum: torch.Tensor) -> float:
 +        if not torch.distributed.is_initialized():
@@ -931,18 +1251,19 @@ index 0000000..924e235
 +        nan = float("nan")
 +        T = self.n_coded + 1
 +        n1 = self.n_coded // self.diag_every + 1
++        send = self._send()
 +        for kind, a in sorted(acc.items()):
 +            parts, values, bits = a[0], a[1], a[2]
 +            eG2, G2, eO2, O2, dM2, M2, bS2, eA2, A2, eO1, O1, dn2, b1, eps2 = a[3:17]
 +            self.rows.append([
 +                self.step, self.instance, kind, int(parts), int(values), bits, eA2, A2, eG2, G2,
 +                eO2, O2, dM2, M2, bS2, T, eO1 if diag else nan, O1 if diag else nan, dn2 if diag else nan,
-+                b1 if diag else nan, n1 if diag else nan, nan, nan, sec_hook, nan, eps2,
++                b1 if diag else nan, n1 if diag else nan, nan, nan, sec_hook, nan, eps2, a[17], 1.0 if send else 0.0,
 +            ])
 +        # totals over the instance's ranks: one line per step from rank 0
 +        keys = ("values", "bits", "eA2", "A2", "eG2", "G2", "eO2", "O2", "dM2", "M2", "bS2", "eO1_2", "O1_2", "dn2", "b1_2",
-+                "eps2")
-+        idx = [1, 2, 10, 11, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16]
++                "eps2", "acc2")
++        idx = [1, 2, 10, 11, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16, 17]
 +        tot = torch.zeros(len(keys) + 2, dtype=torch.float64, device="cuda")
 +        for a in acc.values():
 +            for j, i in enumerate(idx):
@@ -966,6 +1287,8 @@ index 0000000..924e235
 +            )
 +            if self.ef:
 +                line += f", |eps|/|A| {rel('eps2', 'A2'):.4f}"
++            if self.clock is not None:
++                line += f", send {int(send)}, |acc|/|A| {rel('acc2', 'A2'):.4f}"
 +            if diag:
 +                line += (
 +                    f", e_O(1-step) {rel('eO1_2', 'O1_2'):.4f}, d_noise {rel('dn2', 'O1_2'):.4f}, "
@@ -1013,15 +1336,19 @@ index 0000000..924e235
 +
 +
 +def configure(scheme: str, alpha: float, out_dir: Optional[str] = None, diag_every: int = 5, gain_every: int = 10,
-+              ef: bool = False) -> None:
-+    """Switch the emulated codec on for this process (before training starts)."""
++              ef: bool = False, clock=None) -> None:
++    """Switch the emulated codec on for this process (before training starts). clock: two clocks 'k:h:mode'
++    (k >= 1, h 1 or 5, mode burst or hold; scheme B with error feedback only); None or '' = off."""
 +    global _cfg, _codec
 +    if scheme not in ("B", "E"):
 +        raise ValueError(f"xdc_codec: scheme must be B or E, got {scheme!r}")
 +    if not alpha > 0:
 +        raise ValueError(f"xdc_codec: alpha must be > 0, got {alpha}")
++    ck = parse_clock(clock)
++    if ck is not None and (scheme != "B" or not ef):
++        raise ValueError(f"xdc_codec: the two clocks ({clock!r}) need scheme B and error feedback")
 +    _cfg = dict(scheme=scheme, alpha=float(alpha), out_dir=out_dir, diag_every=diag_every, gain_every=gain_every,
-+                ef=bool(ef))
++                ef=bool(ef), clock=ck)
 +    _codec = _Codec(_cfg)
 +
 +

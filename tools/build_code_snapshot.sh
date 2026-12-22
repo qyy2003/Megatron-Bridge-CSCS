@@ -42,22 +42,25 @@ mkdir -p "$CODE_ROOT"
         set -e
         export GIT_CEILING_DIRECTORIES=$CODE_ROOT
         TMP=$SNAP.tmp.${SLURM_JOB_ID:-$(hostname -s)-$$}
-        rm -rf "$TMP"
-        mkdir -p "$TMP/3rdparty/Megatron-LM"
+        rm -rf "$TMP" || exit 1
+        mkdir -p "$TMP/3rdparty/Megatron-LM" || exit 1
         # Seconds normally, up to ~20 min when iopsstor metadata is slow (job 3706233); a stall
         # (job 3706202) must not eat the whole job.
-        timeout 1800 git -C "$WORKDIR/Megatron-Bridge" archive "$MBRIDGE_COMMIT" | timeout 1800 tar -x -C "$TMP"
+        # "set -e" has no effect here: this subshell is the left side of "||" below, where bash ignores errexit.
+        # Every step therefore exits explicitly; otherwise a timed-out extraction would go on and publish an
+        # incomplete tree under the content-addressed name (seen 2026-12-22, iopsstor stalls).
+        timeout 1800 git -C "$WORKDIR/Megatron-Bridge" archive "$MBRIDGE_COMMIT" | timeout 1800 tar -x -C "$TMP" || exit 1
         timeout 1800 git -C "$WORKDIR/Megatron-Bridge/3rdparty/Megatron-LM" archive "$MLM_COMMIT" \
-            | timeout 1800 tar -x -C "$TMP/3rdparty/Megatron-LM"
+            | timeout 1800 tar -x -C "$TMP/3rdparty/Megatron-LM" || exit 1
         for target in megatron-bridge:. megatron-lm:3rdparty/Megatron-LM; do
             for p in $(patch_files "${target%%:*}"); do
                 echo "  apply ${p#"$SRC"/patches/}"
-                (cd "$TMP/${target#*:}" && git apply --whitespace=nowarn "$p")
+                (cd "$TMP/${target#*:}" && git apply --whitespace=nowarn "$p") || exit 1
             done
         done
-        touch "$TMP/.src_ready"
-        rm -rf "$SNAP"   # a leftover without .src_ready is an aborted attempt
-        mv "$TMP" "$SNAP"
+        touch "$TMP/.src_ready" || exit 1
+        rm -rf "$SNAP" || exit 1   # a leftover without .src_ready is an aborted attempt
+        mv "$TMP" "$SNAP" || exit 1
     fi
 ) 9>"$CODE_ROOT/.lock" || { echo "ERROR: could not build the code snapshot"; exit 1; }
 echo "SNAP=$SNAP"

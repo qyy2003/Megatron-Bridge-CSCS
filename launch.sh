@@ -207,6 +207,12 @@
 #                       (B: gain measurement). XDC_CODEC_EF [0] 1 = error feedback: each datacenter adds its
 #                       residual (what it did not send) to the next step's gradient before encoding.
 #                       Run name "-xdc<scheme><alpha>[ef]"
+#                       XDC_CODEC_CLOCK [] <k>:<h>:<mode> (needs XDC_CODEC=B:* and XDC_CODEC_EF=1): two clocks
+#                       (analysis/2026-12-22-codec-two-clock). The head (rank bins 0-1 for h=1, 0-3 for h=5)
+#                       is sent every coded step, the bulk only every k-th coded step (accumulated in between,
+#                       per datacenter); mode burst applies a bulk when it arrives, hold applies 1/k of it in
+#                       the send step and the k-1 steps after it. k=1 burst = plain B+EF. Run name tag
+#                       "-ck<k>h<h><b|h>" after the ef tag
 #   SAVE_STEPS []       comma-separated iterations: checkpoint exactly there and nowhere else (pretrain.py
 #                       --save-steps; overrides SAVE_INTERVAL at run time). Add EXTRA checkpoint.most_recent_k=-1
 #                       or the recipe's most_recent_k (3) deletes the older ones
@@ -335,6 +341,13 @@ XDC_CODEC=${XDC_CODEC:-}; XDC_CODEC_DIAG_EVERY=${XDC_CODEC_DIAG_EVERY:-5}; XDC_C
 XDC_CODEC_EF=${XDC_CODEC_EF:-0}
 [[ $XDC_CODEC_EF =~ ^[01]$ ]] || { echo "XDC_CODEC_EF must be 0 or 1"; exit 1; }
 [ "$XDC_CODEC_EF" = 0 ] || [ -n "$XDC_CODEC" ] || { echo "XDC_CODEC_EF=1 needs XDC_CODEC"; exit 1; }
+XDC_CODEC_CLOCK=${XDC_CODEC_CLOCK:-}
+if [ -n "$XDC_CODEC_CLOCK" ]; then
+    [[ $XDC_CODEC_CLOCK =~ ^[1-9][0-9]*:(1|5):(burst|hold)$ ]] \
+        || { echo "XDC_CODEC_CLOCK must be <k>:<h>:<mode> (k >= 1, h 1 or 5, mode burst or hold), got '$XDC_CODEC_CLOCK'"; exit 1; }
+    { [[ $XDC_CODEC == B:* ]] && [ "$XDC_CODEC_EF" = 1 ]; } \
+        || { echo "XDC_CODEC_CLOCK needs XDC_CODEC=B:<alpha> and XDC_CODEC_EF=1"; exit 1; }
+fi
 if [ -n "$XDC_CODEC" ]; then
     [[ $XDC_CODEC =~ ^[BE]:[0-9]*\.?[0-9]+$ ]] || { echo "XDC_CODEC must be B:<alpha> or E:<alpha>, got '$XDC_CODEC'"; exit 1; }
     { [ "$OPTIMIZER" = muon-zero1 ] && (( GLOBAL_DP == 2 )); } || { echo "XDC_CODEC needs OPTIMIZER=muon-zero1 and GLOBAL_DP=2"; exit 1; }
@@ -673,6 +686,9 @@ fi
 if [ "$GRADSTAT_FULL" = 1 ]; then OPT_TAG+="-gradstat"; fi
 if [ "$GRADSTAT_NORMS" = 1 ]; then OPT_TAG+="-gnorms"; fi
 if [ -n "$XDC_CODEC" ]; then OPT_TAG+="-xdc${XDC_CODEC/:/}"; [ "$XDC_CODEC_EF" = 1 ] && OPT_TAG+="ef"; fi
+if [ -n "$XDC_CODEC_CLOCK" ]; then   # -ck<k>h<h><b|h>
+    IFS=: read -r XDC_CK XDC_CH XDC_CM <<< "$XDC_CODEC_CLOCK"; OPT_TAG+="-ck${XDC_CK}h${XDC_CH}${XDC_CM:0:1}"
+fi
 PTAG=""   # optional patch sets in the run name, except those the OPTIMIZER implies
 for set in ${PATCHES//,/ }; do
     [[ " $IMPLIED_SETS " == *" $set "* ]] && continue
@@ -774,6 +790,7 @@ if [ -n "$XDC_CODEC" ]; then
     TRAIN_ARGS+=(--xdc-codec "$XDC_CODEC" --xdc-codec-dir "$RUN_DIR/logs/xdc_codec"
                  --xdc-codec-diag-every "$XDC_CODEC_DIAG_EVERY" --xdc-codec-gain-every "$XDC_CODEC_GAIN_EVERY")
     [ "$XDC_CODEC_EF" = 1 ] && TRAIN_ARGS+=(--xdc-codec-ef)
+    [ -n "$XDC_CODEC_CLOCK" ] && TRAIN_ARGS+=(--xdc-codec-clock "$XDC_CODEC_CLOCK")
 fi
 
 if [ "${DRYRUN:-0}" = 1 ]; then
