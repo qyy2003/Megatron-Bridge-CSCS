@@ -13,7 +13,7 @@ Stage-2 table (from the repository root):
       $L-gdp2-max1000-ppmon-5566130.log \\
       B1.4ef_ref=$R-xdcB1.4ef-gdp2-max1000-ppmon-from500-rerun:$L-xdcB1.4ef-gdp2-max1000-ppmon-from500-rerun-5598743.log \\
       I1=$R-xdcE1.89ef-gdp2-max1000-ppmon-from500:$L-xdcE1.89ef-gdp2-max1000-ppmon-from500-5690625.log \\
-      I3=$R-xdcB1.4ef-ck2h1h-gdp2-max1000-ppmon-from500:$L-xdcB1.4ef-ck2h1h-gdp2-max1000-ppmon-from500-5690624.log
+      I3=$R-xdcB1.4ef-ck2h5h-gdp2-max1000-ppmon-from500:$L-xdcB1.4ef-ck2h5h-gdp2-max1000-ppmon-from500-5690936.log
 
 Outputs (default DIR = data/inloop next to this scripts/ folder):
 - DIR/inloop_gap.csv, DIR/gap_blocks.md: `inloop_gap.py` of 2026-12-09 (subprocess, unchanged; stdout = gap_blocks.md).

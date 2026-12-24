@@ -7,6 +7,23 @@ entrywise quantizer (A1), and with a peel that keeps B only for the head and cod
 every k-th step only, as an accumulated sum, while the head stays on every step (T)? And what does the slow clock cost
 by itself, without any quantization of the bulk (Tx)?
 
+**Answer (2026-12-24, in-loop, 0.8B, steps 501 → 1000; details in "Full runs (501 → 1000)").**
+
+1. **B needs its basis.** A uniform entrywise quantizer with error feedback at B's rate (1.42 bits) ends 8.7 × further
+   from the control than B:1.4 + EF (paired train gap 901–1000 +0.0199 against +0.0023; validation +0.0203 against
+   +0.0039), and its gap is still rising at step 1000 (+0.0033 per 100 steps). The peel (A2) was not run in-loop: in the replay it needs
+   0.19–0.33 bits more than B for the same error.
+2. **The bulk can run on a slower clock, but only one step slower and only with a 5% head.** B:1.4 + EF with the top
+   5% of the spectrum sent every step and the rest every second step costs 0.77 bits (54% of B's) and passes: gap
+   +0.0040, slope +0.0005 per 100 steps, validation +0.0046. Against B:1.4 + EF that is +0.0017 in the gap and
+   +0.0007 in validation. One run; the margins are about 1.5–2 run-to-run scatters.
+3. **A 1% head fails at k = 2 and k = 4, and k = 4 and k = 8 fail with a 5% head too.** This is from 15-step paired
+   runs only (mean gap over 14 steps: +0.02 at k = 2 with 1%; +0.12 / +0.025 at k = 4 with 1% / 5%; +0.04 at k = 8
+   with 5%; all still growing or not decaying).
+4. **The replay bench and the e_O²·f loss model did not predict 2 or 3.** They are open loop. A 15-step paired run
+   on the debug partition (0.28 node-h) shows the two-clock failures, because they appear at once. It does not show
+   a loss that builds up slowly: uniform + EF was 0.009 below the control after 15 steps and 0.020 above it at 1000.
+
 Stage 1 = this replay bench. Stage 0 (inputs present) was done by the lead (WORKLOG section 31).
 
 ## Design (`scripts/twoclock.py`, summary `scripts/summarize_twoclock.py`)
@@ -314,10 +331,78 @@ k ≥ 4 the evidence is the 15-step smokes only.
 
 ### Full runs (501 → 1000)
 
-Pending: I1 = 5690625 (`E:1.89` + EF), I3 = 5690936 (`B:1.4` + EF + `2:5:hold`), both waiting in the normal queue.
-The table and the verdicts come from `scripts/inloop_table.py`, which reproduces every documented number of the
-reference run (1.417 bits, +0.0023 ± 0.0002, slope +0.0011 ± 0.0002, validation 2.4350, shadow e_O 0.571, f 2.51,
-e_O²·f 0.82):
+Both runs waited 44–45 h in the normal queue, started together on 2026-12-24 at 04:56 and COMPLETED: I1 = 5690625
+(`E:1.89` + EF, 1:16:47), I3 = 5690936 (`B:1.4` + EF + `2:5:hold`, 1:31:33); 2 nodes each, 5.61 node-h together.
+
+| run | bits/value | paired train gap 901–1000 | slope 801–1000 per 100 steps | validation at 1000 (Δ to control 2.4311) | shadow e_O | f | e_O²·f |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| B:1.4 + EF (reference, 5598743) | 1.417 | +0.0023 ± 0.0002 | +0.0011 ± 0.0002 | 2.4350 (+0.0039) | 0.571 | 2.51 | 0.82 |
+| **I1** `E:1.89` + EF (5690625) | 1.422 | **+0.0199 ± 0.0002** | +0.0033 ± 0.0002 | 2.4515 (+0.0203) | 0.870 | 8.54 | 6.46 |
+| **I3** B:1.4 + EF + `2:5:hold` (5690936) | **0.772** | **+0.0040 ± 0.0001** | +0.0005 ± 0.0002 | 2.4357 (+0.0046) | 0.687 | 0.50 | 0.24 |
+
+(Bits: total bits over total values of all coded steps 502–1000; over 901–1000 they are 1.412 / 1.424 / 0.770. Gap
+and slope: per-step train lm loss minus the control's on the same batch, ± Newey-West s.e. with lag 10. Shadow e_O:
+rms over the steps. f = |Σ dO|² / Σ|dO|² over the 499 coded steps.)
+
+**Checks, all three runs.** The loss at step 501 equals the control's exactly (gap 0). `mom_mismatch` is 0 in every
+row that carries it, and `basis_mismatch` is 0 for the two B runs. 499 coded steps (502–1000), 500 logged steps, no
+traceback, no skipped or nan iteration. I recomputed the gaps, their s.e. and the shadow errors from
+`data/inloop/inloop_gap.csv` and `<label>/inloop_steps.csv` with separate code and get the same numbers.
+
+Paired gap per 50 steps (`data/inloop/gap_blocks.md`):
+
+| steps | B:1.4 + EF | I1 | I3 |
+|---|---:|---:|---:|
+| 501–550 | −0.0066 | −0.0126 | −0.0014 |
+| 551–600 | −0.0071 | −0.0094 | −0.0011 |
+| 601–650 | −0.0048 | −0.0019 | −0.0001 |
+| 651–700 | −0.0028 | +0.0044 | +0.0007 |
+| 701–750 | −0.0010 | +0.0096 | +0.0024 |
+| 751–800 | −0.0003 | +0.0132 | +0.0029 |
+| 801–850 | +0.0007 | +0.0154 | +0.0032 |
+| 851–900 | +0.0015 | +0.0174 | +0.0035 |
+| 901–950 | +0.0021 | +0.0193 | +0.0040 |
+| 951–1000 | +0.0025 | +0.0204 | +0.0041 |
+
+**Verdict I1: yes, B needs its basis. Uniform + EF is 8.7 × worse than B:1.4 + EF at equal bits.**
+
+- At 1.422 against 1.417 bits the gap over 901–1000 is +0.0199 against +0.0023. The paired difference I1 − B is
+  +0.0176 ± 0.0002. Validation says the same: +0.0203 against +0.0039.
+- The difference is still growing: I1's slope is +0.0033 per 100 steps, three times B's, so +0.0176 is the value at
+  step 1000, not a final one.
+- The update error is 1.52 × B's (shadow e_O 0.870 against 0.571); the replay had said 1.55–1.72 ×. So the replay
+  had the error right here.
+- What the replay did not have is f: 8.5 against 2.5. With B, error feedback makes the error cancel over steps; with
+  the uniform quantizer at this step size much less of it cancels. I have not looked into why.
+- The early dip (I1 below the control until about step 650, down to −0.013) is deeper than B's. The dip itself is
+  unexplained since 2026-12-09, and it is why the 15-step smoke (−0.009) said nothing about the end.
+
+**Verdict I3: PASS. Two clocks with a 5% head and k = 2 hold the loss at 0.77 bits, 54% of B's rate.**
+
+- Gap 901–1000 +0.0040 (limit +0.005), slope 801–1000 +0.0005 per 100 steps (limit +0.001), 0.772 bits (limit 0.8).
+- Against B:1.4 + EF it costs +0.0017 ± 0.0001 in the train gap over 901–1000 (+0.0022 over 801–900) and +0.0007
+  in validation, for 0.645 bits per value less. The gap rises more slowly than B's at the end (+0.0005 against
+  +0.0011 per 100 steps).
+- Rate per phase: 1.458 bits on send steps, 0.089 bits on head-only steps; 249 of the 499 coded steps are sends.
+- Error per phase: shadow e_O 0.527 on send steps and 0.816 on head-only steps (one-step error 0.70 and 0.84).
+- The loss barely follows the clock: over 801–1000 the gap is +0.0035 at the steps after a send and +0.0039 at the
+  steps after a head-only update. With the 1% head the smoke showed +0.03 to +0.05 after head-only updates.
+- **How firm.** This is one run of 500 steps. The margin to the gap limit is 0.001, and the 2026-12-09 rerun of the
+  reference put the run-to-run scatter of such a gap at 0.0006–0.0007 per run. So "passes" and "costs about 0.002
+  against B" are each about 1.5–2 such scatters wide, not more. The gap also still rises slowly at step 1000.
+- For the 1% head and for k ≥ 4 the evidence stays the 15-step smokes above; none of them had a full run.
+
+**The loss model does not order the three runs.** With g = 0.0025 · e_O²·f + 0.0039 · e_O,1² (the 2026-12-09 fit;
+one-step error e_O,1 = 0.707 / 1.092 / 0.775), the model gives +0.0040 / +0.0208 / +0.0029 against measured
++0.0023 / +0.0199 / +0.0040. It gets I1 (the model is for the saturated level, and I1 is still rising). It puts I3
+below B, and I3 is above B. I3's e_O²·f is 0.24, 3.5 × below B's, because its f is 0.50: that low f is the clock's
+period in the error, as in the smokes, and it does not buy a lower loss.
+
+**Unexplained, as they are.** (1) Why uniform + EF has f = 8.5. (2) Why a 5% head is enough at k = 2 and a 1% head
+is not; the reading in the smoke section is a hypothesis. (3) The early dip, deeper for I1 and almost absent for I3.
+
+The table and the verdicts come from `scripts/inloop_table.py` (output `data/inloop/inloop_table.md`), which also
+reproduces every documented number of the reference run:
 
     cd /iopsstor/scratch/cscs/yqin/Megatron-Bridge-CSCS
     R=/capstor/scratch/cscs/yqin/mbcscs/runs/train-q35-0.8b-gbs512to2560-sl4096-muon-zero1-spec-adapt0x1
@@ -326,6 +411,11 @@ e_O²·f 0.82):
       B1.4ef_ref=$R-xdcB1.4ef-gdp2-max1000-ppmon-from500-rerun:$L-xdcB1.4ef-gdp2-max1000-ppmon-from500-rerun-5598743.log \
       I1=$R-xdcE1.89ef-gdp2-max1000-ppmon-from500:$L-xdcE1.89ef-gdp2-max1000-ppmon-from500-5690625.log \
       I3=$R-xdcB1.4ef-ck2h5h-gdp2-max1000-ppmon-from500:$L-xdcB1.4ef-ck2h5h-gdp2-max1000-ppmon-from500-5690936.log
+
+### Cost
+
+14.52 node-h in all by `sacct` (brief: 18 node-h worst case; cap 100): replay bench and unit test 3.90, 15-step
+in-loop smokes 5.01 (of which 3.0 lost to the storage incident below), the two full runs 5.61.
 
 ### Storage incident
 
