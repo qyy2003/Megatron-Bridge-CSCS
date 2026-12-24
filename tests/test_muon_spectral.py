@@ -6,6 +6,8 @@ SpectralStepAdapter in emerging_optimizers.py), 1 GPU.
 The measurement stagger (2026-12-08) is checked against tests/muon_spectral_adapter_v1.py, a copy of the
 adapter before it. Mode "bl" (BoundaryLayerAdapter) is in its own set since 2026-12-10, with its tests (the former
 section (f)) in tests/test_muon_boundary_layer.py; this file runs on muon-spectral without that set.
+Section (g): mode nesthead (MUON_SPECTRAL=nesthead:<frac>, 2026-12-24, analysis/2026-12-22-wan-link-model/
+BRIEF_split_tests.md S3): nesterov_head_input and TensorParallelMuon(spectral_nesthead=<frac>).
 """
 import math
 import os
@@ -464,6 +466,147 @@ check("zero gradient -> zero update", float(z.abs().max()) == 0.0)
 b = spectral_update(torch.randn(256, 128, device=dev, dtype=torch.bfloat16), "power", 0.5)
 check("bf16 input -> bf16 output, finite", b.dtype == torch.bfloat16 and bool(torch.isfinite(b).all()))
 
+# ---------------------------------------------------------------------------------------------
+# (g) nesthead (MUON_SPECTRAL=nesthead:<frac>, config muon_spectral_nesthead with mode ns; 2026-12-24): Newton-Schulz
+# of N' = buf + (1 - mu)[(g - buf) - P_bulk(g - buf)], P_bulk(X) = (I - U_h U_h^T) X (I - V_h V_h^T), U_h, V_h = the
+# top h = ceil(frac min(m, n)) singular directions of the momentum buf (after this step's lerp), per Muon part
+# ---------------------------------------------------------------------------------------------
+from megatron.core.optimizer.emerging_optimizers import nesterov_head_input
+
+
+def bulk_check(tag, out, nest, buf, h, g=None, mu=None):
+    """out against nest (plain Muon's input) and buf in buf's full singular basis (fp64 SVD): equal to nest except
+    in the bulk block (coefficients with both indices >= h), equal to buf there; with g and mu also against the
+    brief's formula with the SVD's projectors."""
+    m, n = buf.shape
+    U, _, Vh = torch.linalg.svd(buf.double(), full_matrices=True)
+    co, cn, cb = (U.T @ x.double() @ Vh.T for x in (out, nest, buf))
+    bulk = torch.zeros(m, n, dtype=torch.bool, device=buf.device)
+    bulk[h:, h:] = True
+    scale = float(cn.abs().max())
+    outside = float((co - cn)[~bulk].abs().max()) / scale
+    inside = float((co - cb)[bulk].abs().max()) / scale
+    change = float((co - cn)[bulk].norm() / cn.norm())
+    check(f"{tag}: = plain Muon's input outside the bulk block of buf's basis", outside < 1e-6, f"(max rel {outside:.1e})")
+    check(f"{tag}: = buf inside the bulk block", inside < 1e-6, f"(max rel {inside:.1e})")
+    check(f"{tag}: differs from plain Muon's input in the bulk block", change > 1e-3, f"(|change| / |N| {change:.2e})")
+    if g is not None:
+        Uh, Vt = U[:, :h], Vh[:h].T
+        d = (1 - mu) * (g.double() - buf.double())
+        y = d - Uh @ (Uh.T @ d)
+        ref = buf.double() + d - (y - (y @ Vt) @ Vt.T)
+        err = float((out.double() - ref).abs().max() / ref.abs().max())
+        check(f"{tag}: = buf + (1 - mu)[(g - buf) - P_bulk(g - buf)] (SVD projectors)", err < 1e-6, f"(max rel {err:.1e})")
+
+
+torch.manual_seed(11)
+MU = 0.95
+for m, n in ((512, 256), (256, 512), (300, 300), (96, 64)):
+    k = min(m, n)
+    old = torch.randn(m, 8, device=dev) @ torch.randn(8, n, device=dev) * 3 + 0.3 * torch.randn(m, n, device=dev)
+    g = torch.randn(m, n, device=dev)
+    buf = old.lerp(g, 1 - MU)  # the momentum after this step's lerp
+    nest = g.lerp(buf, MU)  # Muon's Nesterov input, as OrthogonalizedOptimizer.step forms it
+    buf0 = buf.clone()
+    tag = f"nesthead {m}x{n}"
+    check(f"{tag} frac 1: returns the Nesterov input itself", nesterov_head_input(nest, buf, 1.0) is nest)
+    check(f"{tag} frac 0: returns the momentum itself (= nesterov=False)", nesterov_head_input(nest, buf, 0.0) is buf)
+    for frac in (0.05, 0.3):
+        h = math.ceil(frac * k)
+        out = nesterov_head_input(nest, buf, frac)
+        check(f"{tag} frac {frac}: dtype and shape kept", out.dtype == nest.dtype and out.shape == nest.shape)
+        bulk_check(f"{tag} frac {frac} (h={h})", out, nest, buf, h, g, MU)
+    check(f"{tag}: momentum not modified", torch.equal(buf, buf0))
+
+QKV_SHAPES = [64, 16, 16]
+
+
+def nest_run(steps, record=False, **kw):
+    """muon_run's three matrices (the 192x128 one fused QKV, 2 groups x (64 q + 16 k + 16 v) rows) and gradients;
+    with record also the inputs Newton-Schulz got on the last step (5 parts: 96x64, 64x160, Q, K, V)."""
+    torch.manual_seed(5)
+    ps = [torch.nn.Parameter(torch.randn(96, 64, device=dev)), torch.nn.Parameter(torch.randn(64, 160, device=dev)),
+          torch.nn.Parameter(torch.randn(192, 128, device=dev))]
+    ps[2].is_qkv = True
+    opt = TensorParallelMuon(ps, lr=0.01, split_qkv=True, is_qkv_fn=lambda p: getattr(p, "is_qkv", False),
+                             qkv_split_shapes=QKV_SHAPES, **kw)
+    seen = []
+    if record:
+        fn = opt.scaled_orthogonalize_fn
+
+        def rec(grad, *a, **k):
+            seen.append(grad.detach().clone())
+            return fn(grad, *a, **k)
+
+        opt.scaled_orthogonalize_fn = rec
+    gen = torch.Generator(device=dev).manual_seed(6)
+    for _ in range(steps):
+        seen.clear()
+        for p in ps:
+            p.grad = torch.randn(p.shape, device=dev, generator=gen)
+        opt.step()
+    return ps, opt, seen
+
+
+def parts_of(p, x):
+    """x (a tensor of p's shape) split into Muon's separately orthogonalized parts, as orthogonalize splits it."""
+    if not getattr(p, "is_qkv", False):
+        return [x]
+    groups = x.shape[0] // sum(QKV_SHAPES)
+    return [t.reshape(-1, x.shape[-1]) for t in torch.split(x.view(groups, sum(QKV_SHAPES), -1), QKV_SHAPES, dim=1)]
+
+
+def momenta(opt, ps):
+    return [opt.state[p]["momentum_buffer"] for p in ps]
+
+
+ns_ps, ns_opt, _ = nest_run(7)
+one_ps, one_opt, _ = nest_run(7, spectral_nesthead=1.0)
+check("nesthead, TensorParallelMuon frac 1: weights bit-identical to mode ns after 7 steps (QKV split)",
+      all(torch.equal(a, b) for a, b in zip(ns_ps, one_ps)),
+      f"(max diff {max(float((a - b).abs().max()) for a, b in zip(ns_ps, one_ps)):.1e})")
+off_ps, off_opt, _ = nest_run(7, nesterov=False)
+zero_ps, zero_opt, _ = nest_run(7, spectral_nesthead=0.0)
+check("nesthead, TensorParallelMuon frac 0: weights bit-identical to nesterov=False after 7 steps (QKV split)",
+      all(torch.equal(a, b) for a, b in zip(off_ps, zero_ps)),
+      f"(max diff {max(float((a - b).abs().max()) for a, b in zip(off_ps, zero_ps)):.1e})")
+check("nesthead frac 0 / 1: momenta bit-identical to nesterov=False / mode ns",
+      all(torch.equal(a, b) for a, b in zip(momenta(off_opt, off_ps), momenta(zero_opt, zero_ps)))
+      and all(torch.equal(a, b) for a, b in zip(momenta(ns_opt, ns_ps), momenta(one_opt, one_ps))))
+for frac in (0.05, 0.25):
+    for steps in (1, 3):
+        pl_ps, pl_opt, pl_in = nest_run(steps, record=True)
+        nh_ps, nh_opt, nh_in = nest_run(steps, record=True, spectral_nesthead=frac)
+        check(f"nesthead {frac}, TensorParallelMuon after {steps} step(s): momenta bit-identical to plain Muon",
+              all(torch.equal(a, b) for a, b in zip(momenta(pl_opt, pl_ps), momenta(nh_opt, nh_ps))))
+        bufs = [b for p in nh_ps for b in parts_of(p, nh_opt.state[p]["momentum_buffer"])]
+        check(f"nesthead {frac} after {steps} step(s): 5 parts went to Newton-Schulz", len(pl_in) == len(nh_in) == len(bufs) == 5,
+              f"({len(pl_in)}, {len(nh_in)}, {len(bufs)})")
+        for j, (nest_j, out_j, buf_j) in enumerate(zip(pl_in, nh_in, bufs)):
+            bulk_check(f"nesthead {frac} TensorParallelMuon step {steps}, part {j} {tuple(buf_j.shape)}", out_j, nest_j, buf_j,
+                       math.ceil(frac * min(buf_j.shape)))
+        check(f"nesthead {frac} after {steps} step(s): weights differ from plain Muon",
+              any(not torch.equal(a, b) for a, b in zip(pl_ps, nh_ps)))
+for name, kw in (("with mode damp", dict(spectral_mode="damp", spectral_param=0.1, spectral_nesthead=0.05)),
+                 ("with nesterov=False", dict(nesterov=False, spectral_nesthead=0.05)),
+                 ("frac 1.5", dict(spectral_nesthead=1.5))):
+    try:
+        TensorParallelMuon([torch.nn.Parameter(torch.randn(8, 8, device=dev))], **kw)
+        check(f"nesthead: {name} refused", False)
+    except ValueError:
+        check(f"nesthead: {name} refused", True)
+try:
+    from megatron.core.optimizer.emerging_optimizers import _kwargs_from_config
+    from megatron.core.optimizer.optimizer_config import OptimizerConfig
+
+    kw = _kwargs_from_config(TensorParallelMuon, "muon", OptimizerConfig(muon_spectral_nesthead=0.05))
+    kw0 = _kwargs_from_config(TensorParallelMuon, "muon", OptimizerConfig())
+    check("nesthead: OptimizerConfig.muon_spectral_nesthead -> TensorParallelMuon spectral_nesthead; default -1 (off), mode ns",
+          kw.get("spectral_nesthead") == 0.05 and kw0.get("spectral_nesthead") == -1.0 and kw0.get("spectral_mode") == "ns",
+          f"({kw.get('spectral_nesthead')}, {kw0.get('spectral_nesthead')})")
+except Exception as e:  # noqa: BLE001
+    check("nesthead: OptimizerConfig -> kwargs", False, repr(e))
+
 # time per matrix (TF32 on, as in training) vs Newton-Schulz
 torch.backends.cuda.matmul.allow_tf32 = True
 TIMED = SpectralStepAdapter(0.05, 0.05, log_dir=os.path.join(tmp, "timing"))
@@ -475,6 +618,7 @@ for m, n in ((7168, 1024), (1024, 3584), (2048, 1024), (24576, 4096), (4096, 122
     g = torch.randn(m, n, device=dev)
     for name, fn in (("spectral", lambda x: spectral_update(x, "power", 0.5)), ("NS5", lambda x: newton_schulz(x, steps=5)),
                      ("NS5+damp", lambda x: damp_top_directions(newton_schulz(x, steps=5), x, 0.01, 0.25)),
+                     ("nesthead0.05+NS5", lambda x: newton_schulz(nesterov_head_input(x, 0.9 * x, 0.05), steps=5)),
                      ("NS5+adapt", lambda x: TIMED.update((x.size(0), x.size(1)), newton_schulz(x, steps=5), x, x))):
         fn(g)
         torch.cuda.synchronize()

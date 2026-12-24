@@ -262,7 +262,164 @@ late in way 2, but part of a step sees weights without the remote bulk).
   batch = 32 / k × the batch's).
 - S3: a brief for a new mode `MUON_SPECTRAL=nesthead:<frac>` and its control runs (way 3).
 
-**Results of the split tests:** pending.
+**Results of the split tests:** S1, S2 and S3 done (below).
+
+### S1: bench for ways 4 and 5 (2026-12-24)
+
+Jobs 5708630 (smoke, 1:02) and 5708656 (full, 3:07), both on the debug partition, COMPLETED on the
+first submission; 0.069 node-h. Every self-test passed on the GPU in all four processes of both jobs
+(64 checks each, 0 failed). 122 parts and 488 (step, part) pairs per window, 518.1 M values per step;
+the summarizer's three checks pass. Tables: `data/split_summary/tables.md`, raw CSVs in
+`data/split_raw`.
+
+**Way 4 (coset index against the receiver's own gradient): no saving.** Bits per value of the whole
+matrix that coset coding takes off one direction's message, with 48 bits per wrong symbol and the
+cheapest L per (part, bin, direction, step); plain / bucketed coder:
+
+| window | message | head, bins 0–1 | head, bins 0–3 | all bins | wrong symbols per step (all bins) |
+|---|---|---|---|---|---|
+| 104 | 1.450 / 1.309 | 0.0004 / 0.0006 | 0.0007 / 0.0012 | 0.0009 / 0.0015 | 18,017 / 30,512 |
+| 494 | 1.337 / 1.179 | 0.0003 / 0.0004 | 0.0004 / 0.0006 | 0.0004 / 0.0006 | 8,646 / 13,017 |
+| 1004 | 1.271 / 1.099 | 0.00002 / 0.00002 | 0.00002 / 0.00002 | 0.00002 / 0.00002 | 1,328 / 1,104 |
+
+The desk estimate was 0.010 (1004) to 0.032 bits (494) on the 5% head and 0.017 to 0.072 on the whole
+message; the measured saving is 50 to 850 times smaller. Only rank 1 gains anything in its own bin
+(0.13 bits of 2.1, 6%, at 104 and 494; 0.009 at 1004), and it holds 0.1% of the values. From the
+5–10% bin down the cheapest choice is the plain message (L = 0) in 62–100% of the cells in the late
+windows. The decoded values are today's by construction, so nothing else changes.
+
+**Way 5 (skew / symmetric split): works only in N's own basis, which the two sides do not share.**
+gain² = update error per unit of noise energy, symmetric part over skew part; shares over all bins:
+
+| window | basis | sym / skew gain² (all bins) | in the bins from 1% to 50% | sym: values | sym: noise energy | sym: update error |
+|---|---|---:|---|---:|---:|---:|
+| 104 | own | 0.23 | 0.05–0.24 | 11.3% | 39.0% | 9.5% |
+| 494 | own | 0.26 | 0.04–0.09 | 11.3% | 32.4% | 8.8% |
+| 1004 | own | 0.25 | 0.03–0.07 | 11.3% | 33.6% | 9.3% |
+| 104 | cur | 0.81 | 0.67–0.93 | 11.3% | 34.8% | 48.0% |
+| 494 | cur | 0.89 | 0.82–0.99 | 11.3% | 30.0% | 38.1% |
+| 1004 | cur | 0.81 | 0.81–1.03 | 11.3% | 30.8% | 35.2% |
+
+- In N's own basis the symmetric part holds a third of the noise energy (three times its share of
+  the values) but causes 9% of the update error: per unit of energy it moves the update 4 times less
+  than the skew part over all bins, and 11–35 times less in the bins from 1% to 50% in the late
+  windows. That is the expected "reduced, not vanishing" (the self-test's Newton-Schulz ratio is
+  14). The ratio is weaker at both ends (late windows): 0.17–0.22 in the bottom half, 0.16–0.34 in the top 1%, and
+  rank 1 at 1004 goes the other way (5.0).
+- In the codec's shared basis `cur` the effect is nearly gone: 0.81–0.89 over all bins, and the
+  symmetric part causes more than its energy share of the update error (35–48% against 30–35%).
+  A codec that drops or coarsens the symmetric part in `cur` would therefore save little: the
+  symmetry that matters is defined by N's singular vectors, and `cur` is not close enough to them.
+- The update shares of the three parts do not add up to 1 (the update is not linear in the noise).
+
+### S2: probe for ways 1 and 2 inside training (2026-12-24)
+
+Jobs, all on the debug partition, all COMPLETED on the first submission: unit tests 5708903 (ALL
+PASSED), smoke 5708960 (steps 1001–1003), then 8 measured steps each from 5566130's step 1000
+(5709009), step 500 (5709024) and 5592285's step 1500 (5709055); 1.49 node-h. Tables:
+`data/probe_summary/probe_tables.md`; CSVs in `data/probe_raw/<500|1000|1500>/`.
+
+**P.0, the controls hold, so the numbers are valid.** On all 24 measured steps the control
+reproduces training (loss difference ≤ 1e-6, gradient cos ≥ 0.99999), and the fit of the optimizer's
+step has a residual of at most 0.036 / 0.031 / 0.030 (limit 0.05). Way 2 has 6 steps per run.
+
+**P.1, a partial batch's noise is (K/k − 1) × the instance's noise.** Measured / assumed over all
+values: 0.97–1.01 at step 500, 0.98–1.00 at 1000, 1.00 at 1500, for k = 16, 24, 28; no rank bin is
+more than 8% off, and the deviations are mostly below 1. The microbatches of a rank are not
+correlated, and the forecast's noise scaling stands.
+
+**P.2, way 1: with a late snapshot the bulk needs no index.** "Bulk left / noise" is the variance the
+index would have to carry in the bulk, in units of today's error:
+
+| k of 32 | snapshot step ratio | bulk left / noise (500 / 1000 / 1500) | dictionary, bits (early) | index, head only, bits (late; plain / bucketed) |
+|---|---:|---|---|---|
+| 16 | 0.5 | 1.29 / 1.16 / 1.14 | 2.42 / 2.37 / 2.36 | 0.065–0.069 / 0.052–0.057 |
+| 24 | 0.5 | 0.69 / 0.66 / 0.66 | 2.22 / 2.14 / 2.13 | 0.053–0.055 / 0.039–0.041 |
+| 24 | 1 | 1.05 / 0.98 / 0.97 | 1.46 / 1.40 / 1.39 | 0.063–0.066 / 0.048–0.052 |
+| 28 | 0.5 | 0.46 / 0.44 / 0.44 | 2.14 / 2.06 / 2.04 | 0.047–0.048 / 0.032–0.033 |
+| 28 | 1 | 0.89 / 0.84 / 0.83 | 1.40 / 1.34 / 1.33 | 0.060–0.063 / 0.044–0.047 |
+
+At k = 24 with the finer snapshot and at k = 28 with either one the bulk is below 1.00, so the late
+message can be the head alone: 0.05–0.07 bits per value (forecast 0.07–0.09) against 1.28–1.36 for
+today's one message. k = 24 at ratio 1 is at the limit (1.05 at step 500), and a half-batch snapshot
+(k = 16) is not enough. The measured bits are 0.00–0.04 below the Gaussian model in every row, and
+the decoded two-phase message has today's error (1.000–1.001).
+
+**P.3 / P.4, way 2: the optimistic step barely changes the next gradient.** The provisional step is
+far from the exact one (|O_prov − O| / |O| = 0.52–0.55, 98% of what one instance alone would give,
+half a step in the weights), but the gradient taken there differs little:
+
+| run | \|dG\| / \|G\| | \|dG\|² / noise | cos(dG, G) | e_O / d_noise at f = 0.05 | 0.1 | 0.25 | 1 | loss at provisional weights − control |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 500 | 0.060 | 0.048 | −0.82 | 0.006 | 0.012 | 0.029 | 0.116 | −0.0018 |
+| 1000 | 0.061 | 0.037 | −0.84 | 0.005 | 0.009 | 0.022 | 0.089 | −0.0007 |
+| 1500 | 0.056 | 0.028 | −0.82 | 0.005 | 0.009 | 0.021 | 0.083 | −0.0004 |
+
+At the shares a link gives (f = 0.04 at 100 Gbit/s, 0.14–0.17 at 25 Gbit/s for 35B) the update error
+is 0.5–2% of d_noise; B:1.4 + EF's one-step error is 1.34. Even a whole step at the provisional
+weights (f = 1) stays at 0.08–0.12. dG is 82–84% anti-aligned with G (the curvature's response to
+the extra shift) and sits in the head: |dG|² / noise is 0.04–0.08 there and 0.005–0.011 in the bulk.
+The loss at the provisional weights is not above the control's.
+
+What this does not show: both ways are measured open loop, one step at a time. Way 1 without a bulk
+index changes the shape of the error (the last microbatches' bulk reaches the update only through
+later steps), and way 2 repeated every step feeds its own correction back; the two-clock runs of
+WORKLOG §31 showed that a 15-step closed loop can differ from an open-loop error. Either needs an
+in-loop run before it counts.
+
+### S3: way 3, Nesterov's fresh term in the head only (2026-12-24)
+
+New mode `MUON_SPECTRAL=nesthead:<frac>` in `patches/optional/muon-spectral` (config: mode `ns` plus
+the field `muon_spectral_nesthead`, default −1 = off; a new mode name would have broken the
+`muon-boundary-layer` patch set). Unit test 5709005 (1 node, 1:39): 256 PASS, 0 FAIL; frac 1 = mode
+`ns` bitwise, frac 0 = `nesterov=False` bitwise, momenta equal to plain Muon's.
+
+Runs: 0.8B from the control 5566130's step-500 checkpoint with the control's command and
+`MUON_SPECTRAL=nesthead:…` in place of `adapt:0:1`, debug partition, 2 nodes. All COMPLETED on the
+first submission, no traceback, no skipped iteration; loss at step 501 equal to the control's in all
+four.
+
+| run | job | steps | elapsed | node-h |
+|---|---|---|---:|---:|
+| `nesthead:0.05` smoke | 5709012 | 501–515 | 8:18 | 0.28 |
+| `nesthead:0` smoke | 5709056 | 501–515 | 7:58 | 0.27 |
+| `nesthead:0.05` | 5709224 | 501–620 | 22:08 | 0.74 |
+| `nesthead:0` | 5709274 | 501–620 | 21:04 | 0.70 |
+
+With the unit test 2.01 node-h (brief's worst case 2.8). The 500-step runs are not started.
+
+Paired lm-loss gap against 5566130 on the same batches (run − control; ± standard error with the
+lag-1 correction; `scripts/nesthead_gaps.py` → `data/nesthead/gaps.md`, `gaps.csv`):
+
+| steps | `nesthead:0.05` | steps above control | in control steps | `nesthead:0` | steps above control | in control steps |
+|---|---:|---:|---:|---:|---:|---:|
+| 502–515 | −0.0007 ± 0.0017 | 7 / 14 | −0.3 | +0.0020 ± 0.0013 | 13 / 14 | 1.0 |
+| 516–560 | +0.0042 ± 0.0005 | 43 / 45 | 2.1 | +0.0078 ± 0.0004 | 45 / 45 | 3.9 |
+| **561–620** | **+0.0043 ± 0.0003** | 60 / 60 | 2.8 | **+0.0064 ± 0.0004** | 60 / 60 | 4.1 |
+| 561–590 | +0.0047 ± 0.0004 | 30 / 30 | 2.9 | +0.0067 ± 0.0003 | 30 / 30 | 4.1 |
+| 591–620 | +0.0040 ± 0.0003 | 30 / 30 | 2.8 | +0.0060 ± 0.0006 | 30 / 30 | 4.3 |
+
+"In control steps" = gap divided by the control's loss slope in that window (−0.0014 to −0.0021 per
+step): how many steps the run is behind. Run-to-run level: the smoke and the 120-step run of the
+same command differ by at most 8e-5 over 501–515. Gradient norm over 561–620: control 0.196,
+`nesthead:0.05` 0.171, `nesthead:0` 0.120.
+
+- **`nesthead:0.05`: the gap is not zero.** +0.0043 over 561–620, above the control on every one of
+  the 60 steps, 14 standard errors and 50 times the run-to-run level. It is small (0.16% of the loss,
+  2.8 control steps) and level from step ~520 on (+0.0042 over 516–560, +0.0047 and +0.0040 in the
+  two halves of 561–620): a constant lag of about 3 steps, not a growing one.
+- **`nesthead:0`: Nesterov matters here, by about 4 steps.** +0.0064 over 561–620, also level. The
+  fresh term in the top 5% of the directions recovers a third of that (0.0020 ± 0.0003 of 0.0064);
+  two thirds of what Nesterov gives comes from the fresh gradient in the bulk.
+- Scale: over steps 901–1,000 the codec B:1.4 + EF is +0.0023 ± 0.0002 above the same control and
+  the two-clock run I3 +0.0040 (WORKLOG §31). Those are other steps, so only the order of magnitude
+  compares: way 3's control alone costs as much loss as I3's whole scheme, before any error of the
+  tracked momentum is added.
+
+By the brief's rule (gap ≈ 0 opens way 3, a clear gap closes it) this is in between: the gap is clear
+as a measurement and small as a cost. 120 steps do not say whether the 3-step lag stays, closes or
+widens by step 1,000; the 500-step runs (2 × 3.5 node-h, normal partition) would, and they wait for
+the user's decision.
 
 ## Further steps (not started)
 
@@ -277,6 +434,12 @@ late in way 2, but part of a step sees weights without the remote bulk).
 
 - `scripts/link_model.py`, `scripts/qmodel.py` (entropy model; `python3 scripts/qmodel.py` checks it)
 - `scripts/snapshot_bench.py`, `scripts/summarize_snapshot.py`, `BRIEF_snapshot_bench.md`
+- `data/probe_summary/probe_tables.md` and `probe_pooled.csv` (S2 result), `data/probe_raw/` (99 CSVs),
+  `data/probe_smoke_summary`
+- `scripts/nesthead_gaps.py` → `data/nesthead/gaps.md`, `gaps.csv` (S3 result; job logs in the repo's
+  `logs/`, not committed)
+- `data/split_summary/tables.md` and `pooled.csv` (S1 result), `data/split_raw` (36 CSVs, 24 MB),
+  `data/split_smoke`, `data/split_smoke_summary`
 - `scripts/snapshot_forecast.py` → `data/snapshot_summary/forecast.md`, `forecast.csv`
 - `scripts/split_numbers.py` → `data/snapshot_summary/split_numbers.txt`
 - `scripts/split_bench.py`, `scripts/summarize_split.py`, `scripts/summarize_probe.py`, `BRIEF_split_tests.md`;
