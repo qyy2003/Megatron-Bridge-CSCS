@@ -49,6 +49,20 @@ Extra GPU memory per rank at 0.8B on 4 ranks: ~4.7 GB persistent (ring 2.1, thet
 ~2 GB more at the step end (halves). Output: <dir>/adamstat.csv (ROW_COLS) and <dir>/steps.csv, appended and
 flushed every step. Self-test at first use; at exit every process checks that each step it trained was recorded,
 else exit code 3. Torch is imported lazily (the pure parts are tested by tests/test_adamstat.py).
+
+Trace windows (opt-in, AdamStat(..., trace="first:steps[,...]", trace_dir=...); train/pretrain.py
+--adamstat-trace / --adamstat-trace-dir, launch.sh ADAMSTAT_TRACE; analysis/2026-12-24-adam-profiles-decay). Off by
+default; without them no line of the recorder's existing path changes (every trace action is behind
+`self.trace is not None`). In every step t of a window [first, first + steps - 1]:
+  g_s<t>_i<h>_r<rank>.pt   h = 0 on data-parallel rank 0 (a), h = 1 on rank R/2 (b): the half's mean gradient of every
+                           matrix (the a / b above, whole matrices, bf16 of the float32 half mean, like xdc-gradstat's
+                           "own" traces), with the step's lr, wd, Adam step, clip factor c, grad norm and b1/b2/eps;
+and at the window edges, on every rank, its owned segments of Adam's first and second moments (float32):
+  mv_s<first>_pre_r<rank>.pt    exp_avg / exp_avg_sq BEFORE step `first` (m_{first-1}, v_{first-1});
+  mv_s<last>_post_r<rank>.pt    the same AFTER step `last`'s update (the end of the replay).
+read_moments() reassembles whole matrices; adam_moments() replays m, v over a window from G = (a + b)/2 and c. Bytes
+per traced step at 0.8B (518.1 M matrix elements): 2 x 2 B x 518.1 M = 2.07 GB; per edge 2 x 4 B x 518.1 M = 4.14 GB.
+The trace only reads the training tensors (copies to the host); a failed write stops the run like a failed check.
 """
 from __future__ import annotations
 
@@ -120,6 +134,104 @@ def dot64(x, y, chunk: int = 1 << 24):
 def halves_ab(aa: float, bb: float, ag: float, bg: float) -> float:
     """<a, b> from |a|^2, |b|^2, <a, G>, <b, G> when G = (a + b)/2: the mean of 2<a,G> - aa and 2<b,G> - bb."""
     return ag + bg - 0.5 * (aa + bb)
+
+
+TRACE_RE = re.compile(r"^[1-9][0-9]*:[1-9][0-9]*(,[1-9][0-9]*:[1-9][0-9]*)*$")
+
+
+def parse_windows(spec: str):
+    """'first:steps[,first:steps...]' -> sorted [(first, last)] (inclusive); windows must not overlap or touch (each
+    needs its own pre / post moments)."""
+    if not TRACE_RE.match(spec or ""):
+        raise ValueError(f"adamstat trace windows: bad spec {spec!r} (want first:steps[,first:steps...])")
+    out = sorted((int(a), int(a) + int(n) - 1) for a, n in (p.split(":") for p in spec.split(",")))
+    for (a0, b0), (a1, b1) in zip(out, out[1:]):
+        if a1 <= b0 + 1:
+            raise ValueError(f"adamstat trace windows overlap or touch: {a0}-{b0} and {a1}-{b1}")
+    return out
+
+
+class TraceWindows:
+    """Which steps are traced and where the files go (file names: module docstring)."""
+
+    def __init__(self, spec: str, out_dir: str) -> None:
+        self.windows = parse_windows(spec)
+        self.dir = out_dir
+
+    def window(self, t: int):
+        return next((w for w in self.windows if w[0] <= t <= w[1]), None)
+
+    def is_first(self, t: int) -> bool:
+        return any(t == a for a, _ in self.windows)
+
+    def is_last(self, t: int) -> bool:
+        return any(t == b for _, b in self.windows)
+
+    def halves_path(self, t: int, half: int, rank: int) -> str:
+        return os.path.join(self.dir, f"g_s{t:06d}_i{half}_r{rank:03d}.pt")
+
+    def moments_path(self, t: int, when: str, rank: int) -> str:
+        return os.path.join(self.dir, f"mv_s{t:06d}_{when}_r{rank:03d}.pt")
+
+
+def save_atomic(obj, path: str) -> None:
+    """torch.save to path + '.tmp', then rename (a reader never sees a partial file)."""
+    import torch
+
+    tmp = path + ".tmp"
+    torch.save(obj, tmp)
+    os.replace(tmp, path)
+
+
+def read_moments(trace_dir: str, step: int, when: str) -> dict:
+    """Whole-matrix Adam moments from every rank's mv_s<step>_<when>_r*.pt: {name: (m, v)} float32 [rows, cols].
+    A segment without state (None: before Adam's first step) is zero. Raises unless the files are those of ranks
+    0 .. R-1 for this step and the segments of each matrix tile it exactly once."""
+    import glob
+
+    import torch
+
+    paths = sorted(glob.glob(os.path.join(trace_dir, f"mv_s{step:06d}_{when}_r*.pt")))
+    if not paths:
+        raise FileNotFoundError(f"no moments mv_s{step:06d}_{when}_r*.pt in {trace_dir}")
+    out, cover, ranks, nranks = {}, collections.defaultdict(list), set(), set()
+    for p in paths:
+        f = torch.load(p, map_location="cpu")
+        if f["step"] != step or f["when"] != when:
+            raise RuntimeError(f"{p}: holds step {f['step']} ({f['when']}), not {step} ({when})")
+        ranks.add(int(f["rank"]))
+        nranks.add(int(f["R"]))
+        for (name, s, e, rows, cols), m, v in zip(f["segs"], f["exp_avg"], f["exp_avg_sq"]):
+            if name not in out:
+                out[name] = (torch.zeros(rows * cols), torch.zeros(rows * cols), rows, cols)
+            M, V, _, _ = out[name]
+            if m is not None:
+                M[s:e] = m.reshape(-1)
+            if v is not None:
+                V[s:e] = v.reshape(-1)
+            cover[name].append((s, e))
+        del f
+    # every rank's file (a matrix held whole by a missing rank would otherwise just be absent)
+    if len(nranks) != 1 or ranks != set(range(next(iter(nranks)))):
+        raise RuntimeError(f"moments at step {step} ({when}): files of ranks {sorted(ranks)}, written by R = "
+                           f"{sorted(nranks)} ranks")
+    for name, segs in cover.items():
+        segs.sort()
+        n = out[name][2] * out[name][3]
+        if segs[0][0] != 0 or segs[-1][1] != n or any(a[1] != b[0] for a, b in zip(segs, segs[1:])):
+            raise RuntimeError(f"moments of {name} at step {step} ({when}): segments {segs} do not tile 0..{n}")
+    return {name: (M.view(r, c), V.view(r, c)) for name, (M, V, r, c) in out.items()}
+
+
+def adam_moments(m, v, G, c: float, b1: float, b2: float):
+    """One step of Adam's moments on the clipped gradient c G (FusedAdam's order): -> (m', v'), float32."""
+    g = G.float() * c
+    return m.float().mul(b1).add_(g, alpha=1 - b1), v.float().mul(b2).addcmul_(g, g, value=1 - b2)
+
+
+def adam_direction(m, v, t_adam: float, b1: float, b2: float, eps: float):
+    """Adam's update direction before lr and weight decay: m_hat / (sqrt(v_hat) + eps) (as ShardTracker.segment)."""
+    return (m.float() / (1 - b1 ** t_adam)) / ((v.float() / (1 - b2 ** t_adam)).sqrt() + eps)
 
 
 def derived(row: dict, ranks: int) -> dict:
@@ -404,10 +516,17 @@ def leaves(opt):
 
 # ------------------------------------------------------------------------------ the recorder
 class AdamStat:
-    def __init__(self, out_dir: str, svd: bool = True) -> None:
+    def __init__(self, out_dir: str, svd: bool = True, trace: str = "", trace_dir: str = "") -> None:
         from megatron.bridge.utils.common_utils import get_rank_safe
 
         self.out_dir, self.svd = out_dir, bool(svd)
+        self.trace = None    # trace windows (opt-in): module docstring
+        self.trace_files = 0
+        if trace:
+            if not trace_dir:
+                raise ValueError("adamstat: trace windows need a trace directory")
+            self.trace = TraceWindows(trace, trace_dir)
+            os.makedirs(trace_dir, exist_ok=True)
         self.rank = get_rank_safe()
         self.ready = False
         self.capturing = False
@@ -437,6 +556,8 @@ class AdamStat:
             os._exit(3)
         elif self.rank == 0:
             print(f"[adamstat] complete: recorded {self.measured} steps from step {self.first_seen}", flush=True)
+        if self.trace is not None:
+            print(f"[adamstat] rank {self.rank}: trace files written {self.trace_files} ({self.trace.dir})", flush=True)
 
     def _log(self, msg: str) -> None:
         if self.rank == 0:
@@ -570,6 +691,14 @@ class AdamStat:
                   f"clip {self.clip}, svd {'on' if self.svd else 'off'}; owned matrix elements on rank 0 "
                   f"{pos / 1e6:.1f} M; extra memory {torch.cuda.memory_allocated() / 2**30:.1f} GiB allocated now")
         self._log(selftest(dev))
+        if self.trace is not None:
+            if self.half is None:
+                raise RuntimeError("adamstat trace windows need an even number >= 2 of data-parallel ranks (halves)")
+            self._log(f"trace windows {self.trace.windows} -> {self.trace.dir}: halves a (rank 0) and b (rank "
+                      f"{self.R // 2}) of {len(self.mats)} matrices, bf16, "
+                      f"{2 * 2 * sum(m['numel'] for m in self.mats) / 1e9:.2f} GB per step; Adam moments float32 "
+                      f"before the first and after the last step of each window, "
+                      f"{2 * 4 * sum(m['numel'] for m in self.mats) / 1e9:.2f} GB per edge (all ranks)")
         if self.rank == 0:
             path = os.path.join(self.out_dir, "adamstat.csv")
             new = not os.path.exists(path)
@@ -623,6 +752,15 @@ class AdamStat:
                 segs.append((pos, sp.detach(), inner.state.get(sp, {}).get("exp_avg")))
                 self.lrwd.append((float(grp["lr"]), float(grp.get("weight_decay", 0.0))))
             self.tracker.begin(t, segs)
+        if self.trace is not None and self.trace.is_first(t):
+            ok = True
+            try:
+                self._write_moments(t, "pre")
+            except Exception:
+                ok = False
+                logger.error("adamstat trace (moments before step %d) failed on rank %d:\n%s", t, self.rank,
+                             traceback.format_exc())
+            self._agree(ok, f"trace moments before step {t}")
         self.capt = [0] * len(self.mats)
         self.capturing = True
         self.t_start = time.time() - t0
@@ -668,6 +806,44 @@ class AdamStat:
                 if v is not None:
                     return float(v)
         return float(t)
+
+    def _write_moments(self, t: int, when: str) -> None:
+        """This rank's owned segments of exp_avg / exp_avg_sq (float32 host copies; None where Adam has no state)."""
+        segs, ms, vs = [], [], []
+        for i, _, sp, s, e, inner, _, _ in self.msegs:
+            st = inner.state.get(sp, {})
+            m, v = st.get("exp_avg"), st.get("exp_avg_sq")
+            mt = self.mats[i]
+            segs.append((mt["name"], s, e, mt["rows"], mt["cols"]))
+            ms.append(None if m is None else m.detach().reshape(-1).float().cpu())
+            vs.append(None if v is None else v.detach().reshape(-1).float().cpu())
+        save_atomic({"step": t, "when": when, "rank": self.rank, "dp_rank": self.dp_rank, "R": self.R,
+                     "adam_step": self._adam_step(t), "b1": self.b1, "b2": self.b2, "eps": self.eps,
+                     "segs": segs, "exp_avg": ms, "exp_avg_sq": vs}, self.trace.moments_path(t, when, self.rank))
+        self.trace_files += 1
+
+    def _write_halves(self, t: int, h, context, ta: float, skipped: bool) -> None:
+        """Rank 0 (a) or rank R/2 (b): the half's mean gradient h (float32, flat over the matrices) as bf16 matrices,
+        with what a replay of Adam's moments needs (clip factor c as in rows_and_checks)."""
+        import torch
+
+        half = 0 if self.dp_rank == 0 else 1
+        gn = context.grad_norm
+        gn = float(gn) if gn is not None else NAN
+        c = min(1.0, self.clip / (gn + 1e-6)) if self.clip > 0 and math.isfinite(gn) else 1.0
+        own = {}
+        for m in self.mats:
+            off, n = self.qoff[m["idx"]], m["numel"]
+            own[m["name"]] = h[off:off + n].view(m["rows"], m["cols"]).to(torch.bfloat16).cpu()
+        loss = context.loss_dict.get("lm loss") if context.loss_dict else None
+        save_atomic({"step": t, "half": half, "rank": self.rank, "dp_rank": self.dp_rank, "R": self.R,
+                     "names": [m["name"] for m in self.mats], "kinds": [m["kind"] for m in self.mats],
+                     "layers": [m["layer"] for m in self.mats], "shapes": [(m["rows"], m["cols"]) for m in self.mats],
+                     "lr": max((x[0] for x in self.lrwd), default=NAN), "wd": max((x[1] for x in self.lrwd), default=NAN),
+                     "adam_step": ta, "clip": c, "grad_norm": gn, "clip_grad": self.clip, "skipped": bool(skipped),
+                     "b1": self.b1, "b2": self.b2, "eps": self.eps, "loss": float(loss) if loss is not None else NAN,
+                     "own": own}, self.trace.halves_path(t, half, self.rank))
+        self.trace_files += 1
 
     def _measure(self, context, t: int) -> list:
         import torch
@@ -716,7 +892,11 @@ class AdamStat:
                         hm = h[off:off + n]
                         F[i, col] = dot64(hm, hm)
                         F[i, col + 1] = dot64(hm, m["p"].main_grad.view(-1))
+                if self.trace is not None and self.trace.window(t) is not None and self.dp_rank in (0, self.R // 2):
+                    self._write_halves(t, h, context, ta, skipped)
                 del h
+            if self.trace is not None and self.trace.is_last(t):
+                self._write_moments(t, "post")
             tsvd = time.time()
             if self.svd_mine:
                 try:
@@ -773,5 +953,8 @@ class AdamStat:
                       f"ratio {srow['upd_ratio']:.5f}, m cos {srow['m_cos']:.6f} ratio/c {srow['m_ratio_c']:.5f} "
                       f"(c {srow['clip']:.4f}, Adam step {ta:g}): {'FAIL' if fails else 'PASS'}; svd {srow['svd_n']}/"
                       f"{P} ({tsvd:.2f} s on rank 0); {secs:.2f} s, max mem {srow['max_mem_GiB']:.1f} GiB")
+        if self.trace is not None and self.trace.window(t) is not None:
+            self._log(f"trace t={t}: halves written (window {self.trace.window(t)}); trace files on rank 0 "
+                      f"{self.trace_files}; step {secs:.2f} s")
         self.prev = srow
         return fails

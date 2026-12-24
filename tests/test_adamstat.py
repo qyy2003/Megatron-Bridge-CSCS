@@ -20,7 +20,16 @@ Checks:
               period-2 bounce), and with noise "after" <G_{t+1}, D_t> is unbiased for <g(theta_{t+1}), D_t>;
   top_triple  s1^2 and u1, v1 against the exact SVD; ov1 = +1 for the same matrix and -1 for its negative;
   wrap        the start_grad_sync wrapper copies q_r before the reduction, once, and passes the call on;
-  kinds, missing(), selftest.
+  kinds, missing(), selftest;
+  trace       (trace windows, analysis/2026-12-24-adam-profiles-decay) the AdamStat writers _write_halves /
+              _write_moments on 4 simulated ZeRO-1 ranks over 8 AdamW steps with clipping, window 3:4: file set,
+              halves = bf16 of the float32 half means exactly, read_moments = Adam's state exactly (pre at 3, post at
+              6), replay of m, v over the window (exact G: < 1e-6; G = (a+b)/2 from the bf16 halves: < 1e-2),
+              adam_direction = the update's direction, a missing rank's segments are refused, the writers leave every
+              input tensor bitwise unchanged; parse_windows;
+  trace_off   with OLD_ADAMSTAT=<copy of train/adamstat.py before the trace change>: the same 12-step simulation
+              through the old and the new module gives identical rows, step lines and check results (bitwise), and
+              the column / tolerance constants are equal.
 """
 
 import math
@@ -404,6 +413,212 @@ def test_kinds():
     check("kinds = lookahead's; layers (MTP after the 24 decoder layers); modules", ok, f"{layers} {mods}")
 
 
+class _Inner:
+    """Stand-in for an inner torch optimizer: state keyed by the fp32 shard tensors."""
+
+    def __init__(self):
+        self.state = {}
+
+
+class _Ctx:
+    def __init__(self, gn, loss):
+        self.grad_norm, self.loss_dict = gn, {"lm loss": loss}
+
+
+def test_trace(gen):
+    import tempfile
+
+    # parse_windows
+    ok = A.parse_windows("1000:48,450:48") == [(450, 497), (1000, 1047)]
+    for bad in ("450:48,480:10", "3:4,7:2", "0:4", "3", "3:4,", ""):
+        try:
+            A.parse_windows(bad)
+            ok = False
+        except ValueError:
+            pass
+    check("trace: parse_windows (sorted, inclusive; overlap / touch / bad specs refused)", ok)
+
+    shapes, R, T, spec = [(24, 40), (33, 17), (8, 64)], 4, 8, "3:4"
+    sim = Sim(shapes, R, DEV, svd=False)
+    ns = [r * c for r, c in shapes]
+    qoff, off = {}, 0
+    for i, n in enumerate(ns):
+        qoff[i] = off
+        off += n
+    out_dir = tempfile.mkdtemp(prefix="adamstat-trace-")
+    trace = A.TraceWindows(spec, out_dir)
+    inners = [_Inner() for _ in range(R)]
+    sps = [[torch.zeros(b - a, device=DEV) for (_, a, b, _) in sim.segs[r]] for r in range(R)]   # state keys
+    stats = []
+    for r in range(R):
+        st = object.__new__(A.AdamStat)   # no __init__ (Megatron, exit check): only what the writers use
+        st.trace, st.trace_files = trace, 0
+        st.rank = st.dp_rank = r
+        st.R, st.b1, st.b2, st.eps, st.clip = R, 0.9, 0.95, 1e-8, 1.0
+        st.mats = sim.mats
+        st.qoff = qoff
+        st.msegs = [(i, None, sps[r][k], a, b, inners[r], {}, pos) for k, (i, a, b, pos) in enumerate(sim.segs[r])]
+        stats.append(st)
+    wd, clip = 0.1, 1.0
+    th = [(torch.randn(n, generator=gen) * 0.02).to(DEV) for n in ns]
+    m = [torch.zeros(n, device=DEV) for n in ns]
+    v = [torch.zeros(n, device=DEV) for n in ns]
+    river = [torch.randn(n, generator=gen).to(DEV) * 0.03 for n in ns]
+    hill = [torch.randn(n, generator=gen).to(DEV) * 0.03 for n in ns]
+
+    def set_state(mm, vv, t):
+        for r in range(R):
+            for k, (i, a, b, _) in enumerate(sim.segs[r]):
+                if mm is None:
+                    inners[r].state.pop(sps[r][k], None)
+                else:
+                    inners[r].state[sps[r][k]] = {"exp_avg": mm[i][a:b].clone(), "exp_avg_sq": vv[i][a:b].clone(),
+                                                  "step": t}
+
+    def snapshot():
+        return [x.clone() for r in range(R) for s in inners[r].state.values() for x in (s["exp_avg"], s["exp_avg_sq"])]
+
+    untouched, hist = True, {}
+    for t in range(1, T + 1):
+        lr = 6e-7 * (t - 1)
+        set_state(m if t > 1 else None, v, t - 1)
+        for st in stats:
+            st.lrwd = [(lr, wd)] * len(st.msegs)
+        if trace.is_first(t):
+            before = snapshot()
+            for st in stats:
+                st._write_moments(t, "pre")
+            untouched &= all(torch.equal(x, y) for x, y in zip(before, snapshot()))
+        q = [(river[i] + (-1) ** t * hill[i] + 0.06 * torch.randn(R, ns[i], generator=gen).to(DEV))
+             for i in range(len(ns))]
+        G = [qi.mean(0) for qi in q]
+        gn = math.sqrt(sum(float(g.double() @ g.double()) for g in G))
+        c = min(1.0, clip / (gn + 1e-6))
+        upd = [adamw(G[i], th[i], m[i], v[i], t, lr, wd, c) for i in range(len(ns))]
+        th, m, v = [u[0] for u in upd], [u[1] for u in upd], [u[2] for u in upd]
+        set_state(m, v, t)
+        qflat = torch.cat([qi for qi in q], dim=1)   # [R, total]: the recorder's q buffer, matrices in qoff order
+        h = {0: qflat[:R // 2].float().sum(0).mul_(2.0 / R), R // 2: qflat[R // 2:].float().sum(0).mul_(2.0 / R)}
+        hist[t] = {"G": G, "c": c, "m": [x.clone() for x in m], "v": [x.clone() for x in v], "h": h, "gn": gn}
+        if trace.window(t) is not None:
+            for r in (0, R // 2):
+                hc = h[r].clone()
+                stats[r]._write_halves(t, h[r], _Ctx(gn, 1.0), float(t), False)
+                untouched &= torch.equal(hc, h[r])
+        if trace.is_last(t):
+            before = snapshot()
+            for st in stats:
+                st._write_moments(t, "post")
+            untouched &= all(torch.equal(x, y) for x, y in zip(before, snapshot()))
+    check("trace: the writers leave the state and the halves bitwise unchanged", untouched)
+    names = sorted(os.listdir(out_dir))
+    want = sorted([f"g_s{t:06d}_i{hh}_r{rk:03d}.pt" for t in range(3, 7) for hh, rk in ((0, 0), (1, R // 2))]
+                  + [f"mv_s000003_pre_r{r:03d}.pt" for r in range(R)] + [f"mv_s000006_post_r{r:03d}.pt" for r in range(R)])
+    counts = [st.trace_files for st in stats]
+    check("trace: file set (halves 3..6 on ranks 0 and R/2, moments pre 3 / post 6 on every rank)",
+          names == want and counts == [6, 2, 6, 2], f"{len(names)} files, counts {counts}")
+    # moments = Adam's state exactly
+    pre, post = A.read_moments(out_dir, 3, "pre"), A.read_moments(out_dir, 6, "post")
+    ok = True
+    for i, mt in enumerate(sim.mats):
+        nm, shp = mt["name"], (mt["rows"], mt["cols"])
+        ok &= torch.equal(pre[nm][0], hist[2]["m"][i].cpu().view(shp)) and torch.equal(pre[nm][1], hist[2]["v"][i].cpu().view(shp))
+        ok &= torch.equal(post[nm][0], hist[6]["m"][i].cpu().view(shp)) and torch.equal(post[nm][1], hist[6]["v"][i].cpu().view(shp))
+    check("trace: read_moments = Adam's m, v exactly (before step 3, after step 6)", ok)
+    # halves exactly; meta
+    ok, meta_ok = True, True
+    halves = {}
+    for t in range(3, 7):
+        for hh, rk in ((0, 0), (1, R // 2)):
+            f = torch.load(os.path.join(out_dir, f"g_s{t:06d}_i{hh}_r{rk:03d}.pt"), map_location="cpu")
+            for i, mt in enumerate(sim.mats):
+                want_t = hist[t]["h"][rk][qoff[i]:qoff[i] + ns[i]].view(mt["rows"], mt["cols"]).to(torch.bfloat16).cpu()
+                ok &= f["own"][mt["name"]].dtype == torch.bfloat16 and torch.equal(f["own"][mt["name"]], want_t)
+            meta_ok &= (f["step"] == t and f["half"] == hh and f["clip"] == min(1.0, 1.0 / (hist[t]["gn"] + 1e-6))
+                        and f["adam_step"] == float(t) and f["lr"] == 6e-7 * (t - 1) and f["b2"] == 0.95
+                        and f["shapes"] == shapes and f["R"] == R)
+            halves[(t, hh)] = f["own"]
+    check("trace: halves = bf16 of the float32 half means exactly; step meta (clip c, Adam step, lr, shapes)",
+          ok and meta_ok, f"halves {ok}, meta {meta_ok}")
+    # replay over the window from the pre moments
+    worst_exact, worst_bf16, worst_dir = 0.0, 0.0, 0.0
+    for i, mt in enumerate(sim.mats):
+        nm = mt["name"]
+        me, ve = pre[nm][0].to(DEV).reshape(-1), pre[nm][1].to(DEV).reshape(-1)
+        mb, vb = me.clone(), ve.clone()
+        for t in range(3, 7):
+            me, ve = A.adam_moments(me, ve, hist[t]["G"][i], hist[t]["c"], 0.9, 0.95)
+            gh = (halves[(t, 0)][nm].float() + halves[(t, 1)][nm].float()).to(DEV).reshape(-1) / 2
+            mb, vb = A.adam_moments(mb, vb, gh, hist[t]["c"], 0.9, 0.95)
+        mt_, vt_ = hist[6]["m"][i], hist[6]["v"][i]
+        rel = lambda x, y: float((x - y).norm() / y.norm())   # noqa: E731
+        worst_exact = max(worst_exact, rel(me, mt_), rel(ve, vt_))
+        worst_bf16 = max(worst_bf16, rel(mb, mt_), rel(vb, vt_))
+        u_sim = (mt_ / (1 - 0.9 ** 6)) / ((vt_ / (1 - 0.95 ** 6)).sqrt() + 1e-8)
+        worst_dir = max(worst_dir, rel(A.adam_direction(mt_, vt_, 6.0, 0.9, 0.95, 1e-8), u_sim))
+    check("trace: replay of m, v over the window (exact G < 1e-6; bf16 halves < 1e-2); adam_direction (< 1e-6)",
+          worst_exact < 1e-6 and worst_bf16 < 1e-2 and worst_dir < 1e-6,
+          f"exact {worst_exact:.1e}, bf16 halves {worst_bf16:.1e}, direction {worst_dir:.1e}")
+    # incomplete or mixed moment files are refused: a rank missing (last, middle), a segment missing, a wrong step
+    def refused_with(files, fake=None):
+        part = tempfile.mkdtemp(prefix="adamstat-trace-part-")
+        for r in files:
+            os.symlink(os.path.join(out_dir, f"mv_s000003_pre_r{r:03d}.pt"), os.path.join(part, f"mv_s000003_pre_r{r:03d}.pt"))
+        if fake is not None:
+            r, f = fake
+            torch.save(f, os.path.join(part, f"mv_s000003_pre_r{r:03d}.pt"))
+        try:
+            A.read_moments(part, 3, "pre")
+            return False
+        except RuntimeError:
+            return True
+
+    f3 = torch.load(os.path.join(out_dir, f"mv_s000003_pre_r{R - 1:03d}.pt"), map_location="cpu")
+    cut = dict(f3, segs=f3["segs"][1:], exp_avg=f3["exp_avg"][1:], exp_avg_sq=f3["exp_avg_sq"][1:])
+    wrong = torch.load(os.path.join(out_dir, f"mv_s000006_post_r{R - 1:03d}.pt"), map_location="cpu")
+    cases = [refused_with(range(R - 1)), refused_with([r for r in range(R) if r != 1]),
+             refused_with(range(R - 1), (R - 1, cut)), refused_with(range(R - 1), (R - 1, wrong))]
+    check("trace: read_moments refuses a missing rank (last / middle), a missing segment, another step's file",
+          all(cases), str(cases))
+
+
+def test_trace_off_old_vs_new(gen_seed=1234):
+    """The pure path through the old and the new module, same inputs: identical outputs (trace windows off)."""
+    import importlib.util
+
+    global A
+    path = os.environ.get("OLD_ADAMSTAT", "")
+    if not path:
+        print("SKIP  trace_off: OLD_ADAMSTAT not set", flush=True)
+        return
+    spec = importlib.util.spec_from_file_location("adamstat_old", path)
+    old = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(old)
+    consts = all(getattr(old, k) == getattr(A, k) for k in ("LAGS", "FIELDS", "ROW_COLS", "SHARD", "FULL",
+                                                                "STEP_COLS", "TOL", "MODULE_KEYS"))
+    new = A
+    outs = []
+    for mod in (old, new):
+        A = mod
+        try:
+            out, _ = run_adam(torch.Generator().manual_seed(gen_seed), [(24, 40), (33, 17), (8, 64)], 4, 12)
+        finally:
+            A = new
+        outs.append(out)
+
+    def same(x, y):
+        if isinstance(x, float) and isinstance(y, float):
+            return (math.isnan(x) and math.isnan(y)) or x == y
+        return x == y
+
+    ok = len(outs[0]) == len(outs[1])
+    for (r0, s0, f0), (r1, s1, f1) in zip(*outs):
+        ok &= f0 == f1 and s0.keys() == s1.keys() and all(same(s0[k], s1[k]) for k in s0)
+        ok &= len(r0) == len(r1) and all(a.keys() == b.keys() and all(same(a[k], b[k]) for k in a) for a, b in zip(r0, r1))
+    check("trace_off: old vs new module, 12 simulated steps: rows, step lines, checks bitwise equal; constants equal",
+          ok and consts, f"rows/steps {ok}, constants {consts}, old {path}")
+
+
 def test_missing():
     st = object.__new__(A.AdamStat)   # no __init__: it would register the exit check in this test
     bad = []
@@ -426,6 +641,8 @@ def main():
     test_bf16_identity(gen)
     test_statistics(gen)
     test_after_before(gen)
+    test_trace(gen)
+    test_trace_off_old_vs_new()
     try:
         msg = A.selftest(DEV)
         check("selftest", msg.startswith("selftest PASS"), msg)

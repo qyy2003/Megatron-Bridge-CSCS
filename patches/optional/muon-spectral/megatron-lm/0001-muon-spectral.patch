@@ -1,5 +1,5 @@
 # Patch: Muon with an exact, reweighted spectrum (optional set "muon-spectral", after muon-zero1;
-# launch.sh MUON_SPECTRAL=polar|power:<p>|top:<f>|damp:<f>:<a>|adapt:<gain>:<floor>)
+# launch.sh MUON_SPECTRAL=polar|power:<p>|top:<f>|damp:<f>:<a>|band:<lo>:<hi>:<a>|adapt:<gain>:<floor>|nesthead:<f>)
 #
 # Problem:   to test whether Muon's equal treatment of all singular directions matters (9B Dion vs
 #            Muon, WORKLOG §7), the update must be computable with other spectral weightings.
@@ -32,11 +32,30 @@
 #            update in its own dtype) and scored and freed on step t + 1, so memory and time are 1/K.
 #            Two log columns appended: dirs_after, mats_after (denominators of after / abs_after /
 #            uphill). Bytes held and seconds per step are printed on a process's steps 1-3 and 2K.
+#            Band (launch.sh MUON_SPECTRAL=band:<lo>:<hi>:<a>; 2026-12-24, a pure band drop without
+#            top's rescaling): mode damp with a lower edge, OptimizerConfig muon_spectral_lo > 0 /
+#            TensorParallelMuon spectral_lo: the Newton-Schulz step along the momentum's singular
+#            directions of rank fraction (lo, hi] (ranks ceil(lo k) + 1 .. ceil(hi k), counted as damp
+#            counts its top) multiplied by a (damp_band_directions), every other direction unchanged,
+#            no rescaling; lo = 0 is damp itself (and damp_band_directions(0, f, a) = damp_top_directions
+#            (f, a) bitwise). It is routed through mode damp so that the mode list and the other lines
+#            the set muon-boundary-layer patches on top of this one stay as they were.
+#            Nesthead (launch.sh MUON_SPECTRAL=nesthead:<f>; 2026-12-24, way 3 of the dictionary / index
+#            splits, analysis/2026-12-22-wan-link-model/BRIEF_split_tests.md S3): Newton-Schulz as in ns, of
+#            N = buf + (1 - mu) [(g - buf) - P_bulk(g - buf)] instead of Nesterov's buf + (1 - mu)(g - buf),
+#            P_bulk(X) = (I - U_h U_h^T) X (I - V_h V_h^T), U_h, V_h = the top ceil(f min(m, n)) singular
+#            directions of the momentum buf (after this step's lerp) per separately orthogonalized part: the
+#            fresh gradient enters only in the head (nesterov_head_input; f = 0: N = buf, f = 1: plain Muon).
+#            The base OrthogonalizedOptimizer.step forms N = g.lerp(buf, mu) and passes it to orthogonalize;
+#            orthogonalize replaces it there (_nesthead_input, buf from state["momentum_buffer"], using
+#            N - buf = (1 - mu)(g - buf)). Routed through mode ns (OptimizerConfig muon_spectral_nesthead >= 0
+#            / TensorParallelMuon spectral_nesthead, default -1 = off; Nesterov and TP = 1 required), like band
+#            through damp, so the lines muon-boundary-layer patches stay as they were.
 # Porting:   TensorParallelMuon.__init__, orthogonalize and _adaptive_muon_config_to_kwargs in
 #            megatron/core/optimizer/emerging_optimizers.py.
 #
 diff --git a/megatron/core/optimizer/emerging_optimizers.py b/megatron/core/optimizer/emerging_optimizers.py
-index 53ac956..9a76193 100644
+index 53ac956..47a4830 100644
 --- a/megatron/core/optimizer/emerging_optimizers.py
 +++ b/megatron/core/optimizer/emerging_optimizers.py
 @@ -9,7 +9,10 @@ To add a new emerging optimizer:
@@ -50,7 +69,7 @@ index 53ac956..9a76193 100644
  from dataclasses import dataclass, field
  from typing import Any, Callable, Dict, Literal, Optional, get_args
  
-@@ -157,6 +160,329 @@ _EMERGING_OPTIMIZERS: Dict[str, EmergingOptimizerEntry] = {}
+@@ -157,6 +160,401 @@ _EMERGING_OPTIMIZERS: Dict[str, EmergingOptimizerEntry] = {}
  # ===========================================================================
  
  
@@ -124,6 +143,78 @@ index 53ac956..9a76193 100644
 +    if wide:  # top: left singular vectors
 +        return update - (1.0 - factor) * (top @ (top.t() @ update))
 +    return update - (1.0 - factor) * ((update @ top) @ top.t())
++
++
++@torch.no_grad()
++def damp_band_directions(update: torch.Tensor, grad: torch.Tensor, lo: float, hi: float, factor: float) -> torch.Tensor:
++    """Scale the part of ``update`` along a band of singular directions of ``grad`` by ``factor``.
++
++    Generalises damp_top_directions (2026-12-24, launch.sh MUON_SPECTRAL=band:<lo>:<hi>:<a>). With
++    k = min(m, n) and the singular directions of ``grad`` ranked 1, 2, ... by singular value (smaller
++    Gram matrix's eigendecomposition in fp64, as damp_top_directions), the band is the ranks
++    ceil(lo * k) + 1 ... max(1, ceil(hi * k)): the rank fractions in (lo, hi], counted the way
++    damp_top_directions counts its top ceil(frac * k). lo = 0 selects the same directions with the same
++    arithmetic, so damp_band_directions(u, g, 0, f, a) equals damp_top_directions(u, g, f, a) bitwise.
++    Every direction outside the band stays as it is and the update is not rescaled: the removed part is
++    (1 - factor) x the projection of ``update`` on the band. factor = 1: unchanged; 0: no step along
++    the band. An empty band (ceil(lo * k) >= ceil(hi * k)) returns ``update`` itself.
++    """
++    g = grad.double()
++    wide = g.size(0) < g.size(1)
++    gram = g @ g.t() if wide else g.t() @ g
++    k = gram.size(0)
++    r_hi = min(k, max(1, math.ceil(hi * k)))
++    r_lo = min(k, max(0, math.ceil(lo * k)))
++    if r_lo >= r_hi:
++        return update
++    _, vecs = torch.linalg.eigh(gram)  # ascending
++    band = vecs[:, k - r_hi : k - r_lo].to(update.dtype)
++    if wide:  # band: left singular vectors
++        return update - (1.0 - factor) * (band @ (band.t() @ update))
++    return update - (1.0 - factor) * ((update @ band) @ band.t())
++
++
++@torch.no_grad()
++def nesterov_head_input(nest: torch.Tensor, buf: torch.Tensor, frac: float) -> torch.Tensor:
++    """Muon's Nesterov input with the fresh gradient kept only in the head of the momentum's spectrum.
++
++    2026-12-24, launch.sh MUON_SPECTRAL=nesthead:<frac> (way 3 of the dictionary / index splits). Muon with
++    Nesterov orthogonalizes N = g.lerp(buf, mu) = buf + (1 - mu)(g - buf), buf = the momentum after this step's
++    lerp. With ``nest`` = N this returns
++
++        buf + (1 - mu) [(g - buf) - P_bulk(g - buf)] = nest - P_bulk(nest - buf),
++        P_bulk(X) = (I - U_h U_h^T) X (I - V_h V_h^T),
++
++    U_h, V_h = the top h = ceil(frac * k) singular directions of ``buf`` (k = min(m, n), counted as
++    damp_top_directions counts its top). It uses (1 - mu)(g - buf) = nest - buf, so neither g nor mu is needed.
++    In buf's singular basis the result equals ``nest`` except in the bulk block (both indices > h), where it
++    equals ``buf``: the fresh term enters only through the head. The smaller side's singular vectors come from
++    the smaller Gram matrix's eigendecomposition in fp64 (as damp_top_directions), the larger side's head from
++    a QR of buf times them (the span of U_h, orthonormal to rounding; if buf has rank < h, arbitrary within
++    buf's null space). h = k (frac = 1): ``nest`` itself (plain Muon); h = 0 (frac = 0): ``buf`` itself (what
++    nesterov=False orthogonalizes). Computed in fp64, returned in nest's dtype; ``buf`` is not modified.
++    """
++    b = buf.double()
++    wide = b.size(0) < b.size(1)
++    if wide:
++        b = b.t()
++    k = b.size(1)  # min(m, n); b is m x k with m >= k
++    h = min(k, max(0, math.ceil(frac * k)))
++    if h >= k:
++        return nest
++    if h == 0:
++        return buf
++    _, vecs = torch.linalg.eigh(b.t() @ b)  # ascending
++    v = vecs[:, -h:]  # top h singular vectors on the smaller side, k x h
++    u, _ = torch.linalg.qr(b @ v)  # orthonormal basis of the top h on the larger side, m x h
++    x = nest.double() - buf.double()
++    if wide:
++        x = x.t()
++    x = x - u @ (u.t() @ x)
++    x = x - (x @ v) @ v.t()  # P_bulk(nest - buf)
++    if wide:
++        x = x.t()
++    return (nest.double() - x).to(nest.dtype)
 +
 +
 +class SpectralStepAdapter:
@@ -380,7 +471,7 @@ index 53ac956..9a76193 100644
  class TensorParallelMuon(OrthogonalizedOptimizer):
      """Tensor Parallel Muon optimizer."""
  
-@@ -178,9 +504,23 @@ class TensorParallelMuon(OrthogonalizedOptimizer):
+@@ -178,9 +576,25 @@ class TensorParallelMuon(OrthogonalizedOptimizer):
          extra_scale_factor: float = 1.0,
          pg_collection: Optional[ProcessGroupCollection] = None,
          tp_mode: Literal["blockwise", "duplicated", "distributed"] = "duplicated",
@@ -392,6 +483,8 @@ index 53ac956..9a76193 100644
 +        spectral_step0: int = 0,
 +        spectral_ceil: float = 1.0,
 +        spectral_every: int = 1,
++        spectral_lo: float = 0.0,
++        spectral_nesthead: float = -1.0,
      ) -> None:
          if num_ns_steps < 1:
              raise ValueError(f"num_ns_steps must be at least 1, got {num_ns_steps}")
@@ -404,7 +497,7 @@ index 53ac956..9a76193 100644
  
          def scaled_orthogonalize_fn(
              grad: torch.Tensor,
-@@ -208,6 +548,41 @@ class TensorParallelMuon(OrthogonalizedOptimizer):
+@@ -208,6 +622,68 @@ class TensorParallelMuon(OrthogonalizedOptimizer):
              scale_factor = get_muon_scale_factor(size[0], size[1], mode=scale_mode)
              return orth_grad * scale_factor * extra_scale_factor
  
@@ -420,6 +513,31 @@ index 53ac956..9a76193 100644
 +            return update * scale_factor * extra_scale_factor
 +
 +        newton_schulz_update_fn = scaled_orthogonalize_fn
++        # band (launch.sh MUON_SPECTRAL=band:<lo>:<hi>:<a>) = mode damp with a lower edge spectral_lo > 0:
++        # the step along the rank fractions (lo, hi] multiplied by a (damp_band_directions); lo = 0 is damp
++        if spectral_lo != 0.0:
++            if spectral_mode != "damp":
++                raise ValueError(f"muon_spectral_lo (band) applies to spectral_mode damp only, got {spectral_mode!r}")
++            if not 0.0 < spectral_lo < spectral_param <= 1.0:
++                raise ValueError(
++                    f"band: need 0 < muon_spectral_lo < muon_spectral_param <= 1, got {spectral_lo}, {spectral_param}"
++                )
++        # nesthead (launch.sh MUON_SPECTRAL=nesthead:<frac>, 2026-12-24) = mode ns of another Nesterov input: the
++        # fresh gradient enters only along the head of the momentum's spectrum (nesterov_head_input, orthogonalize)
++        self.spectral_nesthead = None
++        if spectral_nesthead >= 0.0:
++            if spectral_mode != "ns":
++                raise ValueError(f"muon_spectral_nesthead applies to spectral_mode ns only, got {spectral_mode!r}")
++            if not spectral_nesthead <= 1.0:
++                raise ValueError(f"nesthead: need 0 <= muon_spectral_nesthead <= 1, got {spectral_nesthead}")
++            if not nesterov:
++                raise ValueError("muon_spectral_nesthead changes the Nesterov input: needs nesterov=True")
++            if pg_collection is not None and any(
++                get_pg_size(getattr(pg_collection, name, None)) > 1
++                for name in ("tp", "expt_tp", "gtp_remat", "expt_gtp_remat")
++            ):
++                raise ValueError("muon_spectral_nesthead supports tensor parallel size 1 only (no GTP remat)")
++            self.spectral_nesthead = float(spectral_nesthead)
 +
 +        def damped_update_fn(
 +            grad: torch.Tensor,
@@ -429,6 +547,8 @@ index 53ac956..9a76193 100644
 +            if partition_dim is not None and get_pg_size(tp_group) > 1:
 +                raise ValueError("Muon spectral modes support tensor parallel size 1 only")
 +            update = newton_schulz_update_fn(grad, tp_group, partition_dim)
++            if spectral_lo != 0.0:
++                return damp_band_directions(update, grad, spectral_lo, spectral_param, spectral_factor)
 +            return damp_top_directions(update, grad, spectral_param, spectral_factor)
 +
 +        if spectral_mode == "damp":
@@ -446,7 +566,16 @@ index 53ac956..9a76193 100644
          self.pg_collection = pg_collection
          self.tp_mode = tp_mode
          self.split_qkv = split_qkv
-@@ -314,18 +689,40 @@ class TensorParallelMuon(OrthogonalizedOptimizer):
+@@ -278,6 +754,8 @@ class TensorParallelMuon(OrthogonalizedOptimizer):
+         Returns:
+             The orthogonalized gradient tensor.
+         """
++        if self.spectral_nesthead is not None:  # muon-spectral nesthead: the fresh term in the head only
++            grad = self._nesthead_input(p, grad)
+         # TODO(deyuf): switch to group
+         if self.pg_collection:
+             tp_group = (
+@@ -314,18 +792,80 @@ class TensorParallelMuon(OrthogonalizedOptimizer):
                  grad.view(num_query_groups, qkv_split_dim, -1), qkv_split_shapes, dim=1
              )
              qkv_grads = [g.reshape(-1, grad_shape[-1]) for g in qkv_grads]
@@ -487,10 +616,50 @@ index 53ac956..9a76193 100644
 +            self.spectral_adapter.end_step()
 +        return loss
 +
++    def _nesthead_input(self, p: torch.Tensor, grad: torch.Tensor) -> torch.Tensor:
++        """Mode nesthead: the Nesterov input with the fresh gradient kept in the head of buf's spectrum only.
++
++        OrthogonalizedOptimizer.step lerps state["momentum_buffer"] (= buf) towards p.grad (= g) and passes
++        grad = g.lerp(buf, momentum) (nesterov=True) to orthogonalize, so buf of this step is in the state
++        here and grad - buf = (1 - momentum)(g - buf). nesterov_head_input per separately orthogonalized part:
++        Q, K, V of a fused QKV matrix (split as orthogonalize splits them, then concatenated back, so its own
++        split sees the new input), else the whole matrix. frac 0: buf itself (P_bulk = I in every part, as
++        nesterov=False); frac 1: grad itself (plain Muon). The momentum is not changed.
++        """
++        frac = self.spectral_nesthead
++        buf = self.state[p]["momentum_buffer"]
++        if frac == 0.0:
++            return buf
++        if frac == 1.0:
++            return grad
++        if not (self.split_qkv and self.is_qkv_fn(p)):  # type: ignore[misc]
++            return nesterov_head_input(grad, buf, frac)
++        grad_shape = grad.shape
++        qkv_split_shapes = getattr(p, "qkv_split_shapes", None)
++        if qkv_split_shapes is None:
++            qkv_split_shapes = self.qkv_split_shapes
++        if qkv_split_shapes is None or grad_shape[0] % sum(qkv_split_shapes) != 0:
++            raise RuntimeError(
++                f"Muon QKV split (nesthead): grad_shape={tuple(grad_shape)}, split_shapes={qkv_split_shapes}"
++            )
++        qkv_split_dim = sum(qkv_split_shapes)
++        num_query_groups = grad_shape[0] // qkv_split_dim
++        parts = zip(
++            torch.split(grad.view(num_query_groups, qkv_split_dim, -1), qkv_split_shapes, dim=1),
++            torch.split(buf.view(num_query_groups, qkv_split_dim, -1), qkv_split_shapes, dim=1),
++        )
++        parts = [
++            nesterov_head_input(n.reshape(-1, grad_shape[-1]), b.reshape(-1, grad_shape[-1]), frac).view(
++                num_query_groups, -1, grad_shape[-1]
++            )
++            for n, b in parts
++        ]
++        return torch.cat(parts, dim=1).view(grad_shape)
++
  
  class TensorParallelAdaptiveMuon(TensorParallelMuon, AdaptiveMuon):
      """Tensor Parallel Adaptive Muon optimizer.
-@@ -444,6 +841,14 @@ def _muon_config_to_kwargs(config, model_chunks, pg_collection) -> Dict[str, Any
+@@ -444,6 +984,16 @@ def _muon_config_to_kwargs(config, model_chunks, pg_collection) -> Dict[str, Any
  def _adaptive_muon_config_to_kwargs(config, model_chunks, pg_collection) -> Dict[str, Any]:
      """Convert OptimizerConfig to TensorParallelAdaptiveMuon constructor kwargs."""
      kwargs = _muon_config_to_kwargs(config, model_chunks, pg_collection)
@@ -502,14 +671,16 @@ index 53ac956..9a76193 100644
 +    kwargs.pop("spectral_step0", None)
 +    kwargs.pop("spectral_ceil", None)
 +    kwargs.pop("spectral_every", None)
++    kwargs.pop("spectral_lo", None)
++    kwargs.pop("spectral_nesthead", None)
      kwargs.update(_kwargs_from_config(TensorParallelAdaptiveMuon, "adaptive_muon", config))
      return kwargs
  
 diff --git a/megatron/core/optimizer/optimizer_config.py b/megatron/core/optimizer/optimizer_config.py
-index 24f9a03..3deda92 100644
+index 24f9a03..87b1075 100644
 --- a/megatron/core/optimizer/optimizer_config.py
 +++ b/megatron/core/optimizer/optimizer_config.py
-@@ -285,6 +285,42 @@ class OptimizerConfig:
+@@ -285,6 +285,55 @@ class OptimizerConfig:
      muon_extra_scale_factor: float = 1.0
      """Additional scale factor for the muon update."""
  
@@ -548,6 +719,19 @@ index 24f9a03..3deda92 100644
 +    """Mode "adapt", measure only (gain 0): measurement stagger K. Each matrix part is measured on
 +    every K-th step (part j on the steps t with (t + j) % K == 0, scored on step t + 1), so 1/K of
 +    the parts per step: memory and time of the measurement are 1/K. 1 = every part every step."""
++
++    muon_spectral_lo: float = 0.0
++    """Mode "damp" only: lower edge of the damped band (launch.sh MUON_SPECTRAL=band:<lo>:<hi>:<a>).
++    0 = the top muon_spectral_param fraction (plain damp); lo > 0: the step along the momentum's
++    singular directions with rank fraction in (lo, muon_spectral_param] is multiplied by
++    muon_spectral_factor, every other direction unchanged, no rescaling (damp_band_directions)."""
++
++    muon_spectral_nesthead: float = -1.0
++    """Mode "ns" only (launch.sh MUON_SPECTRAL=nesthead:<frac>, 2026-12-24); < 0 = off. 0 <= frac <= 1:
++    Newton-Schulz of buf + (1 - momentum) [(g - buf) - P_bulk(g - buf)] instead of Nesterov's
++    buf + (1 - momentum)(g - buf), P_bulk(X) = (I - U_h U_h^T) X (I - V_h V_h^T), U_h, V_h = the top
++    ceil(frac min(m, n)) singular directions of the momentum buf (per separately orthogonalized part): the
++    fresh gradient g enters only in the head. 0 = Nesterov off (N = buf), 1 = plain Muon (nesterov_head_input)."""
 +
      muon_scalar_optimizer: str = 'adam'
      """Optimizer for nonlinear parameters (embeddings, biases, norms) when using muon.

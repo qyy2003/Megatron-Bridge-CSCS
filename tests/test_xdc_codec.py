@@ -27,7 +27,35 @@ One node, two GPUs, one process per "datacenter":
    send column, acc2 = 0 exactly on send steps.
 7. Two clocks against the replay (analysis/2026-12-22-codec-two-clock/scripts/twoclock.py, imported with
    this module as its xc): encode_two_clock = enc_t and two_clock_state = update_two bitwise on random
-   spectral matrices (send / non-send, burst / hold, h 1 / 5); send without accumulator = _Part.encode (B).
+   spectral matrices (send / non-send, burst / hold, h 1 / 5; since 2026-12-24 also h 2 / 10 / 25 / 50); send
+   without accumulator = _Part.encode (B).
+8. Brief B, stage 1 (2026-12-24, analysis/2026-12-24-band-noise-baselines): (a) every new option off = the
+   two-clock module (snapshot p-819623a7f9c5, sha256 3e62dabc..., loaded by path) bitwise for B1.4+EF, B0.35,
+   E0.71 and the clocks 2:1:hold, 2:5:burst, 4:5:hold (decoded sums, momenta, weights at every step, every CSV
+   column but the timings); (b) scheme N's encode_n on 2048 x 8192 per group T, U, M, L, W: injected energy
+   = lambda |A|^2 within 1%, noise exactly 0 outside the group (and fwd(A_hat - A) outside the group at the
+   fp32 rounding level), zero mean, lambda = 0 -> A_hat = A bitwise; (c) N in the glue: lambda = 0 = exact
+   exchange bitwise (decoded sum = exact sum at every step, e_G = 0); T/U/M/L/W at 0.05 and T at 0.2:
+   decoded sums, momenta, bases identical on both datacenters, injected lambda (eA2 / A2) within 25% of lambda
+   (tiny matrices; the 1% test is (b)), bits 0;
+   (d) clock heads 2, 10, 25, 50: parse_clock, and 2:2:hold, 4:10:hold, 4:25:burst, 8:50:hold in the glue with
+   section 6's checks; (e) configure refuses N with EF, N with a clock, unknown groups, lambda < 0, a group
+   with B.
+9. Brief B, stage 2 (baselines S, K, R): (a) pure functions on synthetic parts: S = mean|X| sign(X), bits = an
+   independent entropy count (+ the closed form h(p) for a part with a known sign share); K keeps exactly the k
+   largest entries, as signed powers of two bracketing them, natural rounding unbiased (mean over 400 draws),
+   bits = independent joint-symbol count and = N h(k/N) + k H(sign, exponent | kept) (chain rule); R = P P^T X up
+   to the bf16 factors, converges to the top-r SVD projection under repeated steps on a fixed X, bits 16 r (m + n);
+   (b) in the glue with error feedback (S, K:0.05, K:0.15, R:0.07): residual eps_t = A + eps_(t-1) - A_hat as
+   sent, summed message errors = -(last residual), decoded sums and momenta identical on both datacenters, CSV
+   bits = an independent count every step; configure refuses K / R fractions outside (0, 1].
+10. Brief B, B3 (accounting): (a) bin_entropies: ent + TABLE used = entropy_per_bin, conditional <= marginal, 0
+   when the symbols are a function of the dither bucket; (b) the arithmetic coder decodes its stream back to the
+   symbols (per-bin contexts) and its size is the entropy term + < 0.1 % + 64 bits; (c) in the glue (B1.4 + EF,
+   bins every 2 and coder every 3 coded steps; two clocks 2:5:hold with bins every step): per (step, kind) the bins
+   CSV's bits summed over the bins = the main CSV's bits, head-only steps mark bins 0-3 sent only, shares finite,
+   coder rows with stream >= entropy; (d) bins / coder / lean on: decoded sums, momenta, weights bitwise as without
+   them, main CSV identical but the columns lean sets to nan; lean frees the shadow and the bias sums.
 
 Prints "CHECK PASS/FAIL ..." lines and "ALL PASSED" (exit 0) or "FAILED: ..." (exit 1).
 """
@@ -55,6 +83,10 @@ OLD_MODULE = os.environ.get("XDC_OLD_MODULE", "/iopsstor/scratch/cscs/yqin/mbcsc
                             "3rdparty/Megatron-LM/megatron/core/optimizer/xdc_codec.py")
 OLD_SHA256 = "f52ec80cf91b8476659be94c7a26cbd2c51955a6c7f9e877b60bc961ade9261d"
 TWOCLOCK = os.path.join(ROOT, "analysis/2026-12-22-codec-two-clock/scripts")
+# the two-clock module (patch sha256 9fab887a...; snapshot of 5690936), reference for "new options off" (section 8)
+PREV_MODULE = os.environ.get("XDC_PREV_MODULE", "/capstor/scratch/cscs/yqin/mbcscs/code-xdcclock/mb-c0e164ed2a_mlm-a0f793dfa4_p-819623a7f9c5/"
+                             "3rdparty/Megatron-LM/megatron/core/optimizer/xdc_codec.py")
+PREV_SHA256 = "3e62dabcd09e05c9cb5f096c76e0e6dac62421da4336d0189635a4624107be2b"
 
 dist.init_process_group("nccl")
 RANK, WORLD = dist.get_rank(), dist.get_world_size()
@@ -256,24 +288,29 @@ def gradient(name, t, shape):
     return sig + 0.5 * torch.randn(r, c, generator=g, device=DEV)
 
 
-def run_glue(spec_s, alpha, steps, tag, ef=False, clock=None, mod=None, record=None):
+def run_glue(spec_s, alpha, steps, tag, ef=False, clock=None, mod=None, record=None, group=None, extra=None):
     """clock: two clocks 'k:h:mode' (B + EF); mod: the codec module (default: the snapshot's); record: a list that
     gets (decoded sum, momenta, weights) after every step and the CSV rows at the end."""
     M = X if mod is None else mod
     out = os.path.join(OUT, tag)
-    if clock is None:
-        M.configure(spec_s, alpha, out, diag_every=2, gain_every=3, ef=ef)
-    else:
-        M.configure(spec_s, alpha, out, diag_every=2, gain_every=3, ef=ef, clock=clock)
+    kw = {}
+    if clock is not None:
+        kw["clock"] = clock
+    if group is not None:  # scheme N
+        kw["group"] = group
+    kw.update(extra or {})  # B3 options
+    M.configure(spec_s, alpha, out, diag_every=2, gain_every=3, ef=ef, **kw)
     ck = X.parse_clock(clock)
     if ck is not None:
         M._codec.debug = {}
     names, models, mains, muon, opt, group, grad_data = fake_model()
     ok_sum = ok_mom = ok_exact = ok_warm = ok_resid = ok_basis = ok_dsend = True
+    dec_exact = True  # decoded sum = exact sum at every step (scheme N at lambda 0)
     cum = None  # error feedback: sum over coded steps of (sent - own), units of A
     tel = {}  # two clocks, per matrix, float64 sums over coded steps: pure messages, A, views as applied, views before bf16
     exp_bits = defaultdict(float)  # two clocks: (step, kind) -> bits counted here (send: all bins, else head bins)
     full_bits = defaultdict(float)  # (step, kind) -> bits of all bins
+    base_bits = defaultdict(float)  # baselines S / K / R: (step, kind) -> bits counted here
     for t in range(steps):
         M.set_step(100 + t)
         for name, mp in zip(names, models):
@@ -281,8 +318,10 @@ def run_glue(spec_s, alpha, steps, tag, ef=False, clock=None, mod=None, record=N
         exact = grad_data.clone()
         dist.all_reduce(exact)
         entries = M._codec.entries
-        old = [e.resid.clone() for e in entries] if ef and ck is None and entries is not None else None
+        old = [e.resid.to(DEV).clone() for e in entries] if ef and ck is None and entries is not None else None  # lean: host
         M.on_grad_sync(group, dist.ReduceOp.SUM)
+        # the diagnostic exact sum of this step (lean frees the own / exact copies at the end of before_step)
+        exact_now = next(iter(M._codec.recs.values())).exact.clone() if t >= 1 else None
         if ck is not None and entries is not None:  # coded step (t >= 1): n_coded = t - 1
             for e in entries:
                 d = M._codec.debug[e.name]
@@ -298,14 +337,14 @@ def run_glue(spec_s, alpha, steps, tag, ef=False, clock=None, mod=None, record=N
             for e, o, c in zip(entries, old, cum):
                 A = e.slice(e.rec.own).float() * 2
                 sent = e.slice(e.rec.view).float() * 2
-                ok_resid &= torch.equal(e.resid, (A + o) - sent)
+                ok_resid &= torch.equal(e.resid.to(DEV), (A + o) - sent)
                 c += sent - A
         dist.all_reduce(grad_data)
         clip = 0.8 if t == 4 else 1.0
         for mp, main in zip(models, mains):
             main.grad = mp.main_grad.float() * clip
         M.before_step(opt)
-        if ck is not None and t >= 1:  # bits of this step's messages, counted independently of the codec
+        if ck is not None and t >= 1 and not (extra or {}).get("lean"):  # bits counted independently (lean frees the symbols)
             hb = X.CLOCK_HEAD_BINS[ck[1]]
             for e in M._codec.entries:
                 for p in e.parts:
@@ -315,6 +354,10 @@ def run_glue(spec_s, alpha, steps, tag, ef=False, clock=None, mod=None, record=N
                     head = X.entropy_bits(p.q[H], bm[H], X.NB) + X.SIDE * (hb + 1)
                     exp_bits[(100 + t, p.kind)] += allb if t % ck[0] == 0 else head
                     full_bits[(100 + t, p.kind)] += allb
+        if spec_s in ("S", "K", "R") and t >= 1:
+            for e in M._codec.entries:
+                for p in e.parts:
+                    base_bits[(100 + t, p.kind)] += 16.0 * p.r * (p.m + p.n) if spec_s == "R" else indep_bits(p.q) + X.SIDE
         muon.step()
         M.after_step(opt)
         ok_sum &= same_on_both(grad_data)
@@ -325,11 +368,11 @@ def run_glue(spec_s, alpha, steps, tag, ef=False, clock=None, mod=None, record=N
         if record is not None:
             record.append((grad_data.clone(), [muon.state[p]["momentum_buffer"].clone() for p in mains],
                            [p.detach().clone() for p in mains]))
+        dec_exact &= torch.equal(grad_data, exact)
         if t == 0:
             ok_warm &= torch.equal(grad_data, exact)
         else:
-            rec = next(iter(M._codec.recs.values()))
-            ok_exact &= torch.equal(rec.exact, exact)
+            ok_exact &= torch.equal(exact_now, exact)
     M.finish()
     if ck is not None:
         k, h, mode = ck
@@ -337,7 +380,7 @@ def run_glue(spec_s, alpha, steps, tag, ef=False, clock=None, mod=None, record=N
         tmax = hmax = vmax = 0.0
         for e in cdc.entries:
             s = tel[e.name]
-            tmax = max(tmax, rel(s[1] - e.resid.double() - e.acc.double(), s[0]))
+            tmax = max(tmax, rel(s[1] - e.resid.to(DEV).double() - e.acc.double(), s[0]))
             if mode == "hold":
                 pend = e.hold.double() * (cdc.hold_left / k)
                 hmax = max(hmax, rel(s[3] + pend, s[0]))
@@ -354,7 +397,7 @@ def run_glue(spec_s, alpha, steps, tag, ef=False, clock=None, mod=None, record=N
     if ef and ck is None:
         check(f"{tag}: residual update eps_t = A + eps_(t-1) - A_hat (as sent)", ok_resid and cum is not None)
         # telescoping: the coded steps' errors add up to minus the last residual (not sqrt(T) x)
-        tel = max(rel(c, -e.resid) for c, e in zip(cum, X._codec.entries))
+        tel = max(rel(c, -e.resid.to(DEV)) for c, e in zip(cum, X._codec.entries))
         check(f"{tag}: summed message errors = -(last residual)", tel < 1e-4, f"max rel diff {tel:.1e}")
     check(f"{tag}: decoded sums bitwise identical on both datacenters", ok_sum)
     check(f"{tag}: momenta bitwise identical on both datacenters", ok_mom)
@@ -372,11 +415,16 @@ def run_glue(spec_s, alpha, steps, tag, ef=False, clock=None, mod=None, record=N
               f"{sum(sends)} send rows of {len(rows)}")
         ok_acc = all((float(r["acc2"]) == 0.0) == s for r, s in zip(rows, sends))
         check(f"{tag}: CSV acc2 = 0 exactly on send steps", ok_acc)
-        berr = max(abs(float(r["bits"]) - exp_bits[(int(r["step"]), r["kind"])]) / exp_bits[(int(r["step"]), r["kind"])]
+        if not (extra or {}).get("lean"):  # lean: its bits = non-lean's, checked by the CSV comparison
+            berr = max(abs(float(r["bits"]) - exp_bits[(int(r["step"]), r["kind"])]) / exp_bits[(int(r["step"]), r["kind"])]
+                       for r in rows)
+            check(f"{tag}: CSV bits = own count (send steps: all bins; else head bins only)", berr < 1e-9, f"max rel diff {berr:.1e}")
+            fewer = all(float(r["bits"]) < full_bits[(int(r["step"]), r["kind"])] for r, s in zip(rows, sends) if not s)
+            check(f"{tag}: non-send steps count fewer bits than all bins", fewer)
+    if spec_s in ("S", "K", "R") and rows:
+        berr = max(abs(float(r["bits"]) - base_bits[(int(r["step"]), r["kind"])]) / base_bits[(int(r["step"]), r["kind"])]
                    for r in rows)
-        check(f"{tag}: CSV bits = own count (send steps: all bins; else head bins only)", berr < 1e-9, f"max rel diff {berr:.1e}")
-        fewer = all(float(r["bits"]) < full_bits[(int(r["step"]), r["kind"])] for r, s in zip(rows, sends) if not s)
-        check(f"{tag}: non-send steps count fewer bits than all bins", fewer)
+        check(f"{tag}: CSV bits = independent count every step", berr < 1e-9, f"max rel diff {berr:.1e}")
     if record is not None:
         record.append(rows)
     tot = defaultdict(float)
@@ -392,6 +440,8 @@ def run_glue(spec_s, alpha, steps, tag, ef=False, clock=None, mod=None, record=N
         eO=math.sqrt(tot["eO2"] / tot["O2"]) if tot["O2"] else float("nan"),
         eps=math.sqrt(tot["eps2"] / tot["A2"]) if tot["A2"] else float("nan"),
         acc=math.sqrt(tot["acc2"] / tot["A2"]) if tot["A2"] else float("nan"),
+        lam=tot["eA2"] / tot["A2"] if tot["A2"] else float("nan"),
+        dec_exact=1.0 if dec_exact else 0.0,
     )
     print(f"[r{RANK}] {tag}: " + ", ".join(f"{k} {v:.4f}" for k, v in res.items()), flush=True)
     return res
@@ -517,7 +567,7 @@ def test_twoclock_replay():
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             for (m, n), seed in (((256, 512), 11), ((200, 448), 12)):
-                for h in (1, 5):
+                for h in (1, 2, 5, 10, 25, 50):
                     hb = X.CLOCK_HEAD_BINS[h]
                     tag = f"{m}x{n} h{h}"
                     pm = X._Part(0, (m, n), "t", "B", DEV)
@@ -583,6 +633,361 @@ def test_twoclock_replay():
                                 check(f"send without accumulator = _Part.encode B ({tag})", okb)
     finally:
         torch.use_deterministic_algorithms(prev)
+
+
+# ------------------------------------------------------------------------------------------------
+# 8. Brief B, stage 1: new options off = the two-clock module; scheme N; clock heads 2, 10, 25, 50
+# ------------------------------------------------------------------------------------------------
+
+
+def load_prev_module():
+    import hashlib
+
+    if not os.path.exists(PREV_MODULE):
+        return None, "missing"
+    sha = hashlib.sha256(open(PREV_MODULE, "rb").read()).hexdigest()
+    if sha != PREV_SHA256:
+        return None, f"sha256 {sha[:16]}"
+    spec_p = importlib.util.spec_from_file_location("xdc_codec_prev", PREV_MODULE)
+    mod = importlib.util.module_from_spec(spec_p)
+    spec_p.loader.exec_module(mod)
+    return mod, sha[:16]
+
+
+def test_brief_b_off():
+    """(a) every new option off = the two-clock module, bitwise."""
+    prev, info = load_prev_module()
+    check("two-clock module loaded (new options off comparison)", prev is not None, f"{PREV_MODULE}: {info}")
+    if prev is None:
+        return
+    check("LOG_FIELDS unchanged", tuple(X.LOG_FIELDS) == tuple(prev.LOG_FIELDS))
+    for s, a, ef, clock, steps in (("B", 1.4, True, None, 8), ("B", 0.35, False, None, 8), ("E", 0.71, False, None, 8),
+                                   ("B", 1.4, True, "2:1:hold", 11), ("B", 1.4, True, "2:5:burst", 11),
+                                   ("B", 1.4, True, "4:5:hold", 11)):
+        tag = f"{s}{a}{'ef' if ef else ''}{'-ck' + clock.replace(':', '') if clock else ''}"
+        rn, rp = [], []
+        run_glue(s, a, steps, f"bb-new-{tag}", ef=ef, clock=clock, record=rn)
+        run_glue(s, a, steps, f"bb-prev-{tag}", ef=ef, clock=clock, mod=prev, record=rp)
+        rows_n, rows_p = rn.pop(), rp.pop()
+        check(f"new options off, {tag}: decoded sums, momenta, weights bitwise = two-clock module (every step)",
+              same_run(rn, rp), f"{len(rn)} steps")
+        check(f"new options off, {tag}: every CSV column = two-clock module (but timings)",
+              same_rows(rows_n, rows_p, prev.LOG_FIELDS), f"{len(rows_n)} rows")
+
+
+def test_noise_pure():
+    """(b) encode_n on a 2048 x 8192 part: energy, support, mean; lambda = 0."""
+    m, n, lam = 2048, 8192, 0.05
+    A = spectral_matrix(m, n, 21, decay=2.0) + 0.05 * torch.randn(m, n, device=DEV, generator=torch.Generator(device=DEV).manual_seed(22))
+    Nb = spectral_matrix(m, n, 23, decay=2.5)
+    A2 = float(X.s64(A))
+    for G, (lo, hi) in X.NOISE_GROUPS.items():
+        p = X._Part(0, (m, n), "t", "N", DEV, group=G)
+        p.basis.copy_(X.Basis.build(Nb))
+        bm = p.bmap()
+        gm = (bm >= lo) & (bm <= hi)
+        key = (500, "t", 0, RANK)
+        Ah, Z = X.encode_n(A, p.basis, gm.float(), p.n_g, lam, X.make_gen(DEV, "xdc", *key))
+        Ah2 = p.encode(A, "N", lam, X.make_gen(DEV, "xdc", *key))
+        z2 = float(X.s64(Z))
+        e2 = float(p.err[0])
+        out_z = float(Z[~gm].abs().max()) if bool((~gm).any()) else 0.0
+        C = p.basis.fwd(Ah - A)
+        leak = float(X.s64(C[~gm])) / max(float(X.s64(C[gm])), 1e-300) if bool((~gm).any()) else 0.0
+        sd = math.sqrt(lam * A2 / p.n_g)  # rms of one coefficient's noise
+        zmean = float(Z[gm].double().sum()) / (sd * math.sqrt(p.n_g))
+        tag = f"N:{G} (bins {lo}-{hi}, {p.n_g} coefficients)"
+        check(f"encode_n {tag}: |Z|^2 = lambda |A|^2 within 1%", abs(z2 / (lam * A2) - 1) < 0.01, f"ratio {z2 / (lam * A2):.4f}")
+        check(f"encode_n {tag}: injected energy |A_hat - A|^2 (_Part.encode, err[0]) = lambda |A|^2 within 1%",
+              abs(e2 / (lam * A2) - 1) < 0.01 and torch.equal(Ah, Ah2), f"ratio {e2 / (lam * A2):.4f}")
+        check(f"encode_n {tag}: noise exactly 0 outside the group; fwd(A_hat - A) outside / inside < 1e-9",
+              out_z == 0.0 and leak < 1e-9 and int(gm.sum()) == p.n_g, f"max |Z| outside {out_z}, leak {leak:.1e}")
+        check(f"encode_n {tag}: zero mean (|sum Z| < 5 sd sqrt(n_G))", abs(zmean) < 5, f"sum / (sd sqrt n) {zmean:.2f}")
+        check(f"encode_n {tag}: bits 0, steps untouched", p.bits("N") == 0.0 and float(p.steps.abs().max()) == 0.0)
+        A0, _ = X.encode_n(A, p.basis, gm.float(), p.n_g, 0.0, X.make_gen(DEV, "xdc", *key))
+        check(f"encode_n {tag}: lambda 0 -> A_hat = A bitwise", torch.equal(A0, A))
+        del p, bm, gm, Ah, Ah2, Z, C, A0
+    torch.cuda.empty_cache()
+
+
+def test_noise_glue():
+    """(c) scheme N in the glue."""
+    for G in ("W", "T"):
+        res = run_glue("N", 0.0, 6, f"N{G}0", group=G)
+        # e_O: the shadow momentum takes the exact sum times the clip factor recomputed in float64 (step 104 clips by 0.8),
+        # so it can differ from the run's momentum in the last bit even with an exact exchange
+        check(f"N:{G}:0 = exact exchange: decoded sum = exact sum bitwise at every step, e_G = 0, e_O < 1e-5, bits 0",
+              res["dec_exact"] == 1.0 and res["eG"] == 0.0 and res["eO"] < 1e-5 and res["bits"] == 0.0, str(res))
+    for G, lam in (("T", 0.05), ("U", 0.05), ("M", 0.05), ("L", 0.05), ("W", 0.05), ("T", 0.2)):
+        res = run_glue("N", lam, 8, f"N{G}{lam}", group=G)
+        # tiny matrices (96 x 256 ...): a group may hold a few hundred coefficients, so the per-run ratio scatters by ~10%
+        check(f"N:{G}:{lam}: injected lambda (sum eA2 / sum A2) within 25% of lambda, bits 0, no residual",
+              abs(res["lam"] / lam - 1) < 0.25 and res["bits"] == 0.0 and res["eps"] == 0.0 and res["dec_exact"] == 0.0,
+              str(res))
+
+
+def test_clock_heads():
+    """(d) clock heads 2, 10, 25, 50; (e) configure refusals."""
+    ok = all(X.parse_clock(f"3:{h}:hold") == (3, h, "hold") for h in (1, 2, 5, 10, 25, 50))
+    ok &= [X.CLOCK_HEAD_BINS[h] for h in (1, 2, 5, 10, 25, 50)] == [1, 2, 3, 4, 5, 6]
+    try:
+        X.parse_clock("2:3:hold")
+        ok = False
+    except ValueError:
+        pass
+    check("parse_clock: h 1, 2, 5, 10, 25, 50 -> last head bin 1, 2, 3, 4, 5, 6; h 3 refused", ok)
+    for clock in ("2:2:hold", "4:10:hold", "4:25:burst", "8:50:hold"):
+        res = run_glue("B", 1.4, 11, f"ck-{clock.replace(':', '')}", ef=True, clock=clock)
+        check(f"clock {clock}: plausible rate and errors", 0.005 < res["bits"] < 8 and 0.01 < res["eG"] < 3 and res["eO"] == res["eO"],
+              str(res))
+    for kw, what in ((dict(scheme="N", alpha=0.05, group="T", ef=True), "N with error feedback"),
+                     (dict(scheme="N", alpha=0.05, group="T", clock="2:5:hold"), "N with a clock"),
+                     (dict(scheme="N", alpha=0.05, group="X"), "N with group X"),
+                     (dict(scheme="N", alpha=0.05), "N without a group"),
+                     (dict(scheme="N", alpha=-0.1, group="T"), "N with lambda < 0"),
+                     (dict(scheme="B", alpha=1.4, group="T"), "a group with scheme B"),
+                     (dict(scheme="Q", alpha=1.0), "scheme Q")):
+        try:
+            X.configure(**kw)
+            check(f"configure refuses {what}", False)
+        except ValueError:
+            check(f"configure refuses {what}", True)
+    X._codec = None
+
+
+# ------------------------------------------------------------------------------------------------
+# 9. Brief B, stage 2: baselines S, K, R
+# ------------------------------------------------------------------------------------------------
+
+
+def indep_bits(q):
+    """Empirical entropy of integer symbols + TABLE per used symbol, counted with torch.unique on the CPU in float64
+    (independent of X.entropy_bits)."""
+    _, c = torch.unique(q.detach().cpu().long().flatten(), return_counts=True)
+    c = c.double()
+    return float(-(c * torch.log2(c / c.sum())).sum()) + X.TABLE * c.numel()
+
+
+def h2(p):
+    return 0.0 if p <= 0 or p >= 1 else -(p * math.log2(p) + (1 - p) * math.log2(1 - p))
+
+
+def test_baselines_pure():
+    g = torch.Generator(device=DEV).manual_seed(31)
+    m, n = 256, 1024
+    # S: scaled sign; a part with exactly 25 % negative entries has sign entropy h(0.25) per value
+    A = torch.randn(m, n, device=DEV, generator=g)
+    Ah, q, sc = X.encode_s(A)
+    ok = torch.equal(Ah, torch.sign(A) * (A.double().abs().sum() / A.numel()).float()) and torch.equal(q, torch.sign(A))
+    check("S: message = mean|X| sign(X)", ok, f"scale {float(sc):.4f}")
+    B = A.abs() + 0.1
+    B.view(-1)[: (m * n) // 4] *= -1
+    p = X._Part(0, (m, n), "t", "S", DEV)
+    Bh = p.encode(B, "S", 1.0, X.make_gen(DEV, "xdc", 1, "t", 0, RANK))
+    want = m * n * h2(0.25) + 2 * X.TABLE + X.SIDE
+    check("S: bits of a part with 25 % negative signs = N h(0.25) + 2 TABLE + SIDE", abs(p.bits("S") - want) < 1e-6 * want
+          and abs(p.bits("S") - (indep_bits(p.q) + X.SIDE)) < 1e-6 * want, f"{p.bits('S'):.1f} vs {want:.1f}")
+    check("S: err[0] = |A_hat - A|^2", abs(float(p.err[0]) - float(X.s64(Bh - B))) <= 1e-9 * float(X.s64(B)))
+    # K: top-k with natural compression
+    for frac in (0.05, 0.15):
+        A = torch.randn(m, n, device=DEV, generator=g) * torch.logspace(0, -2, n, device=DEV)
+        Ah, qk, emin, k = X.encode_k(A, frac, X.make_gen(DEV, "xdc", 2, "t", 0, RANK))
+        nzm = Ah != 0
+        thr = A.abs().flatten().kthvalue(m * n - k + 1).values
+        okk = int(nzm.sum()) == k and k == round(frac * m * n) and bool((A.abs()[nzm] >= thr).all())
+        a, v = A[nzm].abs().double(), Ah[nzm].abs().double()
+        e = torch.log2(v)
+        okp = bool((e == e.round()).all()) and bool((torch.sign(Ah[nzm]) == torch.sign(A[nzm])).all())
+        okp &= bool(((v >= a / 2 * (1 - 1e-6)) & (v <= 2 * a * (1 + 1e-6))).all())
+        check(f"K:{frac}: exactly k = {k} entries sent, the largest in magnitude", okk)
+        check(f"K:{frac}: sent values are signed powers of two within a factor 2 of the entry", okp)
+        # unbiased: mean of 400 independent roundings of the kept values
+        acc = torch.zeros(k, dtype=torch.float64, device=DEV)
+        idx = nzm.flatten().nonzero().squeeze(1)
+        for s in range(400):
+            Ahs, _, _, _ = X.encode_k(A, frac, X.make_gen(DEV, "unb", s))
+            acc += Ahs.flatten()[idx].double()
+        acc /= 400
+        bias = float((acc - A.flatten()[idx].double()).norm() / A.flatten()[idx].double().norm())
+        # each rounding has relative sd <= ~0.35, so the mean of 400 has ~0.02; a biased rounding would show ~0.1-0.3
+        check(f"K:{frac}: natural rounding unbiased (|mean of 400 - X| / |X| over the kept entries < 0.03)", bias < 0.03, f"{bias:.4f}")
+        p = X._Part(0, (m, n), "t", "K", DEV)
+        p.encode(A, "K", frac, X.make_gen(DEV, "xdc", 2, "t", 0, RANK))
+        bits = p.bits("K")
+        ib = indep_bits(p.q) + X.SIDE
+        # chain rule: H(symbols) = N h(k/N) + k H(sign, exponent | kept); tables and side counted separately
+        _, cc = torch.unique(p.q[p.q != 0].cpu(), return_counts=True)
+        cc = cc.double()
+        hk = float(-(cc * torch.log2(cc / cc.sum())).sum())
+        chain = (m * n) * h2(k / (m * n)) + hk + X.TABLE * (cc.numel() + 1) + X.SIDE
+        check(f"K:{frac}: bits = independent joint count = positions N h(k/N) + values (chain rule)",
+              abs(bits - ib) < 1e-6 * bits and abs(bits - chain) < 1e-6 * bits,
+              f"{bits / (m * n):.4f} bits/value (positions {h2(k / (m * n)):.4f}, values {hk / (m * n):.4f})")
+    # R: rank r with warm start
+    m, n, frac = 128, 384, 0.07
+    rr = round(frac * m)  # a clear spectral gap after rank rr, so that the power iteration converges in 30 steps
+    Uq, _ = torch.linalg.qr(torch.randn(m, m, device=DEV, generator=g))
+    Vq, _ = torch.linalg.qr(torch.randn(n, m, device=DEV, generator=g))
+    sv = torch.cat([torch.linspace(1.0, 0.5, rr, device=DEV), 0.05 * torch.logspace(0, -2, m - rr, device=DEV)])
+    A = (Uq * sv) @ Vq.T
+    p = X._Part(0, (m, n), "t", "R", DEV)
+    Ah = p.encode(A, "R", frac, X.make_gen(DEV, "xdc", 3, "t", 0, RANK))
+    r = p.r
+    Q0 = None
+    okr = r == round(frac * m) and p.Qr.shape == (n, r) and p.bits("R") == 16.0 * r * (m + n)
+    check("R: r = round(frac m), warm start n x r, bits = 16 r (m + n)", okr, f"r {r}, {p.bits('R') / (m * n):.3f} bits/value")
+    for _ in range(30):  # repeated steps on the same X: the warm-started power iteration converges to the top-r subspace
+        Q0 = p.Qr.clone()
+        Ah = p.encode(A, "R", frac, X.make_gen(DEV, "xdc", 3, "t", 0, RANK))
+    P = torch.linalg.qr(A @ Q0).Q
+    proj = P @ (P.T @ A)
+    U, S, Vh = torch.linalg.svd(A.double(), full_matrices=False)
+    best = (U[:, :r] * S[:r]) @ Vh[:r]
+    check("R: message = P P^T X up to the bf16 factors", rel(Ah, proj) < 1e-2, f"rel {rel(Ah, proj):.1e}")
+    check("R: after 30 warm-started steps on a fixed X = its best rank-r approximation (to bf16)", rel(Ah.double(), best) < 1e-2,
+          f"rel {rel(Ah.double(), best):.1e}")
+    for kw, what in ((dict(scheme="K", alpha=0.0), "K with frac 0"), (dict(scheme="K", alpha=1.5), "K with frac 1.5"),
+                     (dict(scheme="R", alpha=2.0), "R with frac 2")):
+        try:
+            X.configure(**kw)
+            check(f"configure refuses {what}", False)
+        except ValueError:
+            check(f"configure refuses {what}", True)
+    X._codec = None
+
+
+def test_baselines_glue():
+    for s, a in (("S", 1.0), ("K", 0.05), ("K", 0.15), ("R", 0.07)):
+        res = run_glue(s, a, 8, f"{s}{a}ef", ef=True)
+        check(f"{s}:{a} + EF: plausible rate and residual", 0.05 < res["bits"] < 20 and 0 < res["eps"] < 3 and res["eO"] == res["eO"],
+              str(res))
+
+
+# ------------------------------------------------------------------------------------------------
+# 10. Brief B, B3: accounting additions
+# ------------------------------------------------------------------------------------------------
+
+
+def test_accounting_pure():
+    g = torch.Generator(device=DEV).manual_seed(41)
+    m, n = 256, 1024
+    p = X._Part(0, (m, n), "t", "B", DEV)
+    Nb = spectral_matrix(m, n, 42, decay=2.5)
+    p.basis.copy_(X.Basis.build(Nb))
+    A = spectral_matrix(m, n, 43, decay=2.0) + 0.02 * torch.randn(m, n, device=DEV, generator=g)
+    p.encode(A, "B", 1.4, X.make_gen(DEV, "xdc", 7, "t", 0, RANK))
+    bm = p.bmap()
+    u = torch.rand((m, n), generator=X.make_gen(DEV, "xdc", 7, "t", 0, RANK), device=DEV, dtype=torch.float32) - 0.5
+    ent, used, entc, usedc = X.bin_entropies(p.q, bm, u)
+    epb = X.entropy_per_bin(p.q, bm)
+    ok = all(abs(ent[b] + X.TABLE * used[b] - epb[b]) <= 1e-9 * max(epb[b], 1) for b in range(X.NB))
+    check("bin_entropies: ent + TABLE used = entropy_per_bin (every bin)", ok)
+    check("bin_entropies: conditional on the dither <= marginal (every bin)", all(entc[b] <= ent[b] + 1e-6 for b in range(X.NB)),
+          f"bits/value marginal {sum(ent) / (m * n):.4f}, conditional {sum(entc) / (m * n):.4f}")
+    bk = ((u.double() + 0.5) * X.DITHER_BUCKETS).floor().clamp(0, X.DITHER_BUCKETS - 1).long()
+    _, _, entd, _ = X.bin_entropies(bk.to(torch.int32) - 3, bm, u)
+    check("bin_entropies: symbols = function of the dither bucket -> conditional entropy 0", max(entd) == 0.0, f"{max(entd)}")
+    # lean's low-memory count: the same number as entropy_bits (row chunks; dense and unique paths; with and without bins)
+    qw = p.q.clone()
+    qw[0, 0], qw[1, 1] = 2**25, -(2**25)  # symbol range > 2**26: the unique path
+    pairs = ((X.entropy_bits(p.q, bm, X.NB), X.entropy_bits_lowmem(p.q, p.rb, X.NB, rows=7)),
+             (X.entropy_bits(p.q), X.entropy_bits_lowmem(p.q, rows=13)),
+             (X.entropy_bits(qw, bm, X.NB), X.entropy_bits_lowmem(qw, p.rb, X.NB, rows=50)),
+             (X.entropy_bits(qw), X.entropy_bits_lowmem(qw, rows=33)))
+    check("entropy_bits_lowmem = entropy_bits exactly (B with bins, E, both on the dense and the unique path)",
+          all(a == b for a, b in pairs), str([(round(a, 3), round(b, 3)) for a, b in pairs]))
+    check("_Part.bits_lowmem = _Part.bits (B)", p.bits_lowmem("B") == p.bits("B"))
+    lw = X.bin_entropies_lowmem(p.q, p.rb, u, rows=9)
+    check("bin_entropies_lowmem = bin_entropies exactly (marginal, used, conditional, used pairs)",
+          lw == (ent, used, entc, usedc))
+    # arithmetic coder on B's symbols with per-bin contexts
+    sym, ctx = p.q.long().flatten().tolist(), bm.flatten().tolist()
+    tables = X.rc_tables(sym, ctx)
+    t0 = time.time()
+    bits = X.range_encode(sym, ctx, tables)
+    t_enc = time.time() - t0
+    back = X.range_decode(bits, ctx, tables)
+    over = len(bits) - sum(ent)
+    check("arithmetic coder: decode(encode(symbols)) = symbols (per-bin contexts)", back == sym, f"{len(sym)} symbols")
+    check("arithmetic coder: stream = entropy term + < 0.1 % + 64 bits", 0 <= over <= 1e-3 * sum(ent) + 64,
+          f"stream {len(bits)} bits, entropy {sum(ent):.1f}, over {over:.1f}; encode {t_enc:.2f} s for {len(sym)} symbols")
+    ws = [0, 0, 5, -7, 0, 0, 0, 3] * 50
+    wt = X.rc_tables(ws, [0] * len(ws))
+    check("arithmetic coder: round trip on a small skewed stream", X.range_decode(X.range_encode(ws, [0] * len(ws), wt), [0] * len(ws), wt) == ws)
+    for kw, what in ((dict(scheme="E", alpha=0.7, bins_every=2), "bins_every with scheme E"),
+                     (dict(scheme="B", alpha=1.4, rc_every=-1), "rc_every < 0")):
+        try:
+            X.configure(**kw)
+            check(f"configure refuses {what}", False)
+        except ValueError:
+            check(f"configure refuses {what}", True)
+    X._codec = None
+
+
+def read_csv(tag, name):
+    path = os.path.join(OUT, tag, f"{name}_r{RANK:03d}.csv")
+    return list(csv.DictReader(open(path))) if os.path.exists(path) else []
+
+
+def test_accounting_glue():
+    # (c) bins and coder rows against the main CSV
+    for tag, clock, be, re_, steps in (("acc-B1.4ef", None, 2, 3, 9), ("acc-ck25h", "2:5:hold", 1, 2, 9)):
+        res = run_glue("B", 1.4, steps, tag, ef=True, clock=clock, extra=dict(bins_every=be, rc_every=re_))
+        main = {(int(r["step"]), r["kind"]): float(r["bits"]) for r in read_csv(tag, "xdc")}
+        sends = {int(r["step"]): float(r["send"]) for r in read_csv(tag, "xdc")}
+        brows = read_csv(tag, "xdc_bins")
+        bsum = defaultdict(float)
+        okf, ok_sent = True, True
+        for r in brows:
+            bsum[(int(r["step"]), r["kind"])] += float(r["bits"])
+            v = float(r["values"])
+            if v > 0:
+                okf &= math.isfinite(float(r["nu2n"]) / max(float(r["sig2"]), 1e-300)) and 0 <= float(r["capped"]) <= v
+                okf &= float(r["entc"]) <= float(r["ent"]) + 1e-6
+            if clock is not None and sends.get(int(r["step"])) == 0.0:
+                ok_sent &= float(r["sent"]) == (1.0 if int(r["bin"]) <= 3 else 0.0)
+        want_steps = {100 + t for t in range(1, steps) if (t - 1) % be == 0}
+        got_steps = {int(r["step"]) for r in brows}
+        err = max((abs(bsum[k] - main[k]) / main[k] for k in bsum), default=1.0)
+        check(f"{tag}: bins CSV on coded steps n_coded % {be} == 0", got_steps == want_steps, f"{sorted(got_steps)}")
+        check(f"{tag}: bins CSV bits summed over the bins = main CSV bits (every step, kind)", err < 1e-9 and len(bsum) > 0,
+              f"max rel diff {err:.1e}, {len(bsum)} (step, kind)")
+        check(f"{tag}: noise share finite, capped <= values, conditional <= marginal", okf)
+        if clock is not None:
+            check(f"{tag}: head-only steps: bins 0-3 sent, the rest not", ok_sent)
+        rc = read_csv(tag, "xdc_rc")
+        okr = len(rc) > 0 and all(float(r["ent_bits"]) <= float(r["rc_bits"]) <= 1.001 * float(r["ent_bits"]) + 64 for r in rc)
+        check(f"{tag}: arithmetic coder rows every {re_} coded steps, stream within entropy + 0.1 % + 64 bits", okr,
+              "; ".join(f"step {r['step']}: {float(r['rc_bits']):.0f} / {float(r['ent_bits']):.0f} bits, {float(r['sec']):.2f} s" for r in rc[:3]))
+    # (d) the accounting does not touch training; lean frees the shadow and the bias sums
+    ref, r_b, r_l = [], [], []
+    run_glue("B", 1.4, 8, "acc-ref", ef=True, record=ref)
+    run_glue("B", 1.4, 8, "acc-on", ef=True, record=r_b, extra=dict(bins_every=1, rc_every=2))
+    run_glue("B", 1.4, 8, "acc-lean", ef=True, record=r_l, extra=dict(lean=True))
+    rows_ref, rows_b, rows_l = ref.pop(), r_b.pop(), r_l.pop()
+    check("bins + coder on: decoded sums, momenta, weights bitwise as without", same_run(ref, r_b))
+    check("bins + coder on: main CSV identical (but timings)", same_rows(rows_ref, rows_b, X.LOG_FIELDS))
+    check("lean: decoded sums, momenta, weights bitwise as without", same_run(ref, r_l))
+    nanc = ("eO2", "O2", "dM2", "M2", "bS2", "b1_2")
+    keep = [c for c in X.LOG_FIELDS if c not in nanc]
+    ok_nan = all(r[c] == "nan" for r in rows_l for c in nanc if c != "b1_2") and all(r["b1_2"] == "nan" for r in rows_l)
+    check("lean: main CSV identical but eO2, O2, dM2, M2, bS2, b1_2 (nan)", same_rows(rows_ref, rows_l, keep) and ok_nan)
+    cdc = X._codec
+    freed = all(e.mstar is None and all(p.bias_s is None and p.bias_1 is None for p in e.parts) for e in cdc.entries)
+    check("lean: no shadow momentum, no bias sums allocated", freed)
+    host = all(e.resid.device.type == "cpu" and e.resid.is_pinned() and e.ghat.device.type == "cpu" and e.ghat.is_pinned()
+               and all(p.q is None for p in e.parts)
+               for e in cdc.entries) and all(r.own is None and r.msg is None and r.exact is None for r in cdc.recs.values())
+    check("lean: residual and previous gradient in pinned host memory; symbols, shard copies freed after the step", host,
+          f"residual transfers {cdc.t_host:.3f} s")
+    # lean with the two clocks (hold): same as non-lean, bitwise
+    rc_, rl_ = [], []
+    run_glue("B", 1.4, 9, "acc-ck25h-ref", ef=True, clock="2:5:hold", record=rc_)
+    run_glue("B", 1.4, 9, "acc-ck25h-lean", ef=True, clock="2:5:hold", record=rl_, extra=dict(lean=True))
+    rows_c, rows_l2 = rc_.pop(), rl_.pop()
+    check("lean with clock 2:5:hold: decoded sums, momenta, weights bitwise as without", same_run(rc_, rl_))
+    check("lean with clock 2:5:hold: main CSV identical but the six lean columns (bits included)", same_rows(rows_c, rows_l2, keep))
+    X._codec = None
 
 
 # ------------------------------------------------------------------------------------------------
@@ -780,7 +1185,11 @@ def main():
     assert WORLD == 2, "run with NPROC=2 (two datacenters)"
     t0 = time.time()
     for name, fn in (("blocks", test_blocks), ("muon", test_muon), ("glue", test_glue), ("clock", test_clock),
-                     ("twoclock", test_twoclock_replay), ("bench", test_bench), ("timing", test_timing)):
+                     ("twoclock", test_twoclock_replay), ("bb-off", test_brief_b_off), ("noise-pure", test_noise_pure),
+                     ("noise-glue", test_noise_glue), ("clock-heads", test_clock_heads),
+                     ("baselines-pure", test_baselines_pure), ("baselines-glue", test_baselines_glue),
+                     ("accounting-pure", test_accounting_pure), ("accounting-glue", test_accounting_glue),
+                     ("bench", test_bench), ("timing", test_timing)):
         t1 = time.time()
         try:
             fn()

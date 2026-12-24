@@ -84,8 +84,9 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
                              "<G, M> and <G_t, G_{t-k}> (history in host memory). The run stops with an error "
                              "if a lag's field is missing on the step it first becomes available.")
     parser.add_argument("--xdc-codec", default="",
-                        help="SCHEME:ALPHA (B or E, step size alpha): emulate a compressed exchange of the Muon "
-                             "gradients between the two optimizer instances (patch set xdc-codec).")
+                        help="SCHEME:ALPHA (B or E, step size alpha), N:GROUP:LAMBDA (band noise, group T, U, M, L "
+                             "or W), S (scaled sign), K:FRAC (top-k) or R:FRAC (rank r): emulate a compressed exchange "
+                             "of the Muon gradients between the two optimizer instances (patch set xdc-codec).")
     parser.add_argument("--xdc-codec-dir", default="", help="Per-step codec diagnostics (xdc_r<rank>.csv).")
     parser.add_argument("--xdc-codec-diag-every", type=int, default=5,
                         help="One-step update error and d_noise every N coded steps.")
@@ -95,7 +96,14 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
                         help="Error feedback: each instance adds its residual to the next gradient before encoding.")
     parser.add_argument("--xdc-codec-clock", default="",
                         help="k:h:mode (scheme B with --xdc-codec-ef only): two clocks, the head (rank bins to h%%, "
-                             "h 1 or 5) every coded step, the bulk every k-th (mode burst or hold).")
+                             "h 1, 2, 5, 10, 25 or 50) every coded step, the bulk every k-th (mode burst or hold).")
+    parser.add_argument("--xdc-codec-bins-every", type=int, default=0,
+                        help="Scheme B: per rank bin CSV (bits, conditional entropy, noise / cap share, gains) every N "
+                             "coded steps (0: off).")
+    parser.add_argument("--xdc-codec-rc-every", type=int, default=0,
+                        help="Scheme B: arithmetic coder on the rank's smallest part every N coded steps (0: off).")
+    parser.add_argument("--xdc-codec-lean", action="store_true",
+                        help="Codec without shadow momentum and bias sums (12 B per value less).")
     parser.add_argument("--exit-deadline", type=float, default=0.0,
                         help="UNIX time (job_body.sh: Slurm end time - EXIT_MARGIN_MINS): save and exit at the first "
                              "step end after it. Lowers train.exit_duration_in_mins, which counts from Megatron's "
@@ -135,6 +143,11 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
     parser.add_argument("--adamstat-svd", type=int, default=1,
                         help="1 = --adamstat-dir also records the top singular value of G and its signed overlap "
                              "with the previous step's top singular vectors.")
+    parser.add_argument("--adamstat-trace", default="",
+                        help="With --adamstat-dir, 'first:steps[,first:steps...]': in these windows write both "
+                             "half-batch gradients of every hidden matrix (bf16) and, at the window edges, Adam's "
+                             "first and second moments to --adamstat-trace-dir (train/adamstat.py).")
+    parser.add_argument("--adamstat-trace-dir", default="", help="Directory of the --adamstat-trace files.")
     parser.add_argument("--dry-run", action="store_true", help="Resolve and print the config, then exit.")
     args, rest = parser.parse_known_args(argv)
     overrides = []
@@ -871,17 +884,29 @@ class XdcCodecCallback:
     """
 
     def __init__(self, spec: str, out_dir: str, diag_every: int, gain_every: int, ef: bool = False,
-                 clock: str = "") -> None:
+                 clock: str = "", bins_every: int = 0, rc_every: int = 0, lean: bool = False) -> None:
         from megatron.core.optimizer import xdc_codec
 
         scheme, _, alpha = spec.partition(":")
+        # two clocks / noise group only when asked for (older xdc-codec snapshots have neither argument)
+        extra = {"clock": clock} if clock else {}
+        if scheme == "N":  # band noise N:GROUP:LAMBDA (2026-12-24)
+            group, _, alpha = alpha.partition(":")
+            extra["group"] = group
+        elif scheme == "S" and alpha == "":  # scaled sign has no parameter
+            alpha = "1"
         try:
             alpha_f = float(alpha)
         except ValueError:
-            raise SystemExit(f"--xdc-codec: expected SCHEME:ALPHA, got {spec!r}")
-        # two clocks only when asked for (older xdc-codec snapshots have no clock argument)
-        xdc_codec.configure(scheme, alpha_f, out_dir or None, diag_every, gain_every, ef=ef,
-                            **({"clock": clock} if clock else {}))
+            raise SystemExit(f"--xdc-codec: expected SCHEME:ALPHA or N:GROUP:LAMBDA, got {spec!r}")
+        # accounting options (2026-12-24) only when set: older snapshots' configure has no such arguments
+        if bins_every:
+            extra["bins_every"] = bins_every
+        if rc_every:
+            extra["rc_every"] = rc_every
+        if lean:
+            extra["lean"] = True
+        xdc_codec.configure(scheme, alpha_f, out_dir or None, diag_every, gain_every, ef=ef, **extra)
         self.mod = xdc_codec
         # Planned stops (exit timer, exit signal, batch-size step) leave train() through sys.exit
         # without on_train_end: flush the buffered CSV rows at interpreter exit as well (finish()
@@ -1267,9 +1292,14 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit(f"--adamstat-dir needs the Adam optimizer, not {cfg.optimizer.optimizer}")
         from adamstat import AdamStat
 
-        adamstat = AdamStat(args.adamstat_dir, bool(args.adamstat_svd))
+        if args.adamstat_trace and not args.adamstat_trace_dir:
+            raise SystemExit("--adamstat-trace needs --adamstat-trace-dir")
+        trace = {"trace": args.adamstat_trace, "trace_dir": args.adamstat_trace_dir} if args.adamstat_trace else {}
+        adamstat = AdamStat(args.adamstat_dir, bool(args.adamstat_svd), **trace)
         callbacks.register("on_train_step_start", adamstat.on_train_step_start)
         callbacks.register("on_train_step_end", adamstat.on_train_step_end)
+    elif args.adamstat_trace:
+        raise SystemExit("--adamstat-trace needs --adamstat-dir")
     if args.train_time_log:
         tt = TrainTimeCallback(args.train_time_log, data_wait)
         callbacks.register("on_train_start", tt.on_train_start)
@@ -1295,7 +1325,8 @@ def main(argv: list[str] | None = None) -> None:
         callbacks.register("on_train_end", gradstat.on_train_end)
     if args.xdc_codec:  # before the batch-size step callback, which may exit
         codec = XdcCodecCallback(args.xdc_codec, args.xdc_codec_dir, args.xdc_codec_diag_every,
-                                 args.xdc_codec_gain_every, args.xdc_codec_ef, args.xdc_codec_clock)
+                                 args.xdc_codec_gain_every, args.xdc_codec_ef, args.xdc_codec_clock,
+                                 args.xdc_codec_bins_every, args.xdc_codec_rc_every, args.xdc_codec_lean)
         callbacks.register("on_train_step_start", codec.on_train_step_start)
         callbacks.register("on_train_end", codec.on_train_end)
     if args.batch_step_marker and cfg.train.step_batch_size_schedule:

@@ -141,6 +141,17 @@
 #                       gradient), top:<f> (top f of the singular directions only, the rest dropped).
 #                       damp:<f>:<a> = Newton-Schulz as in ns, with the step along the top f of the
 #                       momentum's singular directions multiplied by a; the rest unchanged, no rescaling.
+#                       band:<lo>:<hi>:<a> = damp for the momentum's singular directions of rank fraction
+#                       in (lo, hi] (0 <= lo < hi <= 1, ranks ceil(lo k)+1 .. ceil(hi k)): their step
+#                       multiplied by a, every other direction unchanged, no rescaling (band:0:<f>:<a> =
+#                       damp:<f>:<a>; config muon_spectral_mode=damp + muon_spectral_lo=<lo>, 2026-12-24).
+#                       Run name "-spec-band<lo>to<hi>x<a>".
+#                       nesthead:<frac> = Newton-Schulz as in ns of buf + (1 - mu)[(g - buf) - P_bulk(g - buf)]
+#                       instead of Nesterov's buf + (1 - mu)(g - buf): the fresh gradient enters only along the
+#                       top ceil(frac k) singular directions of the momentum buf (both sides; 0 <= frac <= 1,
+#                       0 = Nesterov off, 1 = plain Muon; config muon_spectral_nesthead=<frac> with mode ns,
+#                       2026-12-24, analysis/2026-12-22-wan-link-model/BRIEF_split_tests.md S3). Run name
+#                       "-spec-nesthead<frac>".
 #                       adapt:<gain>:<floor> = Newton-Schulz with a step factor per matrix and rank bin
 #                       of the momentum's singular directions (largest, to 1, 2, 5, 10, 25, 50, 100%),
 #                       steered online: the next gradient gives the slope of the loss along the step's
@@ -197,7 +208,14 @@
 #                       of the Muon gradients between the two datacenters. B:<alpha> = quantization in the
 #                       singular basis of the shared Nesterov-like matrix with a step per rank bin from the
 #                       Newton-Schulz gain, capped at the bin's noise; E:<alpha> = dithered uniform
-#                       quantization, step alpha x rms (analysis/2026-12-09-xdc-gradient-codec). Each
+#                       quantization, step alpha x rms (analysis/2026-12-09-xdc-gradient-codec);
+#                       N:<group>:<lambda> = band noise, no quantization (analysis/2026-12-24-band-noise-
+#                       baselines): the exact gradient plus zero-mean uniform noise of energy lambda x |A|^2
+#                       per part on the coefficients of one group of rank bins of B's basis (T = top 1%,
+#                       U = 1-10%, M = 10-50%, L = 50-100%, W = all), no XDC_CODEC_EF. Baselines (brief B2,
+#                       meant with XDC_CODEC_EF=1): S = scaled sign (mean|X| sign(X)); K:<frac> = top-k, the
+#                       frac largest entries as signed powers of two (natural compression); R:<frac> = rank
+#                       r = frac x min(m, n), one warm-started power iteration per step, factors in bf16. Each
 #                       datacenter's gradient of every Muon matrix is replaced by its decoded message before
 #                       the cross-datacenter all-reduce; other parameters are exchanged exactly. The first
 #                       step after a start is exchanged exactly (warm-up). Per-step diagnostics (bits per
@@ -206,9 +224,15 @@
 #                       XDC_CODEC_DIAG_EVERY [5] (one-step error and d_noise), XDC_CODEC_GAIN_EVERY [10]
 #                       (B: gain measurement). XDC_CODEC_EF [0] 1 = error feedback: each datacenter adds its
 #                       residual (what it did not send) to the next step's gradient before encoding.
-#                       Run name "-xdc<scheme><alpha>[ef]"
+#                       Run name "-xdc<scheme><alpha>[ef]" (N: "-xdcN<group><lambda>")
+#                       Accounting (2026-12-24, off by default, no run-name tag): XDC_CODEC_BINS_EVERY [0] = K: per
+#                       rank bin CSV (bits, entropy conditional on the dither, noise / cap share, gains) every K-th
+#                       coded step, scheme B; XDC_CODEC_RC_EVERY [0] = K: arithmetic coder on the rank's smallest
+#                       part every K-th coded step (stream size vs entropy), scheme B; XDC_CODEC_LEAN [0] 1 = no
+#                       shadow momentum and bias sums (12 B per value less; shadow diagnostics nan)
 #                       XDC_CODEC_CLOCK [] <k>:<h>:<mode> (needs XDC_CODEC=B:* and XDC_CODEC_EF=1): two clocks
-#                       (analysis/2026-12-22-codec-two-clock). The head (rank bins 0-1 for h=1, 0-3 for h=5)
+#                       (analysis/2026-12-22-codec-two-clock). The head (rank bins 0-1 for h=1, 0-2 for h=2,
+#                       0-3 for h=5, 0-4 for h=10, 0-5 for h=25, 0-6 for h=50)
 #                       is sent every coded step, the bulk only every k-th coded step (accumulated in between,
 #                       per datacenter); mode burst applies a bulk when it arrives, hold applies 1/k of it in
 #                       the send step and the k-1 steps after it. k=1 burst = plain B+EF. Run name tag
@@ -245,6 +269,10 @@
 #                       <G_{t+1},D_t>) and (ADAMSTAT_SVD [1]) the top singular value and its signed overlap with the
 #                       previous step (train/adamstat.py; analysis/2026-12-15-adam-consistency). In-run checks stop
 #                       the run if they fail. Training is unchanged. CSVs in <run>/logs/adamstat/
+#   ADAMSTAT_TRACE []   with ADAMSTAT=1, "first:steps[,first:steps...]": in these windows write both half-batch
+#                       gradients a, b of every hidden matrix (bf16; 2.07 GB per step at 0.8B) and Adam's first
+#                       and second moments before the first and after the last step of each window (float32,
+#                       4.14 GB per edge) to $MBCSCS_CAP/traces/<run name> (analysis/2026-12-24-adam-profiles-decay)
 #   PATCHES             optional patch sets for this job only, comma-separated:
 #                       patches/optional/<set>/{megatron-bridge,megatron-lm}/*.patch, applied after the
 #                       always-on patches. Each combination gets its own code snapshot and the run its own
@@ -308,10 +336,17 @@ case $MUON_SPECTRAL in
     polar) SPEC_MODE=polar; SPEC_PARAM=0 ;;
     power:*|top:*) SPEC_MODE=${MUON_SPECTRAL%%:*}; SPEC_PARAM=${MUON_SPECTRAL#*:} ;;
     damp:*:*|adapt:*:*) SPEC_MODE=${MUON_SPECTRAL%%:*}; SPEC_PARAM=${MUON_SPECTRAL#*:}; SPEC_FACTOR=${SPEC_PARAM#*:}; SPEC_PARAM=${SPEC_PARAM%%:*} ;;
+    band:*:*:*) SPEC_MODE=band; IFS=: read -r _ SPEC_LO SPEC_PARAM SPEC_FACTOR <<< "$MUON_SPECTRAL"
+                awk -v l="$SPEC_LO" -v h="$SPEC_PARAM" -v a="$SPEC_FACTOR" 'BEGIN { r = "^[0-9]*[.]?[0-9]+$"
+                    exit !(l ~ r && h ~ r && a ~ r && l + 0 < h + 0 && h + 0 <= 1) }' \
+                    || { echo "MUON_SPECTRAL=band:<lo>:<hi>:<a> needs numbers 0 <= lo < hi <= 1 and a >= 0, got '$MUON_SPECTRAL'"; exit 1; } ;;
+    nesthead:*) SPEC_MODE=nesthead; SPEC_PARAM=${MUON_SPECTRAL#nesthead:}
+                awk -v f="$SPEC_PARAM" 'BEGIN { exit !(f ~ /^[0-9]*[.]?[0-9]+$/ && f + 0 <= 1) }' \
+                    || { echo "MUON_SPECTRAL=nesthead:<frac> needs a number 0 <= frac <= 1, got '$MUON_SPECTRAL'"; exit 1; } ;;
     bl:*) SPEC_MODE=bl; SPEC_PARAM=${MUON_SPECTRAL#bl:}
           awk -v k="$SPEC_PARAM" 'BEGIN { exit !(k ~ /^[0-9]*\.?[0-9]+([eE][-+]?[0-9]+)?$/ && k + 0 > 0) }' \
               || { echo "MUON_SPECTRAL=bl:<k> needs a number k > 0, got '$SPEC_PARAM'"; exit 1; } ;;
-    *) echo "MUON_SPECTRAL must be ns, polar, power:<p>, top:<f>, damp:<f>:<a>, adapt:<gain>:<floor> or bl:<k>"; exit 1 ;;
+    *) echo "MUON_SPECTRAL must be ns, polar, power:<p>, top:<f>, damp:<f>:<a>, band:<lo>:<hi>:<a>, adapt:<gain>:<floor>, nesthead:<frac> or bl:<k>"; exit 1 ;;
 esac
 if [ "$SPEC_MODE" != ns ]; then
     case $OPTIMIZER in muon|muon-zero1) ;; *) echo "MUON_SPECTRAL needs OPTIMIZER=muon or muon-zero1"; exit 1 ;; esac
@@ -350,14 +385,26 @@ XDC_CODEC_EF=${XDC_CODEC_EF:-0}
 [[ $XDC_CODEC_EF =~ ^[01]$ ]] || { echo "XDC_CODEC_EF must be 0 or 1"; exit 1; }
 [ "$XDC_CODEC_EF" = 0 ] || [ -n "$XDC_CODEC" ] || { echo "XDC_CODEC_EF=1 needs XDC_CODEC"; exit 1; }
 XDC_CODEC_CLOCK=${XDC_CODEC_CLOCK:-}
+XDC_CODEC_BINS_EVERY=${XDC_CODEC_BINS_EVERY:-0}; XDC_CODEC_RC_EVERY=${XDC_CODEC_RC_EVERY:-0}; XDC_CODEC_LEAN=${XDC_CODEC_LEAN:-0}
+[[ $XDC_CODEC_BINS_EVERY =~ ^[0-9]+$ && $XDC_CODEC_RC_EVERY =~ ^[0-9]+$ && $XDC_CODEC_LEAN =~ ^[01]$ ]] \
+    || { echo "XDC_CODEC_BINS_EVERY and XDC_CODEC_RC_EVERY must be integers >= 0, XDC_CODEC_LEAN 0 or 1"; exit 1; }
+if [ "$XDC_CODEC_BINS_EVERY$XDC_CODEC_RC_EVERY" != 00 ]; then
+    [[ $XDC_CODEC == B:* ]] || { echo "XDC_CODEC_BINS_EVERY / XDC_CODEC_RC_EVERY need XDC_CODEC=B:<alpha>"; exit 1; }
+fi
+[ "$XDC_CODEC_LEAN" = 0 ] || [ -n "$XDC_CODEC" ] || { echo "XDC_CODEC_LEAN=1 needs XDC_CODEC"; exit 1; }
 if [ -n "$XDC_CODEC_CLOCK" ]; then
-    [[ $XDC_CODEC_CLOCK =~ ^[1-9][0-9]*:(1|5):(burst|hold)$ ]] \
-        || { echo "XDC_CODEC_CLOCK must be <k>:<h>:<mode> (k >= 1, h 1 or 5, mode burst or hold), got '$XDC_CODEC_CLOCK'"; exit 1; }
+    [[ $XDC_CODEC_CLOCK =~ ^[1-9][0-9]*:(1|2|5|10|25|50):(burst|hold)$ ]] \
+        || { echo "XDC_CODEC_CLOCK must be <k>:<h>:<mode> (k >= 1, h 1, 2, 5, 10, 25 or 50, mode burst or hold), got '$XDC_CODEC_CLOCK'"; exit 1; }
     { [[ $XDC_CODEC == B:* ]] && [ "$XDC_CODEC_EF" = 1 ]; } \
         || { echo "XDC_CODEC_CLOCK needs XDC_CODEC=B:<alpha> and XDC_CODEC_EF=1"; exit 1; }
 fi
 if [ -n "$XDC_CODEC" ]; then
-    [[ $XDC_CODEC =~ ^[BE]:[0-9]*\.?[0-9]+$ ]] || { echo "XDC_CODEC must be B:<alpha> or E:<alpha>, got '$XDC_CODEC'"; exit 1; }
+    [[ $XDC_CODEC =~ ^[BE]:[0-9]*\.?[0-9]+$ || $XDC_CODEC =~ ^N:[TUMLW]:[0-9]*\.?[0-9]+$ || $XDC_CODEC = S || $XDC_CODEC =~ ^[KR]:[0-9]*\.?[0-9]+$ ]] \
+        || { echo "XDC_CODEC must be B:<alpha>, E:<alpha>, N:<group>:<lambda> (group T, U, M, L or W), S, K:<frac> or R:<frac>, got '$XDC_CODEC'"; exit 1; }
+    if [[ $XDC_CODEC == [KR]:* ]]; then
+        awk -v f="${XDC_CODEC#?:}" 'BEGIN { exit !(f + 0 > 0 && f + 0 <= 1) }' || { echo "XDC_CODEC=$XDC_CODEC: the fraction must be in (0, 1]"; exit 1; }
+    fi
+    [[ $XDC_CODEC != N:* || $XDC_CODEC_EF = 0 ]] || { echo "XDC_CODEC=N:<group>:<lambda> (band noise) takes no XDC_CODEC_EF"; exit 1; }
     { [ "$OPTIMIZER" = muon-zero1 ] && (( GLOBAL_DP == 2 )); } || { echo "XDC_CODEC needs OPTIMIZER=muon-zero1 and GLOBAL_DP=2"; exit 1; }
     [ "$GRADSTAT" = 0 ] || { echo "XDC_CODEC and GRADSTAT patch the same lines (patch sets xdc-codec, xdc-gradstat): use one"; exit 1; }
     [[ $XDC_CODEC_DIAG_EVERY =~ ^[1-9][0-9]*$ && $XDC_CODEC_GAIN_EVERY =~ ^[1-9][0-9]*$ ]] \
@@ -395,6 +442,10 @@ if [ "$ADAMSTAT" = 1 ]; then
     (( GLOBAL_DP == 1 )) || { echo "ADAMSTAT=1 needs GLOBAL_DP=1"; exit 1; }
     { [ -z "$LOOKAHEAD" ] && [ -z "$PERBIN" ] && [ -z "$SPLITPROBE" ]; } || { echo "ADAMSTAT=1 cannot be combined with LOOKAHEAD, PERBIN or SPLITPROBE"; exit 1; }
 fi
+ADAMSTAT_TRACE=${ADAMSTAT_TRACE:-}
+[[ -z $ADAMSTAT_TRACE || $ADAMSTAT_TRACE =~ ^[1-9][0-9]*:[1-9][0-9]*(,[1-9][0-9]*:[1-9][0-9]*)*$ ]] \
+    || { echo "ADAMSTAT_TRACE must be first:steps[,first:steps...]"; exit 1; }
+[ -z "$ADAMSTAT_TRACE" ] || [ "$ADAMSTAT" = 1 ] || { echo "ADAMSTAT_TRACE needs ADAMSTAT=1"; exit 1; }
 DION_QUANT=${DION_QUANT:-0}; DION_QUANT_P=${DION_QUANT_P:-$DION_QUANT}; DION_QUANT_R=${DION_QUANT_R:-$DION_QUANT}
 DION_QUANT_DITHER=${DION_QUANT_DITHER:-1}
 for x in "$DION_QUANT_P" "$DION_QUANT_R"; do
@@ -537,8 +588,10 @@ if [ "$OPTIMIZER" != adam ]; then
                 ddp.overlap_param_gather=false optimizer.overlap_param_gather=false
                 comm_overlap.overlap_param_gather=false)
     [ "$OPTIMIZER" = muon ] || OVERRIDES+=(ddp.use_layer_wise_param_layout=true)
-    [ "$SPEC_MODE" = ns ] || OVERRIDES+=(optimizer.muon_spectral_mode=$SPEC_MODE optimizer.muon_spectral_param=$SPEC_PARAM)
-    case $SPEC_MODE in damp|adapt) OVERRIDES+=(optimizer.muon_spectral_factor=$SPEC_FACTOR) ;; esac
+    case $SPEC_MODE in ns|nesthead) ;; *) OVERRIDES+=(optimizer.muon_spectral_mode=${SPEC_MODE/#band/damp} optimizer.muon_spectral_param=$SPEC_PARAM) ;; esac
+    [ "$SPEC_MODE" != nesthead ] || OVERRIDES+=(optimizer.muon_spectral_nesthead=$SPEC_PARAM)   # nesthead = mode ns, another Nesterov input
+    case $SPEC_MODE in damp|adapt|band) OVERRIDES+=(optimizer.muon_spectral_factor=$SPEC_FACTOR) ;; esac
+    [ "$SPEC_MODE" != band ] || OVERRIDES+=(optimizer.muon_spectral_lo=$SPEC_LO)   # band = damp with a lower edge
     case $SPEC_MODE in adapt|bl) OVERRIDES+=(optimizer.muon_spectral_log_dir=RUN_DIR/logs/spectral_adapt
                                             optimizer.muon_spectral_step0=${MUON_ADAPT_STEP0:-0}
                                             optimizer.muon_spectral_beta=${MUON_ADAPT_BETA:-0.9}) ;; esac
@@ -692,14 +745,15 @@ if [ "$OPTIMIZER" = dion-zero1 ]; then
 fi
 if [ "$SPEC_MODE" != ns ]; then
     OPT_TAG+="-spec-$SPEC_MODE"
+    if [ "$SPEC_MODE" = band ]; then OPT_TAG+="${SPEC_LO}to"; fi   # -spec-band<lo>to<hi>x<a>
     if [ "$SPEC_MODE" != polar ]; then OPT_TAG+="$SPEC_PARAM"; fi
-    case $SPEC_MODE in damp|adapt) OPT_TAG+="x$SPEC_FACTOR" ;; esac
+    case $SPEC_MODE in damp|adapt|band) OPT_TAG+="x$SPEC_FACTOR" ;; esac
     if [ "$SPEC_MODE" = adapt ] && [ "${MUON_ADAPT_CEIL:-1}" != 1 ]; then OPT_TAG+="to$MUON_ADAPT_CEIL"; fi
     if [ "$MUON_ADAPT_EVERY" != 1 ]; then OPT_TAG+="-ev$MUON_ADAPT_EVERY"; fi
 fi
 if [ "$GRADSTAT_FULL" = 1 ]; then OPT_TAG+="-gradstat"; fi
 if [ "$GRADSTAT_NORMS" = 1 ]; then OPT_TAG+="-gnorms"; fi
-if [ -n "$XDC_CODEC" ]; then OPT_TAG+="-xdc${XDC_CODEC/:/}"; [ "$XDC_CODEC_EF" = 1 ] && OPT_TAG+="ef"; fi
+if [ -n "$XDC_CODEC" ]; then OPT_TAG+="-xdc${XDC_CODEC//:/}"; [ "$XDC_CODEC_EF" = 1 ] && OPT_TAG+="ef"; fi
 if [ -n "$XDC_CODEC_CLOCK" ]; then   # -ck<k>h<h><b|h>
     IFS=: read -r XDC_CK XDC_CH XDC_CM <<< "$XDC_CODEC_CLOCK"; OPT_TAG+="-ck${XDC_CK}h${XDC_CH}${XDC_CM:0:1}"
 fi
@@ -767,6 +821,31 @@ if [ -n "${SRC_SNAPSHOT:-}" ]; then   # reuse an older snapshot (and its job bod
         PATCHES=$(echo ",$PATCHES," | sed 's/,muon-boundary-layer,/,/; s/^,//; s/,$//')
         echo "SRC_SNAPSHOT: no set muon-boundary-layer there (bl is in its muon-spectral); patch sets: $PATCHES"
     fi
+    # options of 2026-12-24 (analysis/2026-12-24-band-noise-baselines): older snapshots' patches lack them
+    if [ "$SPEC_MODE" = band ]; then
+        grep -qs damp_band_directions "$SRC"/patches/optional/muon-spectral/megatron-lm/*.patch \
+            || { echo "SRC_SNAPSHOT: $SRC has no MUON_SPECTRAL=band (muon-spectral of 2026-12-24 or later)"; exit 1; }
+    fi
+    if [ "$SPEC_MODE" = nesthead ]; then
+        grep -qs nesterov_head_input "$SRC"/patches/optional/muon-spectral/megatron-lm/*.patch \
+            || { echo "SRC_SNAPSHOT: $SRC has no MUON_SPECTRAL=nesthead (muon-spectral of 2026-12-24, Brief S3, or later)"; exit 1; }
+    fi
+    if [ "$XDC_CODEC_BINS_EVERY$XDC_CODEC_RC_EVERY$XDC_CODEC_LEAN" != 000 ]; then
+        grep -qs bin_entropies "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_BINS_EVERY / RC_EVERY / LEAN (xdc-codec of 2026-12-24, B3, or later)"; exit 1; }
+    fi
+    if [[ $XDC_CODEC == [SKR]* ]]; then
+        grep -qs encode_k "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC=S / K / R (xdc-codec of 2026-12-24, stage 2, or later)"; exit 1; }
+    fi
+    if [[ $XDC_CODEC == N:* ]] || { [ -n "$XDC_CODEC_CLOCK" ] && [[ ! $XDC_CODEC_CLOCK =~ ^[0-9]+:(1|5): ]]; }; then
+        grep -qs NOISE_GROUPS "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC=N and no clock heads but 1 and 5 (xdc-codec of 2026-12-24 or later)"; exit 1; }
+    fi
+    if [ -n "$ADAMSTAT_TRACE" ]; then
+        grep -qs adamstat-trace "$SRC/train/pretrain.py" \
+            || { echo "SRC_SNAPSHOT: $SRC has no ADAMSTAT_TRACE (train/adamstat.py of 2026-12-24 or later)"; exit 1; }
+    fi
 elif [ ! -d "$SRC" ]; then
     mkdir -p "$MBCSCS_IOPS/code"
     SRC_TMP=$(mktemp -d "$MBCSCS_IOPS/code/.src-tmp-XXXXXX")
@@ -801,11 +880,15 @@ fi
 if [ -n "$PERBIN" ]; then TRAIN_ARGS+=(--perbin "$PERBIN" --perbin-dir "$RUN_DIR/logs/perbin"); fi
 if [ -n "$SPLITPROBE" ]; then TRAIN_ARGS+=(--splitprobe "$SPLITPROBE" --splitprobe-dir "$RUN_DIR/logs/splitprobe"); fi
 if [ "$ADAMSTAT" = 1 ]; then TRAIN_ARGS+=(--adamstat-dir "$RUN_DIR/logs/adamstat" --adamstat-svd "$ADAMSTAT_SVD"); fi
+if [ -n "$ADAMSTAT_TRACE" ]; then TRAIN_ARGS+=(--adamstat-trace "$ADAMSTAT_TRACE" --adamstat-trace-dir "$MBCSCS_CAP/traces/$EXP_NAME"); fi
 if [ -n "$XDC_CODEC" ]; then
     TRAIN_ARGS+=(--xdc-codec "$XDC_CODEC" --xdc-codec-dir "$RUN_DIR/logs/xdc_codec"
                  --xdc-codec-diag-every "$XDC_CODEC_DIAG_EVERY" --xdc-codec-gain-every "$XDC_CODEC_GAIN_EVERY")
     [ "$XDC_CODEC_EF" = 1 ] && TRAIN_ARGS+=(--xdc-codec-ef)
     [ -n "$XDC_CODEC_CLOCK" ] && TRAIN_ARGS+=(--xdc-codec-clock "$XDC_CODEC_CLOCK")
+    [ "$XDC_CODEC_BINS_EVERY" = 0 ] || TRAIN_ARGS+=(--xdc-codec-bins-every "$XDC_CODEC_BINS_EVERY")
+    [ "$XDC_CODEC_RC_EVERY" = 0 ] || TRAIN_ARGS+=(--xdc-codec-rc-every "$XDC_CODEC_RC_EVERY")
+    [ "$XDC_CODEC_LEAN" = 0 ] || TRAIN_ARGS+=(--xdc-codec-lean)
 fi
 
 if [ "${DRYRUN:-0}" = 1 ]; then

@@ -1,0 +1,163 @@
+"""Brief E3: the three profiles (energy, persistence, sensitivity) per rank bin, per matrix kind and over training.
+
+Sources (read only):
+  bench  analysis/2026-12-09-xdc-gradient-codec/data/raw/bins_e<104|494|1002>_p*.csv (5578136; shared codec basis,
+         coefficient (i, j) in the bin of min(i, j)): energy share = GX2_b / sum_b GX2 (one datacenter's gradient),
+         noise share = noise2 / GX2, relative gain = median over (part, eval step) of sqrt(g2_noise |G|^2 / |O|^2)
+         (noise-level white error in the bin through Newton-Schulz; as summarize.py).
+  traces analysis/2026-12-14-signal-consistency/data/trace_bins.csv (5631716; basis N_{t-1}, rank-1 directions):
+         persistence = persist10 (share of the bin's signal energy still there with the same sign 9-12 steps later,
+         X_k / S_0 averaged over k = 9..12), sig_share (signal energy along the bin's rank-1 directions), r.
+Windows: bench 104 / 494 / 1002 (4 eval steps each); traces 84-107 / 450-497 / 1000-1047 / 1900-1947. No bench at
+1900 (sensitivity and codec-basis energy missing there).
+Kinds: bench -> trace names: mlp.linear_fc1 fc1, mlp.linear_fc2 fc2, self_attention.in_proj gdn_in, .out_proj gdn_out,
+.linear_proj attn_proj, .linear_qkv#0..#3 attn_q, attn_gate, attn_k, attn_v (part order assumed = the trace script's
+labels (q, gate, k, v); value counts agree: #0, #1 large, #2, #3 small), mtp_model_layer.* and eh_proj pooled as mtp.
+Usage: python3.11 -B profiles_kind.py --bench <raw dir> --trace <trace_bins.csv> --out <data dir>
+"""
+import argparse
+import collections
+import csv
+import glob
+import math
+import os
+import statistics
+
+BINS = ["rank 1", "to 1%", "1-2%", "2-5%", "5-10%", "10-25%", "25-50%", "50-100%"]
+TBINS = ["r1", "-1%", "1-2%", "2-5%", "5-10%", "10-25%", "25-50%", "50-100%"]
+KINDS = ["all", "attn_q", "attn_gate", "attn_k", "attn_v", "attn_proj", "gdn_in", "gdn_out", "fc1", "fc2", "mtp"]
+QKV = {"0": "attn_q", "1": "attn_gate", "2": "attn_k", "3": "attn_v"}
+BW = {"104": "84-107", "494": "450-497", "1002": "1000-1047"}
+TW = ["84-107", "450-497", "1000-1047", "1900-1947"]
+
+
+def fl(x):
+    return float(x) if x not in ("", None) else float("nan")
+
+
+def kmap(k):
+    if k.startswith("mtp_model_layer") or k == "eh_proj":
+        return "mtp"
+    if "linear_qkv#" in k:
+        return QKV[k.split("#")[1]]
+    return {"mlp.linear_fc1": "fc1", "mlp.linear_fc2": "fc2", "self_attention.in_proj": "gdn_in",
+            "self_attention.out_proj": "gdn_out", "self_attention.linear_proj": "attn_proj"}[k]
+
+
+def bench(d):
+    out = {}
+    for w in BW:
+        rows = []
+        for p in sorted(glob.glob(os.path.join(d, f"bins_e{w}_p*.csv"))):
+            with open(p) as f:
+                rows += list(csv.DictReader(f))
+        G2t = collections.defaultdict(float)
+        for r in rows:
+            G2t[(r["t"], r["name"])] += fl(r["G2"])
+        acc = collections.defaultdict(lambda: collections.defaultdict(float))
+        gains = collections.defaultdict(list)
+        for r in rows:
+            if fl(r["values"]) == 0:
+                continue
+            for k in ("all", kmap(r["kind"])):
+                x = acc[(k, r["bin"])]
+                x["GX2"] += fl(r["GX2"])
+                x["noise2"] += fl(r["noise2"])
+                x["values"] += fl(r["values"])
+                g = fl(r["g2_noise"])
+                if g == g:
+                    gains[(k, r["bin"])].append(math.sqrt(g * G2t[(r["t"], r["name"])] / fl(r["O2"])))
+        for k in KINDS:
+            tot = sum(acc[(k, b)]["GX2"] for b in BINS)
+            for i, b in enumerate(BINS):
+                x = acc[(k, b)]
+                if x["values"] == 0:
+                    continue
+                out[(w, k, i)] = {"energy": x["GX2"] / tot, "noise": x["noise2"] / x["GX2"],
+                                  "gain": statistics.median(gains[(k, b)])}
+    return out
+
+
+def traces(path):
+    out = {}
+    with open(path) as f:
+        for r in csv.DictReader(f):
+            if r["window"] in TW and r["group"] in KINDS and r["bin"] in TBINS:
+                out[(r["window"], r["group"], TBINS.index(r["bin"]))] = {
+                    "persist": fl(r["persist10"]), "sig": fl(r["sig_share"]), "r": fl(r["r"])}
+    return out
+
+
+def table(md, title, keys, get, fmt):
+    md.append(f"\n### {title}\n")
+    md.append("| kind | window | " + " | ".join(BINS) + " |\n|---|---|" + "---:|" * 8)
+    for k in KINDS:
+        for w in keys:
+            cells = []
+            for i in range(8):
+                v = get(w, k, i)
+                cells.append(fmt % v if v is not None and v == v else "")
+            if any(cells):
+                md.append(f"| {k} | {w} | " + " | ".join(cells) + " |")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--bench", required=True)
+    ap.add_argument("--trace", required=True)
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args()
+    B, T = bench(a.bench), traces(a.trace)
+    md = ["# E3 profiles per kind and window (generated by scripts/profiles_kind.py)\n"]
+
+    def bget(f):
+        return lambda w, k, i: B.get((w, k, i), {}).get(f)
+
+    def tget(f):
+        return lambda w, k, i: T.get((w, k, i), {}).get(f)
+
+    table(md, "Energy: share of one datacenter's gradient energy |G_X|^2 per bin (bench, codec basis)", list(BW), bget("energy"), "%.3f")
+    table(md, "Persistence: same-sign signal share 9-12 steps later, persist10 (traces, basis N_{t-1})", TW, tget("persist"), "%.2f")
+    table(md, "Sensitivity: relative gain (|dO|/|O|)/(|dG|/|G|), noise-level error, median (bench)", list(BW), bget("gain"), "%.2f")
+    table(md, "Noise share |G_X - G|^2 / |G_X|^2 per bin (bench)", list(BW), bget("noise"), "%.3f")
+    table(md, "Signal energy share along the bin's rank-1 directions, sig_share (traces; other basis and definition)", TW, tget("sig"), "%.3f")
+    # anti-alignment summary: top (rank 1 + to 1%) vs bottom half (50-100%)
+    md.append("\n### Summary: head (rank 1 + to 1%) against bulk (50-100%) per kind\n")
+    md.append("| kind | window (bench / traces) | energy head / bulk | persistence head / bulk | gain head / bulk | "
+              "anti-aligned? |\n|---|---|---|---|---|---|")
+    rows = []
+    for k in KINDS:
+        for wb, wt in list(BW.items()) + [("-", "1900-1947")]:
+            eh = sum(B[(wb, k, i)]["energy"] for i in (0, 1)) if (wb, k, 0) in B else None
+            eb = B[(wb, k, 7)]["energy"] if (wb, k, 7) in B else None
+            ph = [T[(wt, k, i)]["persist"] for i in (0, 1) if (wt, k, i) in T]
+            pb = T.get((wt, k, 7), {}).get("persist")
+            gh = B[(wb, k, 0)]["gain"] if (wb, k, 0) in B else None
+            gb = B[(wb, k, 7)]["gain"] if (wb, k, 7) in B else None
+            ph = max(ph) if ph else None
+            checks = []
+            if eh is not None and eb is not None:
+                checks.append(eh > eb)
+            if ph is not None and pb is not None and ph == ph and pb == pb:
+                checks.append(pb > ph)
+            if gh is not None and gb is not None:
+                checks.append(gb > gh)
+            verdict = ("yes" if all(checks) else "NO") + f" ({sum(checks)}/{len(checks)})" if checks else ""
+            f3 = lambda x: "" if x is None or x != x else f"{x:.3f}"  # noqa: E731
+            f2 = lambda x: "" if x is None or x != x else f"{x:.2f}"  # noqa: E731
+            md.append(f"| {k} | {wb} / {wt} | {f3(eh)} / {f3(eb)} | {f2(ph)} / {f2(pb)} | {f2(gh)} / {f2(gb)} | {verdict} |")
+            rows.append([k, wb, wt, eh, eb, ph, pb, gh, gb, verdict])
+    with open(os.path.join(a.out, "e3_profiles.csv"), "w", newline="") as f:
+        wr = csv.writer(f)
+        wr.writerow(["source", "window", "kind", "bin", "energy", "noise_share", "rel_gain", "persist10", "sig_share", "r"])
+        for (w, k, i), x in sorted(B.items()):
+            wr.writerow(["bench", w, k, BINS[i], f"{x['energy']:.5g}", f"{x['noise']:.5g}", f"{x['gain']:.5g}", "", "", ""])
+        for (w, k, i), x in sorted(T.items()):
+            wr.writerow(["traces", w, k, BINS[i], "", "", "", f"{x['persist']:.5g}", f"{x['sig']:.5g}", f"{x['r']:.5g}"])
+    with open(os.path.join(a.out, "e3_tables.md"), "w") as f:
+        f.write("\n".join(md) + "\n")
+    print("\n".join(md[-(len(rows) + 3):]))
+
+
+if __name__ == "__main__":
+    main()

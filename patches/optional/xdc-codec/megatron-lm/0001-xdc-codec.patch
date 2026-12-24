@@ -32,6 +32,24 @@
 #            send's D times k / n. Pure functions encode_two_clock / two_clock_state equal
 #            analysis/2026-12-22-codec-two-clock twoclock.enc_t / update_two bitwise (unit test). With
 #            the clock off nothing changes (same calls, bitwise); the CSV gains columns acc2, send.
+#            Band noise and clock map (2026-12-24, analysis/2026-12-24-band-noise-baselines): scheme N
+#            (configure("N", lambda, group=G), --xdc-codec N:G:LAMBDA): the exact gradient plus zero-mean
+#            uniform noise of expected energy lambda |A|^2 per part on the coefficients of one group of
+#            rank bins of B's basis (T 0-1, U 2-4, M 5-6, L 7, W all; encode_n), seeded as the dither, no
+#            quantization (bits 0), no EF / clock; only the basis is shared state. Clock heads h = 2, 10,
+#            25, 50 (rank bins 0-2, 0-4, 0-5, 0-6) besides 1 and 5. With N off and h 1 / 5 nothing changes.
+#            Baselines (brief B2): S scaled sign (encode_s), K:<frac> top-k with natural compression (encode_k,
+#            joint position / value symbols, entropy counted), R:<frac> rank r = frac min(m, n) by one warm-
+#            started power iteration per step, bf16 factors (encode_r, 16 bits per factor value); error
+#            feedback through the existing path. Accounting (brief B3, off by default): bins_every (per-bin CSV:
+#            bits, entropy conditional on the shared dither phase, noise / cap share, gains), rc_every (a real
+#            arithmetic coder, range_encode / range_decode, on the rank's smallest part), lean (no shadow
+#            momentum and bias sums). With all of these off nothing changes (unit test against the module of
+#            2026-12-22, bitwise). Lean mode empties the CUDA cache after the codec's work in a step and reports
+#            memory on rank 0 / the last rank (2026-12-24, 9B memory; no number changes); it keeps the EF residual in
+#            pinned host memory and allocates the previous gradient, the symbols and the shard copies per step;
+#            brief C trim: bits and per-bin entropies counted from row chunks (same numbers), symbols freed after encode,
+#            then, previous gradient in pinned host memory, own / exact copies freed after before_step.
 # Porting:   the hook goes between the intra-instance reduce-scatter and the inter-instance
 #            all-reduce in start_grad_sync (where xdc-gradstat records its copy: the two sets
 #            touch the same lines, use one); the optimizer hooks around super().step_with_ready_grads()
@@ -91,10 +109,10 @@ index 1053ac1..9a20d2d 100644
          if not self.overlap_param_gather:
 diff --git a/megatron/core/optimizer/xdc_codec.py b/megatron/core/optimizer/xdc_codec.py
 new file mode 100644
-index 0000000..f3f3fba
+index 0000000..6c4d0ee
 --- /dev/null
 +++ b/megatron/core/optimizer/xdc_codec.py
-@@ -0,0 +1,1288 @@
+@@ -0,0 +1,1942 @@
 +# Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
 +
 +"""Emulated compressed exchange of Muon gradients between optimizer instances ("datacenters").
@@ -119,6 +137,28 @@ index 0000000..f3f3fba
 +  50-100% of m); step per bin alpha * rms(A) * gbar / g_b (g_b = Newton-Schulz gain of the bin at
 +  the noise level, gbar its value-weighted rms), capped at sqrt(12) * nu_b (nu_b = noise rms of
 +  the bin), quantized with subtractive dither.
++- ``N`` (band noise, 2026-12-24; ``configure(scheme="N", alpha=lambda, group=G)``): no quantization and
++  no symbols; the message is A + inv(Z), Z = zero-mean uniform noise on the coefficients of one group of
++  rank bins of B's shared basis (T = bins 0-1, U = 2-4, M = 5-6, L = 7, W = all), independent between
++  datacenters and steps (seeded as the dither), with variance lambda * |A|^2 / n_G per coefficient
++  (n_G = coefficients in the group), so the expected noise energy of a part is lambda * |A|^2 whatever
++  the group. Only the basis is shared state (no steps, caps or gains); the CSV's eA2 = |A_hat - A|^2 is
++  the injected energy and ``bits`` is 0. No error feedback, no two clocks.
++
++Baselines (2026-12-24, brief B2; run with error feedback, which works for every scheme through the same path; no
++shared state beyond the momentum):
++
++- ``S`` (scaled sign): message = mean|X| * sign(X) per part (X = A, + eps with EF). Bits: entropy of the sign
++  symbols (-1, 0, 1; ~1 bit per value) + TABLE per used symbol + SIDE for the scale, as E.
++- ``K`` (top-k, ``alpha`` = frac): the k = round(frac * numel) entries of X largest in magnitude, each rounded to
++  sign * a power of two by natural compression (unbiased random rounding between the two neighbouring powers,
++  random numbers seeded as the dither), the rest 0. Symbols: 0 for an entry not sent, else sign * (exponent -
++  e_min + 1), so one empirical entropy counts the positions (the zero / non-zero pattern, entropy coded) and the
++  values together (chain rule); + TABLE per used symbol + SIDE for e_min.
++- ``R`` (rank r, ``alpha`` = frac): r = max(1, round(frac * min(m, n))); one power iteration per step warm-started
++  from the previous step's right factor (PowerSGD-like: P = orth(X Q), Q = X^T P), message = P Q^T = X projected on
++  the estimated top-r left singular subspace, both factors rounded to bf16. Bits: 16 per factor value,
++  16 r (m + n) per part. The warm start is per datacenter (not shared) and restarts with the codec.
 +
 +Shared state (what both instances can compute from data they already exchanged):
 +
@@ -150,7 +190,8 @@ index 0000000..f3f3fba
 +Two clocks (``configure(..., clock="k:h:mode")``, scheme B with error feedback only; the T family of
 +analysis/2026-12-22-codec-two-clock/scripts/twoclock.py, whose enc_t / update_two the unit test checks
 +bitwise against ``encode_two_clock`` / ``two_clock_state``): the head H = the coefficients in rank bins
-+0, 1 (h = 1) or 0..3 (h = 5) is sent on every coded step, the bulk (the other bins) only on every k-th
++0, 1 (h = 1) or 0..3 (h = 5); since 2026-12-24 also 0..2 (h = 2), 0..4 (h = 10), 0..5 (h = 25), 0..6
++(h = 50) (CLOCK_HEAD_BINS) is sent on every coded step, the bulk (the other bins) only on every k-th
 +coded step ((n_coded + 1) % k == 0). A non-send step quantizes C = fwd(X), X = A + eps, as B, sends
 +inv(C_hat * H) and adds the bulk inv(C * ~H) to an accumulator acc (fp32, entry space, units of A); eps
 +becomes X - bulk - message. A send step codes Y = X + acc as B (head bins' steps from rms(X), bulk bins'
@@ -190,6 +231,37 @@ index 0000000..f3f3fba
 +- ``acc2``: |acc|^2 after the exchange (two clocks; 0 without), ``send``: 1 if the step sent the bulk
 +  (always 1 without the two clocks; per row, not additive).
 +
++Accounting additions (2026-12-24, brief B3; all off by default, so nothing above changes when they are off):
++
++- ``bins_every`` = K > 0 (scheme B, with or without the two clocks): every K-th coded step, per (kind, rank bin), a
++  row in ``<out_dir>/xdc_bins_r<rank>.csv`` (BIN_FIELDS, additive over the kind's parts): values, bits as counted
++  (entropy term + TABLE per used symbol + SIDE; 0 for a bin not sent on a head-only step), the marginal entropy term
++  ``ent`` and the entropy conditional on the shared dither ``entc`` (DITHER_BUCKETS buckets of the dither phase
++  u + 1/2, which both datacenters know; no tables) with their used symbols / (bucket, symbol) pairs, the signal
++  energy of the coded coefficients ``sig2``, the noise estimate nu_b^2 n_b ``nu2n`` (noise share = nu2n / sig2), the
++  values whose step is the cap ``capped`` (cap share = capped / values), g_b n_b ``gain_n``, step_b^2 n_b ``step2_n``
++  and ``sent`` (1 if the bin is in the message). The dither is regenerated from its seed (the same numbers).
++- ``rc_every`` = K > 0 (scheme B): every K-th coded step the symbols of the smallest part this rank codes (the bins
++  in the message) are coded with a real arithmetic coder (static per-bin frequency tables, 32-bit range,
++  range_encode); ``<out_dir>/xdc_rc_r<rank>.csv`` gets the stream size against the entropy term and the tables.
++- ``lean``: no shadow momentum and no bias sums (12 B per value; the previous gradient stays, B's basis needs it):
++  the shadow update error, |dM|, the shadow bias and the one-step bias are logged as nan; e_G and the one-step
++  error are kept. Lean mode also returns the allocator's cached blocks after the codec's work in a step
++  (``torch.cuda.empty_cache()`` at the end of after_step, 2026-12-24, 9B: the transients of the exchange and the state
++  update are freed but stay cached, and the next forward pass needs the room) and prints allocated / reserved / peak
++  memory on rank 0 and the last rank before and after the codec's optimizer-side work for the first coded steps and
++  every 50th step. Since the second 9B smoke, lean mode also keeps between steps only what the next exchange needs on
++  the GPU (the basis and the small per-bin state): the error-feedback residual lives in pinned host memory and is
++  copied to the GPU per matrix for the exchange; the previous gradient, the symbols and the three shard copies (own,
++  message, exact sum) are needed only within a step and are allocated at the exchange / before the step and freed
++  after the state update. None of this changes a number (unit test: lean = non-lean bitwise). Brief C trim (offline
++  profile of the 973 M-value 9B rank): lean counts each message's bits right after its encode, from row chunks of the
++  symbols and the bin map (entropy_bits_lowmem: the same counts and the same arithmetic as entropy_bits, without
++  full-size int64 copies), and frees the symbols then (except those of the arithmetic coder's part); keeps the previous
++  gradient in pinned host memory as well (copied back per matrix for the state update); frees the own and the exact-sum
++  shard copies at the end of before_step (only the message copy is needed after it); and skips N_hat on
++  non-diagnostic steps (only the diagnostics use it).
++
 +Memory per rank (persistent, values = Muon values this rank owns): three bf16 copies of the
 +gradient shard (own exact, own message, exact sum) 6 B, symbols int32 4 B, previous gradient,
 +shadow momentum and two bias sums fp32 16 B, basis (U, Householder reflectors) ~4.5 B for B:
@@ -225,8 +297,14 @@ index 0000000..f3f3fba
 +)
 +CAP_FLOOR = 0.25  # the noise estimate of a bin is never below this share of its mean square
 +FLUSH_EVERY = 10  # steps between two appends to the CSV (a planned exit may skip on_train_end)
-+CLOCK_HEAD_BINS = {1: 1, 5: 3}  # two clocks: h (% of the rank) -> last head bin (h = 1: bins 0, 1; h = 5: bins 0..3)
++CLOCK_HEAD_BINS = {1: 1, 2: 2, 5: 3, 10: 4, 25: 5, 50: 6}  # two clocks: h (% of the rank) -> last head bin (h = 1: bins 0, 1; ...)
 +CLOCK_MODES = ("burst", "hold")
++NOISE_GROUPS = {"T": (0, 1), "U": (2, 4), "M": (5, 6), "L": (7, 7), "W": (0, NB - 1)}  # scheme N: first, last rank bin
++
++DITHER_BUCKETS = 16  # B3: phases of the shared dither for the conditional entropy
++BIN_FIELDS = ("step", "instance", "kind", "bin", "values", "bits", "ent", "used", "entc", "usedc", "sig2", "nu2n", "capped",
++              "gain_n", "step2_n", "sent")
++RC_FIELDS = ("step", "instance", "kind", "values", "rc_bits", "ent_bits", "table_bits", "side_bits", "sec")
 +
 +LOG_FIELDS = (
 +    "step", "instance", "kind", "parts", "values", "bits", "eA2", "A2", "eG2", "G2",
@@ -301,6 +379,47 @@ index 0000000..f3f3fba
 +    return float(h.sum()) + TABLE * float(nz.sum())
 +
 +
++def entropy_bits_lowmem(q: torch.Tensor, rb: Optional[torch.Tensor] = None, nb: int = 1, rows: int = 256) -> float:
++    """entropy_bits(q, coef_bins(m, n, rb), nb) (rb None: entropy_bits(q)) counted over chunks of ``rows`` rows: the
++    same integer counts and the same float arithmetic (so the same number), without full-size int64 copies of the
++    symbols or of the bin map."""
++    m, n = q.shape
++    lo = int(q.min())
++    width = int(q.max()) - lo + 1
++    nbe = nb if rb is not None else 1
++    dense = nbe * width <= (1 << 26)
++    jj = torch.arange(n, device=q.device)[None, :]
++    cnt = torch.zeros(nbe * width, dtype=torch.int64, device=q.device) if dense else None
++    keys, counts = [], []
++    for i0 in range(0, m, rows):
++        key = q[i0 : i0 + rows].long() - lo
++        if rb is not None:
++            ii = torch.arange(i0, min(i0 + rows, m), device=q.device)[:, None]
++            key = rb[torch.minimum(ii, jj)] * width + key
++        key = key.flatten()
++        if dense:
++            cnt += torch.bincount(key, minlength=nbe * width)
++        else:
++            k, c = torch.unique(key, return_counts=True)
++            keys.append(k)
++            counts.append(c)
++        del key
++    if not dense:  # as entropy_bits' unique path: sorted keys, their counts, one entropy per bin
++        kb, inv = torch.unique(torch.cat(keys), return_inverse=True)
++        cnt1 = torch.zeros(kb.numel(), dtype=torch.int64, device=q.device).index_add_(0, inv, torch.cat(counts))
++        rws = (kb // width) if rb is not None else torch.zeros_like(kb)
++        out = 0.0
++        for r in rws.unique():
++            c = cnt1[rws == r].double()
++            out += float(-(c * torch.log2(c / c.sum())).sum()) + TABLE * c.numel()
++        return out
++    c = cnt.view(nbe, width).double()
++    tot = c.sum(1, keepdim=True).clamp_min(1)
++    nz = c > 0
++    h = torch.where(nz, -c * torch.log2(torch.where(nz, c, torch.ones_like(c)) / tot), torch.zeros_like(c))
++    return float(h.sum()) + TABLE * float(nz.sum())
++
++
 +def entropy_per_bin(q: torch.Tensor, bmap: torch.Tensor) -> List[float]:
 +    """Per-bin terms of entropy_bits(q, bmap, NB): entropy of the bin's symbols + TABLE per used symbol
 +    (as analysis/2026-12-15-codec-basis-predictor/scripts/codec_detail.entropy_per_bin)."""
@@ -320,6 +439,199 @@ index 0000000..f3f3fba
 +    for r in rows.unique().tolist():
 +        c = c1[rows == r].double()
 +        out[r] = float(-(c * torch.log2(c / c.sum())).sum()) + TABLE * c.numel()
++    return out
++
++
++def bin_entropies(q: torch.Tensor, bmap: torch.Tensor, u: Optional[torch.Tensor] = None):
++    """B3, per rank bin: (marginal entropy term of the symbols, used symbols, entropy term conditional on the dither
++    phase bucket floor((u + 1/2) * DITHER_BUCKETS), used (bucket, symbol) pairs), each a list of NB floats; no tables.
++    ent[b] + TABLE * used[b] = entropy_per_bin(q, bmap)[b]. u None: the conditional terms are nan."""
++    qi = q.long().flatten()
++    bm = bmap.flatten()
++    lo = int(qi.min())
++    width = int(qi.max()) - lo + 1
++    s = qi - lo
++
++    def terms(key, rows, cols):
++        if rows * cols <= (1 << 26):
++            c = torch.bincount(key, minlength=rows * cols).view(rows, cols).double()
++        else:  # wide symbol range: only the used keys
++            kb, c1 = torch.unique(key, return_counts=True)
++            c = torch.zeros(rows, cols, dtype=torch.float64, device=key.device)
++            c.view(-1).index_put_((kb,), c1.double())
++        tot = c.sum(1, keepdim=True)
++        nz = c > 0
++        h = torch.where(nz, -c * torch.log2(torch.where(nz, c, torch.ones_like(c)) / tot.clamp_min(1)), torch.zeros_like(c))
++        return h.sum(1), nz.sum(1)
++
++    h, used = terms(bm * width + s, NB, width)
++    ent, nused = h.tolist(), [float(x) for x in used.tolist()]
++    if u is None:
++        return ent, nused, [float("nan")] * NB, [float("nan")] * NB
++    bk = ((u.flatten().double() + 0.5) * DITHER_BUCKETS).floor().clamp(0, DITHER_BUCKETS - 1).long()
++    hc, usedc = terms((bm * DITHER_BUCKETS + bk) * width + s, NB * DITHER_BUCKETS, width)
++    hc = hc.view(NB, DITHER_BUCKETS).sum(1)
++    usedc = usedc.view(NB, DITHER_BUCKETS).sum(1)
++    return ent, nused, hc.tolist(), [float(x) for x in usedc.tolist()]
++
++
++class _ChunkCounts:
++    """Counts of one key space (r x c) over chunks, dense or by unique keys, as bin_entropies' terms() (module level:
++    a class defined inside a function sits in a reference cycle and would keep the symbols alive until the next
++    cyclic garbage collection)."""
++
++    def __init__(self, r: int, c: int, device) -> None:
++        self.r, self.c, self.device = r, c, device
++        self.dense = r * c <= (1 << 26)
++        self.cnt = torch.zeros(r * c, dtype=torch.int64, device=device) if self.dense else None
++        self.k, self.v = [], []
++
++    def add(self, key: torch.Tensor) -> None:
++        if self.dense:
++            self.cnt += torch.bincount(key, minlength=self.r * self.c)
++        else:
++            k, v = torch.unique(key, return_counts=True)
++            self.k.append(k)
++            self.v.append(v)
++
++    def terms(self):
++        if self.dense:
++            c = self.cnt.view(self.r, self.c).double()
++        else:
++            kb, inv = torch.unique(torch.cat(self.k), return_inverse=True)
++            c1 = torch.zeros(kb.numel(), dtype=torch.int64, device=self.device).index_add_(0, inv, torch.cat(self.v))
++            c = torch.zeros(self.r, self.c, dtype=torch.float64, device=self.device)
++            c.view(-1).index_put_((kb,), c1.double())
++        tot = c.sum(1, keepdim=True)
++        nz = c > 0
++        h = torch.where(nz, -c * torch.log2(torch.where(nz, c, torch.ones_like(c)) / tot.clamp_min(1)), torch.zeros_like(c))
++        return h.sum(1), nz.sum(1)
++
++
++def bin_entropies_lowmem(q: torch.Tensor, rb: torch.Tensor, u: Optional[torch.Tensor] = None, rows: int = 256):
++    """bin_entropies(q, coef_bins(m, n, rb), u) counted over chunks of ``rows`` rows (lean): the same integer counts and
++    the same float arithmetic, so the same four lists, without full-size int64 keys or bin map."""
++    m, n = q.shape
++    lo = int(q.min())
++    width = int(q.max()) - lo + 1
++    jj = torch.arange(n, device=q.device)[None, :]
++    D = DITHER_BUCKETS
++    marg = _ChunkCounts(NB, width, q.device)
++    cond = _ChunkCounts(NB * D, width, q.device) if u is not None else None
++    for i0 in range(0, m, rows):
++        ii = torch.arange(i0, min(i0 + rows, m), device=q.device)[:, None]
++        bm = rb[torch.minimum(ii, jj)].flatten()
++        s = (q[i0 : i0 + rows].long() - lo).flatten()
++        marg.add(bm * width + s)
++        if cond is not None:
++            bk = ((u[i0 : i0 + rows].flatten().double() + 0.5) * D).floor().clamp(0, D - 1).long()
++            cond.add((bm * D + bk) * width + s)
++        del bm, s
++    h, used = marg.terms()
++    ent, nused = h.tolist(), [float(x) for x in used.tolist()]
++    if cond is None:
++        return ent, nused, [float("nan")] * NB, [float("nan")] * NB
++    hc, usedc = cond.terms()
++    hc = hc.view(NB, D).sum(1)
++    usedc = usedc.view(NB, D).sum(1)
++    return ent, nused, hc.tolist(), [float(x) for x in usedc.tolist()]
++
++
++def rc_tables(sym: List[int], ctx: List[int]) -> dict:
++    """Static frequency table per context: ctx -> (symbol -> index, sorted symbols, cumulative counts, total)."""
++    cnt: Dict[int, Dict[int, int]] = {}
++    for s, c in zip(sym, ctx):
++        d = cnt.setdefault(c, {})
++        d[s] = d.get(s, 0) + 1
++    out = {}
++    for c, d in cnt.items():
++        syms = sorted(d)
++        cum = [0]
++        for s in syms:
++            cum.append(cum[-1] + d[s])
++        out[c] = ({s: i for i, s in enumerate(syms)}, syms, cum, cum[-1])
++    return out
++
++
++def range_encode(sym: List[int], ctx: List[int], tables: dict) -> bytearray:
++    """Arithmetic coder with static per-context tables (32-bit integer range, Witten-Neal-Cleary renormalization).
++    Returns the output bits (one per byte, 0 / 1); len() = stream size in bits. range_decode inverts it."""
++    top, half, qtr = (1 << 32) - 1, 1 << 31, 1 << 30
++    low, high, pending = 0, top, 0
++    out = bytearray()
++    for s, c in zip(sym, ctx):
++        idx, _, cum, tot = tables[c]
++        i = idx[s]
++        r = high - low + 1
++        high = low + (r * cum[i + 1]) // tot - 1
++        low = low + (r * cum[i]) // tot
++        while True:
++            if high < half:
++                out.append(0)
++                out.extend(b"\x01" * pending)
++                pending = 0
++            elif low >= half:
++                out.append(1)
++                out.extend(b"\x00" * pending)
++                pending = 0
++                low -= half
++                high -= half
++            elif low >= qtr and high < half + qtr:
++                pending += 1
++                low -= qtr
++                high -= qtr
++            else:
++                break
++            low <<= 1
++            high = (high << 1) | 1
++    pending += 1
++    if low < qtr:
++        out.append(0)
++        out.extend(b"\x01" * pending)
++    else:
++        out.append(1)
++        out.extend(b"\x00" * pending)
++    return out
++
++
++def range_decode(bits: bytearray, ctx: List[int], tables: dict) -> List[int]:
++    """Inverse of range_encode (tests)."""
++    import bisect
++
++    top, half, qtr = (1 << 32) - 1, 1 << 31, 1 << 30
++    nb = len(bits)
++    pos = 0
++    value = 0
++    for _ in range(32):
++        value = (value << 1) | (bits[pos] if pos < nb else 0)
++        pos += 1
++    low, high = 0, top
++    out = []
++    for c in ctx:
++        _, syms, cum, tot = tables[c]
++        r = high - low + 1
++        target = ((value - low + 1) * tot - 1) // r
++        i = bisect.bisect_right(cum, target) - 1
++        out.append(syms[i])
++        high = low + (r * cum[i + 1]) // tot - 1
++        low = low + (r * cum[i]) // tot
++        while True:
++            if high < half:
++                pass
++            elif low >= half:
++                low -= half
++                high -= half
++                value -= half
++            elif low >= qtr and high < half + qtr:
++                low -= qtr
++                high -= qtr
++                value -= qtr
++            else:
++                break
++            low <<= 1
++            high = (high << 1) | 1
++            value = (value << 1) | (bits[pos] if pos < nb else 0)
++            pos += 1
 +    return out
 +
 +
@@ -417,6 +729,63 @@ index 0000000..f3f3fba
 +    return basis.inv(Ch), q, st
 +
 +
++def encode_n(A, basis: Basis, gmask: torch.Tensor, n_g: int, lam: float, gen: torch.Generator):
++    """Scheme N (band noise). gmask: 1 on the coefficients of the group, else 0 (m x n, A's dtype); n_g: their
++    number. Z = (u - 1/2) * w * gmask with u ~ U[0, 1) and w = sqrt(12 lam |A|^2 / n_g), so every coefficient
++    of the group gets variance lam |A|^2 / n_g and E|Z|^2 = lam |A|^2. Returns (A_hat = A + inv(Z), Z)."""
++    w = (12.0 * lam * s64(A) / max(n_g, 1)).sqrt().float()
++    u = torch.rand(A.shape, generator=gen, device=A.device, dtype=A.dtype) - 0.5
++    Z = u * w * gmask
++    return A + basis.inv(Z), Z
++
++
++def encode_s(X: torch.Tensor):
++    """Scheme S (scaled sign). Returns (X_hat = mean|X| * sign(X), symbols sign(X), scale as a 1-element tensor)."""
++    scale = (X.double().abs().sum() / X.numel()).float().reshape(1)
++    q = torch.sign(X)
++    return q * scale, q, scale
++
++
++def natural_round(v: torch.Tensor, u: torch.Tensor):
++    """Natural compression of v (float64): |v| in [2^e, 2^(e+1)) becomes 2^(e+1) with probability |v| / 2^e - 1, else
++    2^e (unbiased; u ~ U[0, 1) of v's shape). Returns (rounded v, exponent of the result (int64), non-zero mask)."""
++    a = v.abs()
++    nz = a > 0
++    e = torch.floor(torch.log2(torch.where(nz, a, torch.ones_like(a))))
++    up = u < (a / torch.exp2(e) - 1.0)
++    e = e + up.to(e.dtype)
++    out = torch.where(nz, torch.sign(v) * torch.exp2(e), torch.zeros_like(v))
++    return out, torch.where(nz, e, torch.zeros_like(e)).long(), nz
++
++
++def encode_k(X: torch.Tensor, frac: float, gen: torch.Generator):
++    """Scheme K (top-k with natural compression). k = max(1, round(frac * numel)) entries of X largest in magnitude;
++    their values rounded by natural_round (one uniform number per entry of X from gen, so the rounding of an entry
++    does not depend on topk's order). Symbols: 0 where nothing is sent, else sign * (exponent - e_min + 1).
++    Returns (X_hat, symbols (int64, X's shape), e_min (0-dim int64), k)."""
++    flat = X.flatten()
++    k = max(1, min(flat.numel(), int(round(frac * flat.numel()))))
++    u = torch.rand(flat.shape, generator=gen, device=X.device, dtype=torch.float64)
++    idx = torch.topk(flat.abs(), k, sorted=False).indices
++    vr, e, nz = natural_round(flat[idx].double(), u[idx])
++    big = torch.iinfo(torch.int64).max
++    emin = torch.where(nz, e, torch.full_like(e, big)).min()
++    sym = torch.where(nz, torch.sign(vr).long() * (e - emin + 1), torch.zeros_like(e))
++    out = torch.zeros_like(flat)
++    out[idx] = vr.to(flat.dtype)
++    q = torch.zeros(flat.shape, dtype=torch.int64, device=X.device)
++    q[idx] = sym
++    return out.view_as(X), q.view_as(X), emin, k
++
++
++def encode_r(X: torch.Tensor, Q: torch.Tensor):
++    """Scheme R (rank r). One power iteration from the warm start Q (n x r): P = orth(X Q) (reduced QR), Q' = X^T P;
++    message = bf16(P) bf16(Q')^T, the projection of X on span(P) with both factors as sent. Returns (X_hat, Q')."""
++    P = torch.linalg.qr(X @ Q).Q
++    Qn = X.T @ P
++    return P.bfloat16().float() @ Qn.bfloat16().float().T, Qn
++
++
 +def bin_mean_squares(C: torch.Tensor, bmap: torch.Tensor, nvals: List[int]) -> torch.Tensor:
 +    """Mean square of C per bin (float64, NB)."""
 +    sums = torch.zeros(NB, dtype=torch.float64, device=C.device)
@@ -469,7 +838,7 @@ index 0000000..f3f3fba
 +    except (ValueError, IndexError, TypeError):
 +        ok = False
 +    if not ok or k < 1 or h not in CLOCK_HEAD_BINS or mode not in CLOCK_MODES:
-+        raise ValueError(f"xdc_codec: clock must be k:h:mode (k >= 1, h 1 or 5, mode burst or hold), got {spec!r}")
++        raise ValueError(f"xdc_codec: clock must be k:h:mode (k >= 1, h 1, 2, 5, 10, 25 or 50, mode burst or hold), got {spec!r}")
 +    return (k, h, mode)
 +
 +
@@ -596,7 +965,7 @@ index 0000000..f3f3fba
 +
 +
 +class _Part:
-+    def __init__(self, idx: int, shape, kind: str, scheme: str, device) -> None:
++    def __init__(self, idx: int, shape, kind: str, scheme: str, device, group=None, lean: bool = False) -> None:
 +        r, c = shape
 +        self.idx = idx
 +        self.kind = kind
@@ -605,13 +974,19 @@ index 0000000..f3f3fba
 +        self.s2 = float(max(r, c))
 +        self.rb = rank_bins(self.m, device)
 +        self.nvals = bin_counts(self.m, self.n)
-+        self.q = torch.zeros(self.m, self.n, dtype=torch.int32, device=device)
++        self.q = torch.zeros(self.m, self.n, dtype=torch.int32, device=device) if not lean else None  # lean: per step
 +        self.steps = torch.zeros(NB, dtype=torch.float32, device=device)
 +        self.err = torch.zeros(4, dtype=torch.float64, device=device)  # |A_hat - A|^2, |A|^2, |eps|^2, |acc|^2
-+        self.bias_s = torch.zeros(self.m, self.n, dtype=torch.float32, device=device)
-+        self.bias_1 = torch.zeros(self.m, self.n, dtype=torch.float32, device=device)
++        self.bias_s = torch.zeros(self.m, self.n, dtype=torch.float32, device=device) if not lean else None
++        self.bias_1 = torch.zeros(self.m, self.n, dtype=torch.float32, device=device) if not lean else None
++        self.bstat = None  # B3: per-bin statistics of this step's message (bin_stats), collected in before_step
 +        self.basis = None
-+        if scheme == "B":
++        self.Qr = None  # scheme R: warm start of the power iteration (n x r, fp32), set on the first coded step
++        self.r = 0
++        if scheme == "N":  # band noise: group of rank bins and its number of coefficients
++            self.g_lo, self.g_hi = NOISE_GROUPS[group]
++            self.n_g = sum(self.nvals[self.g_lo : self.g_hi + 1])
++        if scheme in ("B", "N"):
 +            self.basis = Basis(
 +                torch.zeros(self.m, self.m, device=device),
 +                torch.zeros(self.n, self.m, device=device),
@@ -626,9 +1001,43 @@ index 0000000..f3f3fba
 +    def bmap(self) -> torch.Tensor:
 +        return coef_bins(self.m, self.n, self.rb)
 +
++    def _set_q(self, q: torch.Tensor) -> None:
++        """Keep this step's symbols as int32 (lean: a fresh tensor, freed after the step; same values as copy_)."""
++        if self.q is None:
++            self.q = q.to(torch.int32)
++        else:
++            self.q.copy_(q)
++
 +    def encode(self, A: torch.Tensor, scheme: str, alpha: float, gen: torch.Generator) -> torch.Tensor:
 +        """Code this datacenter's part A (wide, units of the global mean): returns A_hat and keeps
 +        the symbols, the steps and |A_hat - A|^2, |A|^2 (GPU tensors, no host sync)."""
++        if scheme == "N":  # band noise: no symbols, no steps; |A_hat - A|^2 = the injected energy
++            bm = self.bmap()
++            gmask = ((bm >= self.g_lo) & (bm <= self.g_hi)).to(A.dtype)
++            Ah, _ = encode_n(A, self.basis, gmask, self.n_g, alpha, gen)
++            Ah = torch.where(torch.isfinite(Ah), Ah, A)
++            self.err[0] = s64(Ah - A)
++            self.err[1] = s64(A)
++            return Ah
++        if scheme in ("S", "K", "R"):  # baselines (brief B2)
++            if scheme == "S":
++                Ah, q, _ = encode_s(A)
++            elif scheme == "K":
++                Ah, q, _, _ = encode_k(A, alpha, gen)
++            else:
++                if self.Qr is None:  # first coded step: random start (seeded as the dither)
++                    self.r = max(1, min(self.m, int(round(alpha * self.m))))
++                    self.Qr = torch.randn(self.n, self.r, generator=gen, device=A.device, dtype=torch.float32)
++                Ah, Qn = encode_r(A, self.Qr)
++                self.Qr.copy_(Qn)
++                q = None
++            self.steps.zero_()
++            Ah = torch.where(torch.isfinite(Ah), Ah, A)
++            if q is not None:
++                self._set_q(q)
++            self.err[0] = s64(Ah - A)
++            self.err[1] = s64(A)
++            return Ah
 +        if scheme == "E":
 +            Ah, q, st = encode_e(A, alpha, gen)
 +            self.steps.copy_(st.expand(NB))
@@ -636,13 +1045,19 @@ index 0000000..f3f3fba
 +            Ah, q, st = encode_b(A, self.basis, self.bmap(), self.gains, self.gbar, self.cap, alpha, gen)
 +            self.steps.copy_(st)
 +        Ah = torch.where(torch.isfinite(Ah), Ah, A)  # never let a non-finite value into training
-+        self.q.copy_(torch.nan_to_num(q, nan=0.0, posinf=0.0, neginf=0.0))
++        self._set_q(torch.nan_to_num(q, nan=0.0, posinf=0.0, neginf=0.0))
 +        self.err[0] = s64(Ah - A)
 +        self.err[1] = s64(A)
 +        return Ah
 +
 +    def bits(self, scheme: str) -> float:
-+        """Bits of the last message: entropy of the symbols (per bin for B) + side information."""
++        """Bits of the last message: entropy of the symbols (per bin for B) + side information (N: 0)."""
++        if scheme == "N":
++            return 0.0
++        if scheme == "R":  # the two factors in bf16
++            return 16.0 * self.r * (self.m + self.n)
++        if scheme in ("S", "K"):  # entropy of the symbols + TABLE per used symbol + one side scalar (scale / e_min)
++            return entropy_bits(self.q) + SIDE
 +        if scheme == "E":
 +            return entropy_bits(self.q) + SIDE
 +        return entropy_bits(self.q, self.bmap(), NB) + SIDE * NB
@@ -653,10 +1068,20 @@ index 0000000..f3f3fba
 +        o = encode_two_clock(X, self.basis, self.bmap(), self.gains, self.gbar, self.cap, alpha, gen, hb, send, acc,
 +                             mode, dtype)
 +        self.steps.copy_(o["st"])
-+        self.q.copy_(torch.nan_to_num(o["q"], nan=0.0, posinf=0.0, neginf=0.0))
++        self._set_q(torch.nan_to_num(o["q"], nan=0.0, posinf=0.0, neginf=0.0))
 +        self.err[0] = s64(o["pre"] - A)
 +        self.err[1] = s64(A)
 +        return o
++
++    def bits_lowmem(self, scheme: str) -> float:
++        """bits(scheme) with entropy_bits_lowmem (lean): the same number, small temporaries."""
++        if scheme == "N":
++            return 0.0
++        if scheme == "R":
++            return 16.0 * self.r * (self.m + self.n)
++        if scheme in ("S", "K", "E"):
++            return entropy_bits_lowmem(self.q) + SIDE
++        return entropy_bits_lowmem(self.q, self.rb, NB) + SIDE * NB
 +
 +    def bits_clock(self, hb: int, send: bool) -> float:
 +        """Two clocks: bits of the last message (all bins on a send step, else the head bins)."""
@@ -680,6 +1105,41 @@ index 0000000..f3f3fba
 +            self.gains.copy_(gains)
 +            self.gbar.copy_(gbar)
 +
++    def bin_stats(self, Xc: torch.Tensor, u: torch.Tensor, hb: int) -> None:
++        """B3 (scheme B): per rank bin of this step's message, a row of BIN_FIELDS[4:-1] (values, bits as counted,
++        ent, used, entc, usedc, sig2, nu2n, capped, gain_n, step2_n) and the sent flag, kept in self.bstat. Xc: the
++        coefficients' source that was quantized (wide; A, A + eps, or the two clocks' X / Y), u: its dither; bins
++        <= hb are in the message."""
++        nv = torch.tensor([max(v, 1) for v in self.nvals], dtype=torch.float64, device=Xc.device)
++        if self.q is not None and self.bias_s is None:  # lean: row chunks (same entropies; sig2 summed per chunk)
++            ent, used, entc, usedc = bin_entropies_lowmem(self.q, self.rb, u)
++            C = self.basis.fwd(Xc)
++            sums = torch.zeros(NB, dtype=torch.float64, device=Xc.device)
++            jj = torch.arange(self.n, device=Xc.device)[None, :]
++            for i0 in range(0, self.m, 256):
++                ii = torch.arange(i0, min(i0 + 256, self.m), device=Xc.device)[:, None]
++                sums.index_add_(0, self.rb[torch.minimum(ii, jj)].flatten(), C[i0 : i0 + 256].double().pow(2).flatten())
++            del C
++            sig = (sums / nv * nv).tolist()
++        else:
++            bm = self.bmap()
++            ent, used, entc, usedc = bin_entropies(self.q, bm, u)
++            sig = (bin_mean_squares(self.basis.fwd(Xc), bm, self.nvals) * nv).tolist()
++        nu2, cap, st, g = self.nu2.tolist(), self.cap.tolist(), self.steps.tolist(), self.gains.tolist()
++        rows = []
++        for b in range(NB):
++            n = float(self.nvals[b])
++            sent = 1.0 if b <= hb else 0.0
++            capped = n if (cap[b] > 0 and st[b] >= cap[b] * (1 - 1e-6)) else 0.0
++            rows.append([n, sent * (ent[b] + TABLE * used[b] + SIDE), ent[b], used[b], entc[b], usedc[b], sig[b],
++                         nu2[b] * n, capped, g[b] * n, st[b] * st[b] * n, sent])
++        self.bstat = rows
++
++    def update_basis(self, M_next, g, mu: float) -> None:
++        """Scheme N: only the shared basis of mu^2 M_next + (1 - mu^2) g (as update_state)."""
++        Nb = (mu * mu) * M_next + (1 - mu * mu) * g
++        self.basis.copy_(Basis.build(Nb))
++
 +    def update_state_two(self, M_next, g, D, dvar, D_send, dvar_send, fac: float, hbm, k: float, mu: float,
 +                         nesterov: bool, gen, measure: bool) -> None:
 +        """Two clocks: update_state with the bulk bins' noise from D_send (two_clock_state)."""
@@ -688,7 +1148,9 @@ index 0000000..f3f3fba
 +        two_clock_state(self, Nb, D, dvar, D_send, dvar_send, fac, hbm, Nprev, k, gen, measure)
 +
 +    def persistent_bytes(self) -> int:
-+        tensors = [self.q, self.bias_s, self.bias_1]
++        tensors = [t for t in (self.q, self.bias_s, self.bias_1) if t is not None]
++        if self.Qr is not None:
++            tensors.append(self.Qr)
 +        if self.basis is not None:
 +            tensors += [self.basis.U, self.basis.hh]
 +        return sum(t.numel() * t.element_size() for t in tensors)
@@ -708,7 +1170,7 @@ index 0000000..f3f3fba
 +
 +class _Entry:
 +    def __init__(self, name, model_param, main_param, torch_optimizer, rec, offset, qkv, scheme, device, ef=False,
-+                 clock=None):
++                 clock=None, group=None, lean=False):
 +        self.name = name
 +        self.kind = kind_of(name)
 +        self.model_param = model_param
@@ -721,11 +1183,14 @@ index 0000000..f3f3fba
 +        self.qkv = qkv
 +        shapes = [tuple(p.shape) for p in split_parts(torch.empty(self.shape, device="meta"), qkv)]
 +        suffix = (lambda i: f"#{i}") if qkv else (lambda i: "")
-+        self.parts = [_Part(i, s, self.kind + suffix(i), scheme, device) for i, s in enumerate(shapes)]
-+        self.ghat = torch.zeros(self.shape, dtype=torch.float32, device=device)  # clipped decoded
-+        self.mstar = torch.zeros(self.shape, dtype=torch.float32, device=device)  # shadow momentum
++        self.parts = [_Part(i, s, self.kind + suffix(i), scheme, device, group, lean) for i, s in enumerate(shapes)]
++        self.ghat = torch.zeros(self.shape, dtype=torch.float32, device=device) if not lean else None  # clipped decoded
++        self.mstar = torch.zeros(self.shape, dtype=torch.float32, device=device) if not lean else None  # shadow momentum
 +        # error feedback: this instance's residual (units of A), zero until the first coded exchange
-+        self.resid = torch.zeros(self.shape, dtype=torch.float32, device=device) if ef else None
++        self.resid = None
++        if ef:  # lean: in pinned host memory, on the GPU only for its matrix's exchange
++            self.resid = (torch.zeros(self.shape, dtype=torch.float32, pin_memory=True) if lean
++                          else torch.zeros(self.shape, dtype=torch.float32, device=device))
 +        # two clocks: bulk accumulated since the last send, D of the last send step, held bulk (hold)
 +        self.acc = self.dsend = self.hold = None
 +        if clock is not None:
@@ -769,6 +1234,13 @@ index 0000000..f3f3fba
 +        self.diag_every = max(1, int(cfg.get("diag_every", 5)))
 +        self.gain_every = max(1, int(cfg.get("gain_every", 10)))
 +        self.ef = bool(cfg.get("ef", False))
++        self.group = cfg.get("group")  # scheme N: noise group (NOISE_GROUPS), else None
++        self.bins_every = int(cfg.get("bins_every", 0) or 0)  # B3: per-bin CSV every K-th coded step (0: off)
++        self.rc_every = int(cfg.get("rc_every", 0) or 0)  # B3: arithmetic coder every K-th coded step (0: off)
++        self.lean = bool(cfg.get("lean", False))  # B3: no shadow momentum, no bias sums
++        self.bin_rows: List[list] = []
++        self.rc_rows: List[list] = []
++        self.rc_part = None  # B3: (entry, part) coded by the arithmetic coder (the smallest part of the rank)
 +        self.prev_st2 = None  # error feedback, B: both instances' steps^2 of the previous exchange
 +        self.clock = cfg.get("clock")  # two clocks: (k, h, mode) or None
 +        if self.clock is not None:
@@ -799,6 +1271,7 @@ index 0000000..f3f3fba
 +        self.rows: List[list] = []
 +        self.hook_events: List[tuple] = []
 +        self.t_opt = 0.0
++        self.t_host = 0.0  # lean: seconds in residual transfers host <-> GPU
 +        self.flushed_header = False
 +        self.mom_mismatch = float("nan")
 +        self.basis_mismatch = float("nan")
@@ -832,6 +1305,10 @@ index 0000000..f3f3fba
 +            rec = self.recs.get(key)
 +            if rec is None:
 +                continue
++            if rec.own is None:  # lean: this step's shard buffers (freed after the step)
++                rec.own, rec.msg, rec.exact = (torch.empty_like(rec.view) for _ in range(3))
++                if self.clock is not None and self.cmode == "hold":
++                    rec.psum = torch.empty_like(rec.view)
 +            rec.own.copy_(rec.view)
 +            if self.ready:
 +                hold = rec.psum is not None
@@ -865,31 +1342,77 @@ index 0000000..f3f3fba
 +            return
 +        scale = self._own_scale()
 +        A_full = e.slice(e.rec.own).float() * scale
++        bins = self._bins_now()
 +        if e.resid is None:
 +            dec = []
 +            for p, Ap in zip(e.parts, split_parts(A_full, e.qkv)):
 +                A = wide(Ap, p.transpose).contiguous()
 +                gen = make_gen(A.device, "xdc", self.step, e.name, p.idx, self.instance)
 +                Ah = p.encode(A, self.scheme, self.alpha, gen)
++                if bins:
++                    self._bin_stats(e, p, A, NB - 1)
++                if self.lean:
++                    self._lean_bits(p, True)
 +                dec.append(wide(Ah, p.transpose))
 +            e.slice(e.rec.view).copy_(merge_parts(dec, e.qkv, e.shape) / scale)
 +            return
 +        # error feedback: code A + eps, keep what was not sent as the next residual
-+        X_full = A_full + e.resid
++        resid = self._resid_in(e)
++        X_full = A_full + resid
 +        dec = []
 +        for p, Xp, Ap in zip(e.parts, split_parts(X_full, e.qkv), split_parts(A_full, e.qkv)):
 +            Xw = wide(Xp, p.transpose).contiguous()
 +            gen = make_gen(Xw.device, "xdc", self.step, e.name, p.idx, self.instance)
 +            Ah = p.encode(Xw, self.scheme, self.alpha, gen)
++            if bins:
++                self._bin_stats(e, p, Xw, NB - 1)
++            if self.lean:
++                self._lean_bits(p, True)
 +            Aw = wide(Ap, p.transpose)
 +            p.err[0] = s64(Ah - Aw)  # against the own gradient, not the coded input
 +            p.err[1] = s64(Aw)
 +            dec.append(wide(Ah, p.transpose))
 +        sent = e.slice(e.rec.view)
 +        sent.copy_(merge_parts(dec, e.qkv, e.shape) / scale)
-+        e.resid.copy_(X_full - sent.float() * scale)
-+        for p, Rp in zip(e.parts, split_parts(e.resid, e.qkv)):
++        resid.copy_(X_full - sent.float() * scale)
++        for p, Rp in zip(e.parts, split_parts(resid, e.qkv)):
 +            p.err[2] = s64(Rp)
++        self._resid_out(e, resid)
++
++    def _resid_in(self, e: _Entry) -> torch.Tensor:
++        """The residual on the GPU (lean: a copy of the pinned host buffer, for this matrix's exchange only)."""
++        if e.resid.is_cuda:
++            return e.resid
++        t0 = time.perf_counter()
++        r = e.resid.to(e.rec.view.device)
++        self.t_host += time.perf_counter() - t0
++        return r
++
++    def _resid_out(self, e: _Entry, r: torch.Tensor) -> None:
++        if r is not e.resid:  # lean: back to the pinned host buffer (synchronous)
++            t0 = time.perf_counter()
++            e.resid.copy_(r)
++            self.t_host += time.perf_counter() - t0
++
++    def _lean_bits(self, p: _Part, send_all: bool) -> None:
++        """Lean: this message's bits right after its encode (the number before_step would count), then the symbols are
++        freed unless the arithmetic coder needs them."""
++        if self.clock is not None and not send_all:
++            p.bits_now = p.bits_clock(self.hb, False)
++        else:
++            p.bits_now = p.bits_lowmem(self.scheme)
++        if self.rc_part is None or self.rc_part[1] is not p:
++            p.q = None
++
++    def _bins_now(self) -> bool:
++        """B3: this coded step writes the per-bin statistics (scheme B, every bins_every-th coded step)."""
++        return self.bins_every > 0 and self.scheme == "B" and self.ready and self.n_coded % self.bins_every == 0
++
++    def _bin_stats(self, e: _Entry, p: _Part, Xc: torch.Tensor, hb: int) -> None:
++        # the dither of this part and step, regenerated from its seed (quantize draws it first, with Xc's shape)
++        gen = make_gen(Xc.device, "xdc", self.step, e.name, p.idx, self.instance)
++        u = torch.rand(Xc.shape, generator=gen, device=Xc.device, dtype=Xc.dtype) - 0.5
++        p.bin_stats(Xc, u, hb)
 +
 +    def _encode_clock(self, e: _Entry) -> None:
 +        """Two clocks (encode_two_clock per part): the view gets the message (burst) or head + held bulk / k
@@ -899,7 +1422,8 @@ index 0000000..f3f3fba
 +        send = self._send()
 +        hold = self.cmode == "hold"
 +        A_full = e.slice(e.rec.own).float() * scale
-+        X_full = A_full + e.resid
++        resid = self._resid_in(e)
++        X_full = A_full + resid
 +        use_acc = send and self.acc_filled
 +        dtype = e.rec.view.dtype
 +        outs = []
@@ -909,6 +1433,10 @@ index 0000000..f3f3fba
 +            gen = make_gen(Xw.device, "xdc", self.step, e.name, p.idx, self.instance)
 +            accw = wide(Cp, T).contiguous() if use_acc else None
 +            outs.append(p.encode_clock(Xw, wide(Ap, T), self.alpha, gen, self.hb, send, accw, self.cmode, dtype))
++            if self._bins_now():  # the quantized source: X (head-only step) or Y = X + acc (send step)
++                self._bin_stats(e, p, outs[-1]["inp"] if send else Xw, NB - 1 if send else self.hb)
++            if self.lean:
++                self._lean_bits(p, send)
 +
 +        def full(key):
 +            return merge_parts([wide(o[key], p.transpose) for o, p in zip(outs, e.parts)], e.qkv, e.shape)
@@ -923,20 +1451,21 @@ index 0000000..f3f3fba
 +                view = view + e.hold / self.ck
 +            sent.copy_(view / scale)
 +            e.slice(e.rec.msg).copy_(msg / scale)
-+            e.resid.copy_(full("inp") - msg)
++            resid.copy_(full("inp") - msg)
 +        else:
 +            view = msg
 +            sent.copy_(msg / scale)
-+            e.resid.copy_(full("inp") - sent.float() * scale)
++            resid.copy_(full("inp") - sent.float() * scale)
 +        if send:
 +            e.acc.zero_()
 +        elif self.acc_filled:
 +            e.acc.add_(full("bulk"))
 +        else:
 +            e.acc.copy_(full("bulk"))
-+        for p, Rp, Cp in zip(e.parts, split_parts(e.resid, e.qkv), split_parts(e.acc, e.qkv)):
++        for p, Rp, Cp in zip(e.parts, split_parts(resid, e.qkv), split_parts(e.acc, e.qkv)):
 +            p.err[2] = s64(Rp)
 +            p.err[3] = s64(Cp)
++        self._resid_out(e, resid)
 +        if self.debug is not None:
 +            self.debug[e.name] = dict(msg=msg, view=view, A=A_full, send=send)
 +
@@ -986,7 +1515,7 @@ index 0000000..f3f3fba
 +                    e = _Entry(
 +                        names.get(model_param, f"param{len(entries)}"), model_param, main_param,
 +                        torch_opt, rec, off, _qkv_shapes(torch_opt, main_param), self.scheme, grad.device,
-+                        self.ef, self.clock,
++                        self.ef, self.clock, self.group, self.lean,
 +                    )
 +                    rec.entries.append(e)
 +                    entries.append(e)
@@ -1003,7 +1532,10 @@ index 0000000..f3f3fba
 +            self.mu = float(g["momentum"])  # emerging_optimizers: group["momentum"], opt.nesterov
 +            self.nesterov = bool(getattr(entries[0].opt, "nesterov", g.get("nesterov", True)))
 +        nbytes = sum(3 * r.view.numel() * r.view.element_size() for r in self.recs.values())
-+        nbytes += sum((12 if self.ef else 8) * e.numel + sum(p.persistent_bytes() for p in e.parts) for e in entries)
++        nbytes += sum(((12 if self.ef else 8) - (4 if self.lean else 0)) * e.numel + sum(p.persistent_bytes() for p in e.parts)
++                      for e in entries)
++        if self.rc_every > 0 and self.scheme == "B" and entries:
++            self.rc_part = min(((e, p) for e in entries for p in e.parts), key=lambda ep: ep[1].m * ep[1].n)
 +        if self.clock is not None:  # acc, dsend (fp32); hold: held bulk (fp32) and the pure messages' sum (shard)
 +            hold = self.cmode == "hold"
 +            nbytes += sum((12 if hold else 8) * e.numel for e in entries)
@@ -1026,6 +1558,15 @@ index 0000000..f3f3fba
 +                f"; two clocks {self.ck}:{self.clock[1]}:{self.cmode}: head = rank bins 0-{self.hb} every coded step, "
 +                f"bulk every {self.ck}-th coded step" + (" (held: 1/k per step)" if self.cmode == "hold" else "")
 +            )
++        if self.bins_every or self.rc_every or self.lean:
++            msg += (f"; accounting: per-bin CSV every {self.bins_every or '-'} coded steps, arithmetic coder every "
++                    f"{self.rc_every or '-'} (part {self.rc_part[1].kind if self.rc_part else '-'}), lean {self.lean}")
++        if self.scheme == "N":
++            lo, hi = NOISE_GROUPS[self.group]
++            msg += (
++                f"; band noise: group {self.group} = rank bins {lo}-{hi}, energy lambda = {self.alpha} x |A|^2 per part, "
++                "no quantization (bits 0)"
++            )
 +        if self.rank == 0:
 +            print(msg, flush=True)
 +        logger.info(msg)
@@ -1035,6 +1576,8 @@ index 0000000..f3f3fba
 +    @torch.no_grad()
 +    def before_step(self, optimizer) -> None:
 +        t0 = time.perf_counter()
++        if self.lean:
++            self._mem_report("before the optimizer-side codec work")
 +        if self.entries is None:
 +            self.register(optimizer)
 +        self.coded = self.ready
@@ -1045,6 +1588,7 @@ index 0000000..f3f3fba
 +        send_all = self._send()  # two clocks: all bins coded this step
 +        mu = self.mu
 +        acc: Dict[str, List[float]] = {}
++        bins: Dict[tuple, List[float]] = {}  # B3: (kind, bin) -> sums of BIN_FIELDS[4:]
 +        dev = torch.device("cuda", torch.cuda.current_device())
 +        for e in self.entries:
 +            S = e.model_param.main_grad  # decoded sum (exact on the warm-up step)
@@ -1055,21 +1599,22 @@ index 0000000..f3f3fba
 +            ss = float(s64(Sf))
 +            e.c = float((ghat.double() * Sf.double()).sum()) / ss if ss > 0 else 1.0
 +            if not self.coded:  # warm-up: the shadow momentum is copied after the step
-+                e.ghat.copy_(ghat)
++                self._keep_ghat(e, ghat)
 +                continue
 +            M = e.momentum()
 +            if M is None:
 +                M = torch.zeros(e.shape, dtype=torch.float32, device=dev)
 +            G = e.slice(e.rec.exact).float()  # exact sum of the instances (units of S)
 +            gs = e.c * G  # exact gradient with the coded run's clip factor
-+            mstar_new = torch.lerp(e.mstar, gs, 1 - mu)
++            lean = e.mstar is None  # B3 lean mode: no shadow momentum, no bias sums
++            mstar_new = torch.lerp(e.mstar, gs, 1 - mu) if not lean else None
 +            A_own = e.slice(e.rec.own).float() * self._own_scale() if diag else None
 +            parts = zip(
 +                e.parts,
 +                split_parts(M, e.qkv),
 +                split_parts(ghat, e.qkv),
-+                split_parts(e.mstar, e.qkv),
-+                split_parts(mstar_new, e.qkv),
++                split_parts(e.mstar, e.qkv) if not lean else [None] * len(e.parts),
++                split_parts(mstar_new, e.qkv) if not lean else [None] * len(e.parts),
 +                split_parts(gs, e.qkv),
 +                split_parts(Sf, e.qkv),
 +                split_parts(G, e.qkv),
@@ -1077,20 +1622,27 @@ index 0000000..f3f3fba
 +            )
 +            for p, Mp, gp, Msp, Msnp, gsp, Sp, Gp, Ap in parts:
 +                T = p.transpose
-+                Mp, gp, Msp, Msnp, gsp = (wide(x, T) for x in (Mp, gp, Msp, Msnp, gsp))
-+                Mnew = torch.lerp(Mp, gp, 1 - mu)
-+                Nhat = torch.lerp(gp, Mnew, mu) if self.nesterov else Mnew
-+                Nst = torch.lerp(gsp, Msnp, mu) if self.nesterov else Msnp
-+                Oh, Os = ns(Nhat), ns(Nst)
++                if not lean:
++                    Mp, gp, Msp, Msnp, gsp = (wide(x, T) for x in (Mp, gp, Msp, Msnp, gsp))
++                else:
++                    Mp, gp, gsp = (wide(x, T) for x in (Mp, gp, gsp))
++                if not lean or diag:  # lean: only the diagnostics use N_hat
++                    Mnew = torch.lerp(Mp, gp, 1 - mu)
++                    Nhat = torch.lerp(gp, Mnew, mu) if self.nesterov else Mnew
 +                r = torch.full((15,), float("nan"), dtype=torch.float64, device=dev)
 +                r[0] = s64(Sp - Gp)
 +                r[1] = s64(Gp)
-+                r[2] = p.s2 * s64(Oh - Os)
-+                r[3] = p.s2 * s64(Os)
-+                r[4] = s64(Mp - Msp)
-+                r[5] = s64(Msp)
-+                p.bias_s.add_(Oh - Os)
-+                r[6] = p.s2 * s64(p.bias_s)
++                if not lean:
++                    Nst = torch.lerp(gsp, Msnp, mu) if self.nesterov else Msnp
++                    Oh, Os = ns(Nhat), ns(Nst)
++                    r[2] = p.s2 * s64(Oh - Os)
++                    r[3] = p.s2 * s64(Os)
++                    r[4] = s64(Mp - Msp)
++                    r[5] = s64(Msp)
++                    p.bias_s.add_(Oh - Os)
++                    r[6] = p.s2 * s64(p.bias_s)
++                elif diag:
++                    Oh = ns(Nhat)
 +                r[7] = p.err[0]
 +                r[8] = p.err[1]
 +                r[13] = p.err[2]
@@ -1100,6 +1652,8 @@ index 0000000..f3f3fba
 +                    O1 = ns(torch.lerp(gsp, M1, mu) if self.nesterov else M1)
 +                    r[9] = p.s2 * s64(Oh - O1)
 +                    r[10] = p.s2 * s64(O1)
++                    if lean:  # memory: from here on only O1 and the two own gradients are needed (no bias sum)
++                        del Oh, Mnew, Nhat, M1
 +                    Aw = wide(Ap, T) * e.c
 +                    Bw = self.num_instances * gsp - Aw  # the other instance's own gradient
 +                    dn = torch.zeros((), dtype=torch.float64, device=dev)
@@ -1107,17 +1661,33 @@ index 0000000..f3f3fba
 +                        MX = torch.lerp(Mp, X, 1 - mu)
 +                        dn = dn + s64(ns(torch.lerp(X, MX, mu) if self.nesterov else MX) - O1)
 +                    r[11] = p.s2 * dn / 2
-+                    p.bias_1.add_(Oh - O1)
-+                    r[12] = p.s2 * s64(p.bias_1)
-+                bits = p.bits(self.scheme) if send_all else p.bits_clock(self.hb, False)
++                    if not lean:
++                        p.bias_1.add_(Oh - O1)
++                        r[12] = p.s2 * s64(p.bias_1)
++                bits = p.bits_now if self.lean else (p.bits(self.scheme) if send_all else p.bits_clock(self.hb, False))
 +                a = acc.setdefault(p.kind, [0.0] * 18)
 +                a[0] += 1
 +                a[1] += p.m * p.n
 +                a[2] += bits
 +                for i, v in enumerate(r.tolist()):
 +                    a[3 + i] += v
-+            e.mstar.copy_(mstar_new)
-+            e.ghat.copy_(ghat)
++                if p.bstat is not None:  # B3: per-bin statistics of this step's message
++                    for b, row in enumerate(p.bstat):
++                        s = bins.setdefault((p.kind, b), [0.0] * (len(row) - 1) + [0.0])
++                        for j in range(len(row) - 1):
++                            s[j] += row[j]
++                        s[-1] = max(s[-1], row[-1])
++                    p.bstat = None
++            if not lean:
++                e.mstar.copy_(mstar_new)
++            self._keep_ghat(e, ghat)
++        if self.lean:  # after the diagnostics only the message copy (state update) is needed
++            for r in self.recs.values():
++                r.own = r.exact = None
++        for (kind, b), s in sorted(bins.items()):
++            self.bin_rows.append([self.step, self.instance, kind, b] + s)
++        if self.coded and self.rc_part is not None and self.n_coded % self.rc_every == 0:
++            self._range_code(send_all)
 +        if self.coded:
 +            self._log(acc, diag, time.perf_counter() - t0)
 +        self.t_opt = time.perf_counter() - t0
@@ -1135,7 +1705,7 @@ index 0000000..f3f3fba
 +        if not self.ready:  # warm-up step: the shadow momentum starts as the run's own
 +            for e in self.entries:
 +                Mn = e.momentum()
-+                if Mn is not None:
++                if Mn is not None and e.mstar is not None:
 +                    e.mstar.copy_(Mn)
 +        if check:
 +            moms = [e.momentum() for e in self.entries if e.momentum() is not None]
@@ -1163,7 +1733,7 @@ index 0000000..f3f3fba
 +                    if Mn is None:
 +                        Mn = torch.zeros(e.shape, dtype=torch.float32, device=dev)
 +                    D_full = e.slice(e.rec.msg).float() * scale - e.model_param.main_grad.float()  # A_hat - G_hat
-+                    for p, Mp, gp, Dp in zip(e.parts, split_parts(Mn, e.qkv), split_parts(e.ghat, e.qkv), split_parts(D_full, e.qkv)):
++                    for p, Mp, gp, Dp in zip(e.parts, split_parts(Mn, e.qkv), split_parts(self._ghat_gpu(e), e.qkv), split_parts(D_full, e.qkv)):
 +                        T = p.transpose
 +                        gen = make_gen(dev, "gain", self.step, e.name, p.idx)
 +                        p.update_state(
@@ -1171,6 +1741,16 @@ index 0000000..f3f3fba
 +                            self.nesterov, gen, gain_step or not self.ready,
 +                        )
 +                        pi += 1
++            if check:
++                bases = [t for e in self.entries for p in e.parts for t in (p.basis.U, p.basis.hh)]
++                self.basis_mismatch = self._mismatch(int_checksum(bases, dev) if bases else torch.zeros((), dtype=torch.int64, device=dev))
++        elif self.scheme == "N":  # band noise: the shared basis only (no steps, caps or gains)
++            for e in self.entries:
++                Mn = e.momentum()
++                if Mn is None:
++                    Mn = torch.zeros(e.shape, dtype=torch.float32, device=dev)
++                for p, Mp, gp in zip(e.parts, split_parts(Mn, e.qkv), split_parts(self._ghat_gpu(e), e.qkv)):
++                    p.update_basis(wide(Mp, p.transpose), wide(gp, p.transpose), mu)
 +            if check:
 +                bases = [t for e in self.entries for p in e.parts for t in (p.basis.U, p.basis.hh)]
 +                self.basis_mismatch = self._mismatch(int_checksum(bases, dev) if bases else torch.zeros((), dtype=torch.int64, device=dev))
@@ -1184,7 +1764,48 @@ index 0000000..f3f3fba
 +            self.n_coded += 1
 +        self.ready = True
 +        torch.cuda.synchronize()
++        if self.lean:  # memory-short mode: give the transients' cached blocks back before the next forward pass
++            self._mem_report("after the codec work")
++            for r in self.recs.values():  # this step's buffers: shard copies, previous gradient, symbols
++                r.own = r.msg = r.exact = r.psum = None
++            for e in self.entries:  # (the previous gradient stays in its pinned host buffer)
++                for p in e.parts:
++                    p.q = None
++            torch.cuda.empty_cache()
++            self._mem_report("after empty_cache")
 +        self.t_opt += time.perf_counter() - t0
++
++    def _keep_ghat(self, e: _Entry, ghat: torch.Tensor) -> None:
++        """The clipped decoded gradient for the state update after the step (lean: in a pinned host buffer)."""
++        if self.lean:
++            t0 = time.perf_counter()
++            if e.ghat is None:
++                e.ghat = torch.empty(e.shape, dtype=torch.float32, pin_memory=True)
++            e.ghat.copy_(ghat)
++            self.t_host += time.perf_counter() - t0
++        else:
++            e.ghat.copy_(ghat)
++
++    def _ghat_gpu(self, e: _Entry) -> torch.Tensor:
++        """The previous gradient on the GPU (lean: copied from the pinned host buffer for this matrix's state update)."""
++        if e.ghat.is_cuda:
++            return e.ghat
++        t0 = time.perf_counter()
++        g = e.ghat.to(e.rec.view.device)
++        self.t_host += time.perf_counter() - t0
++        return g
++
++    def _mem_report(self, where: str) -> None:
++        """Lean mode: allocated / reserved / peak memory on rank 0 and the last rank (warm-up, the first 4 coded steps,
++        every 50th step)."""
++        world = torch.distributed.get_world_size() if torch.distributed.is_initialized() else 1
++        if self.rank not in (0, world - 1) or not (self.n_coded <= 4 or self.step % 50 == 0):
++            return
++        g = float(2**30)
++        print(f"xdc_codec memory step {self.step} rank {self.rank} {where}: allocated {torch.cuda.memory_allocated() / g:.2f} GiB, "
++              f"reserved {torch.cuda.memory_reserved() / g:.2f}, peak allocated {torch.cuda.max_memory_allocated() / g:.2f}, "
++              f"peak reserved {torch.cuda.max_memory_reserved() / g:.2f}, device free {torch.cuda.mem_get_info()[0] / g:.2f}; "
++              f"host transfers {self.t_host:.2f} s so far", flush=True)
 +
 +    def _state_two(self, dev, st2, dvar, measure: bool) -> None:
 +        """Two clocks: shared state after the step (twoclock.update_two per part). D = own pure message - mean of
@@ -1220,7 +1841,7 @@ index 0000000..f3f3fba
 +            else:
 +                mean = e.model_param.main_grad.float()
 +            D_full = e.slice(e.rec.msg).float() * scale - mean
-+            for p, Mp, gp, Dp, Sp in zip(e.parts, split_parts(Mn, e.qkv), split_parts(e.ghat, e.qkv),
++            for p, Mp, gp, Dp, Sp in zip(e.parts, split_parts(Mn, e.qkv), split_parts(self._ghat_gpu(e), e.qkv),
 +                                         split_parts(D_full, e.qkv), split_parts(e.dsend, e.qkv)):
 +                T = p.transpose
 +                gen = make_gen(dev, "gain", self.step, e.name, p.idx)
@@ -1287,6 +1908,8 @@ index 0000000..f3f3fba
 +            )
 +            if self.ef:
 +                line += f", |eps|/|A| {rel('eps2', 'A2'):.4f}"
++            if self.scheme == "N":
++                line += f", injected lambda {v['eA2'] / v['A2'] if v['A2'] > 0 else nan:.4f}"
 +            if self.clock is not None:
 +                line += f", send {int(send)}, |acc|/|A| {rel('acc2', 'A2'):.4f}"
 +            if diag:
@@ -1312,7 +1935,37 @@ index 0000000..f3f3fba
 +        if self.step % FLUSH_EVERY == 0:
 +            self.flush()
 +
++    def _range_code(self, send_all: bool) -> None:
++        """B3: the arithmetic coder on the symbols of the rank's smallest part (bins in the message)."""
++        t0 = time.perf_counter()
++        e, p = self.rc_part
++        hb = NB - 1 if send_all else self.hb
++        bm = p.bmap()
++        mask = bm <= hb
++        sym = p.q[mask].long().tolist()
++        ctx = bm[mask].tolist()
++        tables = rc_tables(sym, ctx)
++        nbits = len(range_encode(sym, ctx, tables))
++        ent, used, _, _ = bin_entropies(p.q, bm, None)
++        self.rc_rows.append([self.step, self.instance, p.kind, len(sym), float(nbits), sum(ent[: hb + 1]),
++                             TABLE * sum(used[: hb + 1]), float(SIDE * (hb + 1)), time.perf_counter() - t0])
++
++    def _flush_extra(self) -> None:
++        """B3: the per-bin and the arithmetic-coder rows."""
++        for rows, name, fields in ((self.bin_rows, "xdc_bins", BIN_FIELDS), (self.rc_rows, "xdc_rc", RC_FIELDS)):
++            if rows and self.out_dir:
++                os.makedirs(self.out_dir, exist_ok=True)
++                path = os.path.join(self.out_dir, f"{name}_r{self.rank:03d}.csv")
++                new = not os.path.exists(path)
++                with open(path, "a", newline="") as f:
++                    w = csv.writer(f)
++                    if new:
++                        w.writerow(fields)
++                    w.writerows(rows)
++            rows.clear()
++
 +    def flush(self) -> None:
++        self._flush_extra()
 +        if not self.out_dir or not self.rows:
 +            self.rows = []
 +            return
@@ -1336,19 +1989,38 @@ index 0000000..f3f3fba
 +
 +
 +def configure(scheme: str, alpha: float, out_dir: Optional[str] = None, diag_every: int = 5, gain_every: int = 10,
-+              ef: bool = False, clock=None) -> None:
++              ef: bool = False, clock=None, group=None, bins_every: int = 0, rc_every: int = 0, lean: bool = False) -> None:
 +    """Switch the emulated codec on for this process (before training starts). clock: two clocks 'k:h:mode'
-+    (k >= 1, h 1 or 5, mode burst or hold; scheme B with error feedback only); None or '' = off."""
++    (k >= 1, h 1, 2, 5, 10, 25 or 50, mode burst or hold; scheme B with error feedback only); None or '' = off.
++    Scheme N (band noise): alpha = lambda >= 0 (noise energy / |A|^2 per part), group one of NOISE_GROUPS,
++    no error feedback, no clock. Baselines: S (alpha unused, > 0), K and R (alpha = fraction in (0, 1]).
++    Accounting (B3, off by default): bins_every / rc_every = K > 0 (scheme B): per-bin CSV / arithmetic coder every
++    K-th coded step; lean: no shadow momentum and bias sums."""
 +    global _cfg, _codec
-+    if scheme not in ("B", "E"):
-+        raise ValueError(f"xdc_codec: scheme must be B or E, got {scheme!r}")
-+    if not alpha > 0:
++    if scheme not in ("B", "E", "N", "S", "K", "R"):
++        raise ValueError(f"xdc_codec: scheme must be B, E, N, S, K or R, got {scheme!r}")
++    if scheme in ("K", "R") and not 0 < alpha <= 1:
++        raise ValueError(f"xdc_codec: scheme {scheme} needs a fraction in (0, 1], got {alpha}")
++    if scheme == "N":
++        if group not in NOISE_GROUPS:
++            raise ValueError(f"xdc_codec: scheme N needs a group in {sorted(NOISE_GROUPS)}, got {group!r}")
++        if not alpha >= 0:
++            raise ValueError(f"xdc_codec: scheme N needs lambda >= 0, got {alpha}")
++        if ef or (clock is not None and clock != ""):
++            raise ValueError("xdc_codec: scheme N takes neither error feedback nor two clocks")
++    elif group is not None:
++        raise ValueError(f"xdc_codec: a noise group ({group!r}) applies to scheme N only")
++    elif not alpha > 0:
 +        raise ValueError(f"xdc_codec: alpha must be > 0, got {alpha}")
 +    ck = parse_clock(clock)
 +    if ck is not None and (scheme != "B" or not ef):
 +        raise ValueError(f"xdc_codec: the two clocks ({clock!r}) need scheme B and error feedback")
++    if (bins_every or rc_every) and scheme != "B":
++        raise ValueError(f"xdc_codec: bins_every / rc_every apply to scheme B only, got {scheme!r}")
++    if bins_every < 0 or rc_every < 0:
++        raise ValueError("xdc_codec: bins_every and rc_every must be >= 0")
 +    _cfg = dict(scheme=scheme, alpha=float(alpha), out_dir=out_dir, diag_every=diag_every, gain_every=gain_every,
-+                ef=bool(ef), clock=ck)
++                ef=bool(ef), clock=ck, group=group, bins_every=int(bins_every), rc_every=int(rc_every), lean=bool(lean))
 +    _codec = _Codec(_cfg)
 +
 +
