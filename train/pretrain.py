@@ -122,6 +122,11 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
     parser.add_argument("--perbin-smoke", type=int, default=1,
                         help="1 = on the first measured step re-evaluate the batch at the old weights and stop the "
                              "run unless loss and gradients reproduce training's.")
+    parser.add_argument("--splitprobe", default="",
+                        help="first:count: snapshot and optimistic-step measurements of the cross-datacenter gradient "
+                             "exchange (train/splitprobe.py) at the end of iterations first .. first+count-1; same "
+                             "requirements as --perbin; not with --perbin / --lookahead.")
+    parser.add_argument("--splitprobe-dir", default="", help="Output directory of --splitprobe (CSVs per rank + steps.csv).")
     parser.add_argument("--adamstat-dir", default="",
                         help="AdamW gradient recorder (train/adamstat.py): every step, per hidden matrix, |G|^2, the "
                              "ranks' own gradients (noise split), lags 1/2/4/8, Adam's m before the step and the real "
@@ -1238,9 +1243,26 @@ def main(argv: list[str] | None = None) -> None:
         callbacks.register("on_train_step_start", probe.on_train_step_start)
         callbacks.register("on_train_step_end", probe.on_train_step_end)
         forward_step = probe.wrap(forward_step)  # outermost: records training's microbatches
-    if args.adamstat_dir:  # before the batch-size step callback, which may exit
+    if args.splitprobe:
         if args.lookahead or args.perbin:
-            raise SystemExit("--adamstat-dir cannot be combined with --lookahead or --perbin")
+            raise SystemExit("--splitprobe, --perbin and --lookahead all tap the data iterator: use one")
+        from splitprobe import SplitProbe
+
+        try:
+            first, count = (int(x) for x in args.splitprobe.split(":"))
+        except ValueError:
+            raise SystemExit(f"--splitprobe {args.splitprobe!r}: expected first:count")
+        if not args.splitprobe_dir:
+            raise SystemExit("--splitprobe needs --splitprobe-dir")
+        if cfg.train.train_iters < first + count - 1:
+            raise SystemExit(f"--splitprobe {args.splitprobe} needs train_iters >= {first + count - 1}")
+        sprobe = SplitProbe(first, count, args.splitprobe_dir, raw_forward_step)
+        callbacks.register("on_train_step_start", sprobe.on_train_step_start)
+        callbacks.register("on_train_step_end", sprobe.on_train_step_end)
+        forward_step = sprobe.wrap(forward_step)  # outermost: records training's microbatches
+    if args.adamstat_dir:  # before the batch-size step callback, which may exit
+        if args.lookahead or args.perbin or args.splitprobe:
+            raise SystemExit("--adamstat-dir cannot be combined with --lookahead, --perbin or --splitprobe")
         if "adam" not in str(cfg.optimizer.optimizer).lower():
             raise SystemExit(f"--adamstat-dir needs the Adam optimizer, not {cfg.optimizer.optimizer}")
         from adamstat import AdamStat

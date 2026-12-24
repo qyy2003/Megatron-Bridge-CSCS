@@ -173,15 +173,114 @@ made from the per-bin summaries before the run.
 Not tested here, as before: snapshots later than half of the batch, and the previous step's noise
 as the step size (the bench uses the same step's).
 
+## Analysis of the bench (2026-12-22, local machine)
+
+`scripts/snapshot_forecast.py data/snapshot_raw data/snapshot_summary` → `data/snapshot_summary/forecast.md`
+(standard library, 3 s). It evaluates the model on the bench's measured second moments, per part, rank
+bin, step and datacenter, for one datacenter's own message (the case the codec sends).
+
+1. **The bench reproduces today's codec.** Its dictionary arm at cf 1, ratio 1 is datacenter A's
+   gradient quantized with B's cap: 1.338 bits (494) and 1.272 (1004), against 1.35 and 1.29 in the
+   bench of 2026-12-09. The model on the measured moments gives 1.381 and 1.299.
+2. **The model holds at half of the batch, and errs on the safe side.** Measured bits are below the
+   model in every pooled row: one message −0.03 to −0.05 bits (late windows), index −0.02 to −0.03.
+   The index share is the forecast one (0.74–0.84).
+3. **A coder conditioned on the dither saves 12–13% on today's message at the same error**: measured
+   1.338 → 1.181 bits (494, −0.157) and 1.272 → 1.101 (1004, −0.172), table cost included. Only the
+   entropy coder changes; the decoded values are identical, so the loss cannot change. The rate with
+   error feedback in the loop is not measured yet.
+4. **The earlier table for later snapshots stands.** From the measured moments instead of eight
+   rounded noise shares (window 1004; dictionary / index / index with the conditioned coder):
+
+   | k of 32 | snapshot step 0.5 × final | 0.25 × final | no index: dictionary bits |
+   |---:|---|---|---:|
+   | 16 | 2.38 / 1.05 / 0.80 | 3.32 / 1.03 / 0.78 | – |
+   | 24 | 2.14 / 0.88 / 0.61 | 3.06 / 0.83 / 0.57 | 1.35 |
+   | 28 | 2.06 / 0.76 / 0.50 | 2.96 / 0.67 / 0.42 | 1.19 |
+   | 30 | 2.02 / 0.69 / 0.44 | 2.92 / 0.56 / 0.33 | 1.13 |
+
+   Every cell is within 0.03 bits of the table in §3 above. Only k = 16 has a measurement: the bench's
+   index, with the mean gradient as the source, is 1.019–1.039 bits against 1.03–1.05 here. The rows
+   below it still rest on the noise of a partial batch scaling as 32 / k.
+
+**What it means for the dictionary / index split.**
+
+- With the index kept, a half-batch snapshot cuts the late bits by 21–26% (measured) for 2.4–3.4 early
+  bits. The trade pays only where the link is idle during compute and the critical window is the
+  bottleneck (about 25–400 Gbit/s for 35B at 13.5 s steps, §3).
+- The large gain is the no-index variant from k = 24 on: the matrices leave the critical window. It is
+  still a forecast, and it leaves the last micro-batches' noise-level content to the next step.
+- The two-clock smokes of the same day (WORKLOG §31) are a warning for anything left to a later step:
+  holding the bulk raised the loss within 15 steps unless the top 5% of directions stayed on the fast
+  clock. The snapshot differs in one respect: its head comes from the same step, so no direction is
+  sent with a stale sign. Whether that is enough needs the in-loop run.
+
+## Other splits (2026-12-24)
+
+The user judged the residual split above as working but weak, and asked for other ways. Numbers:
+`scripts/split_numbers.py` → `data/snapshot_summary/split_numbers.txt` (datacenter A's message at B's
+cap, from the bench's raw data).
+
+**Why the residual split is weak.** For a value with signal-to-noise ratio q, a description with
+today's error (half the datacenter's own noise) costs at least
+
+    R = ½ log2(2 (1 + q)) = ½ + ½ log2(1 + q)
+
+The second term is the information about the signal, the first the price of describing fresh noise.
+Window 1004, bits per value of the matrix:
+
+| part | values | bits today | signal information | bound |
+|---|---:|---:|---:|---:|
+| head (top 5% of the directions) | 6.1% | 0.082 | 0.024 | 0.054 |
+| bulk | 93.9% | 1.191 | 0.064 | 0.534 |
+
+No basis, predictor or dictionary from earlier steps lowers the half bit. Staying unbiased, the
+bound for the bulk is ½ log2(1 + v/D) ≈ 0.84 bits per bulk value against 1.09 with the conditioned
+coder: a better quantizer gives at most 23%. So a strong split sends the bulk at another time than
+the head, and the head is the natural index: 0.07–0.09 bits, 13–15 times below today's message.
+
+| way | dictionary | index | what is given up | test |
+|---|---|---|---|---|
+| 1 bulk before | snapshot after k of 32 microbatches | the head of the full batch | the last microbatches' bulk noise enters one step later (error feedback) | brief S2 |
+| 2 bulk after | this step's bulk, sent during the next step | the head | a share f of the next step runs at weights without the other datacenter's bulk, then a correction to the exact update | brief S2 |
+| 3 bulk as a tracked momentum | the receiver's copy of the sender's bulk momentum | sparse corrections; bound ½ log2(μ² + (1 − μ²)/ρ) = 0.07 bits at ρ 0.5 | Nesterov's fresh term in the bulk; slow tracking error | brief S3 |
+| 4 the receiver's own gradient | none on the wire | coset index of the symbol | nothing (same decoded values); saves ½ log2((1 + q)² / (1 + 2q)) per value, 12–34% of the head index | brief S1 |
+| 5 skew / symmetric | symmetric part of the square block | skew part and the rest | at most 11% here (the square block holds 22.6% of the values); weak where Newton-Schulz has not converged | brief S1 |
+
+Ways 2 and 3 are bounded forms of the lateness the user rejected on 2026-12-22 (nothing is applied
+late in way 2, but part of a step sees weights without the remote bulk).
+
+**Tests prepared** (`BRIEF_split_tests.md`; nothing has run on the cluster):
+
+- S1: `scripts/split_bench.py`, `scripts/summarize_split.py`: ways 4 and 5 on the existing traces. Its
+  self-test already says something about way 5: the exact polar factor is blind to the symmetric part,
+  but five Newton-Schulz steps are not (gain² 14 times below the skew part's on a well-conditioned
+  spectrum), so that part could be coded more coarsely, not dropped.
+- S2: `train/splitprobe.py` (`SPLITPROBE=first:count`), `tests/test_splitprobe.py`,
+  `scripts/summarize_probe.py`: ways 1 and 2 inside training, from the checkpoints 500, 1,000, 1,500.
+  Way 1 here uses real partial batches, so it also tests the forecast's assumption (noise of a partial
+  batch = 32 / k × the batch's).
+- S3: a brief for a new mode `MUON_SPECTRAL=nesthead:<frac>` and its control runs (way 3).
+
+**Results of the split tests:** pending.
+
 ## Further steps (not started)
 
-1. Record partial gradients (after 24 and 28 of 32 micro-batches) in a short trace window.
-2. In-loop emulation of the no-index variant with error feedback against B:1.4+EF.
+1. Count the conditioned coder's bits inside the codec's in-loop emulation (rate only; the update is
+   unchanged). The paper programme's brief B3 (a) logs it.
+2. After S2: in-loop emulation of the way that survives (snapshot with a fresh head, or the optimistic
+   step) against B:1.4+EF.
+3. The exact Adam part (2.4 GB at 35B) becomes the largest part of the critical window once the
+   matrices leave it: it needs its own coding.
 
 ## Files
 
 - `scripts/link_model.py`, `scripts/qmodel.py` (entropy model; `python3 scripts/qmodel.py` checks it)
 - `scripts/snapshot_bench.py`, `scripts/summarize_snapshot.py`, `BRIEF_snapshot_bench.md`
+- `scripts/snapshot_forecast.py` → `data/snapshot_summary/forecast.md`, `forecast.csv`
+- `scripts/split_numbers.py` → `data/snapshot_summary/split_numbers.txt`
+- `scripts/split_bench.py`, `scripts/summarize_split.py`, `scripts/summarize_probe.py`, `BRIEF_split_tests.md`;
+  outside this folder: `train/splitprobe.py`, `tests/test_splitprobe.py`
 - `data/snapshot_summary/tables.md` and `pooled.csv` (bench result), `data/snapshot_raw` (36 CSVs, 14 MB),
   `data/snapshot_smoke`, `data/snapshot_smoke_summary`
 - `data/link_model.md` (all tables), `bytes_per_step.csv`, `exposed_vs_capacity.csv`, `latency.csv`,

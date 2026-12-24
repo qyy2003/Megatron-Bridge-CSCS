@@ -230,6 +230,14 @@
 #                       analysis/2026-12-14-perbin-snr). One extra forward-backward per measured step; on the
 #                       first one a smoke check (re-evaluation at the old weights must reproduce training's loss
 #                       and gradients, else the run stops). Training is unchanged. CSVs in <run>/logs/perbin/
+#   SPLITPROBE []       "first:count" (requirements as PERBIN; not with PERBIN / LOOKAHEAD): at the end of
+#                       iterations first .. first+count-1, with the weights set back to the step's start, the
+#                       step's microbatches are re-evaluated (control), then only the first 16 / 24 / 28 of them
+#                       (the snapshot a datacenter could send early), then with every instance at the provisional
+#                       weights it could take without the other instances' bulk (train/splitprobe.py;
+#                       analysis/2026-12-22-wan-link-model). About 4 extra forward-backward passes per measured
+#                       step; the control must reproduce training's loss and gradients on every measured step,
+#                       else the run stops. Training is unchanged. CSVs in <run>/logs/splitprobe/
 #   ADAMSTAT [0]        1 = (OPTIMIZER=adam, GLOBAL_DP=1, TP=PP=CP=1; not with LOOKAHEAD / PERBIN) every step, per
 #                       hidden matrix (Muon's set, 101 at 0.8B): |G|^2 of the pre-clip reduced gradient, the ranks'
 #                       own gradients before the reduction (noise split, halves a/b as two "datacenters"), lags
@@ -373,13 +381,19 @@ if [ -n "$PERBIN" ]; then
     [ "$GRADSTAT_FULL" = 1 ] || { echo "PERBIN needs GRADSTAT=1 or both (the gradient copies of xdc-gradstat)"; exit 1; }
     [ -z "$LOOKAHEAD" ] || { echo "PERBIN and LOOKAHEAD both tap the data iterator: use one"; exit 1; }
 fi
+SPLITPROBE=${SPLITPROBE:-}
+if [ -n "$SPLITPROBE" ]; then
+    [[ $SPLITPROBE =~ ^[1-9][0-9]*:[1-9][0-9]*$ ]] || { echo "SPLITPROBE must be first:count"; exit 1; }
+    [ "$GRADSTAT_FULL" = 1 ] || { echo "SPLITPROBE needs GRADSTAT=1 or both (the gradient copies of xdc-gradstat)"; exit 1; }
+    { [ -z "$LOOKAHEAD" ] && [ -z "$PERBIN" ]; } || { echo "SPLITPROBE, PERBIN and LOOKAHEAD all tap the data iterator: use one"; exit 1; }
+fi
 ADAMSTAT=${ADAMSTAT:-0}; ADAMSTAT_SVD=${ADAMSTAT_SVD:-1}
 case $ADAMSTAT in 0|1) ;; *) echo "ADAMSTAT must be 0 or 1"; exit 1 ;; esac
 case $ADAMSTAT_SVD in 0|1) ;; *) echo "ADAMSTAT_SVD must be 0 or 1"; exit 1 ;; esac
 if [ "$ADAMSTAT" = 1 ]; then
     [ "$OPTIMIZER" = adam ] || { echo "ADAMSTAT=1 needs OPTIMIZER=adam"; exit 1; }
     (( GLOBAL_DP == 1 )) || { echo "ADAMSTAT=1 needs GLOBAL_DP=1"; exit 1; }
-    { [ -z "$LOOKAHEAD" ] && [ -z "$PERBIN" ]; } || { echo "ADAMSTAT=1 cannot be combined with LOOKAHEAD or PERBIN"; exit 1; }
+    { [ -z "$LOOKAHEAD" ] && [ -z "$PERBIN" ] && [ -z "$SPLITPROBE" ]; } || { echo "ADAMSTAT=1 cannot be combined with LOOKAHEAD, PERBIN or SPLITPROBE"; exit 1; }
 fi
 DION_QUANT=${DION_QUANT:-0}; DION_QUANT_P=${DION_QUANT_P:-$DION_QUANT}; DION_QUANT_R=${DION_QUANT_R:-$DION_QUANT}
 DION_QUANT_DITHER=${DION_QUANT_DITHER:-1}
@@ -785,6 +799,7 @@ if [ -n "$LOOKAHEAD" ]; then
     TRAIN_ARGS+=(--lookahead "$LOOKAHEAD" --lookahead-dir "$RUN_DIR/logs/lookahead" --lookahead-eval-seqs "$LOOKAHEAD_EVAL_SEQS")
 fi
 if [ -n "$PERBIN" ]; then TRAIN_ARGS+=(--perbin "$PERBIN" --perbin-dir "$RUN_DIR/logs/perbin"); fi
+if [ -n "$SPLITPROBE" ]; then TRAIN_ARGS+=(--splitprobe "$SPLITPROBE" --splitprobe-dir "$RUN_DIR/logs/splitprobe"); fi
 if [ "$ADAMSTAT" = 1 ]; then TRAIN_ARGS+=(--adamstat-dir "$RUN_DIR/logs/adamstat" --adamstat-svd "$ADAMSTAT_SVD"); fi
 if [ -n "$XDC_CODEC" ]; then
     TRAIN_ARGS+=(--xdc-codec "$XDC_CODEC" --xdc-codec-dir "$RUN_DIR/logs/xdc_codec"

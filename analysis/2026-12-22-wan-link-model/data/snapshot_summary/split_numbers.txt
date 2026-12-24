@@ -1,0 +1,49 @@
+
+== window 494: datacenter A's message at B's cap, 518,062,080 values per step
+bin        values  bits plain  bits cond  signal-info  Shannon R(D)  WZ saving  square-block share
+rank 1       0.1%      2.148      2.147       1.961        2.385      1.556     0.373
+to 1%        1.1%      1.702      1.627       1.462        1.957      1.022     0.366
+1-2%         1.2%      1.591      1.496       0.955        1.455      0.566     0.365
+2-5%         3.7%      1.503      1.383       0.666        1.166      0.333     0.360
+5-10%        5.9%      1.424      1.288       0.420        0.920      0.163     0.350
+10-25%      17.2%      1.363      1.212       0.268        0.768      0.077     0.325
+25-50%      26.4%      1.323      1.162       0.173        0.673      0.036     0.267
+50-100%     44.4%      1.295      1.128       0.121        0.621      0.019     0.127
+all                          values 100.0%  plain 1.338  cond 1.181  signal-info 0.224  Shannon 0.724  WZ saving 0.072  bits in square block (plain) 0.307
+head = top 1% (bins 0-1)     values   1.2%  plain 0.021  cond 0.020  signal-info 0.018  Shannon 0.024  WZ saving 0.013  bits in square block (plain) 0.008
+head = top 5% (bins 0-3)     values   6.1%  plain 0.095  cond 0.089  signal-info 0.054  Shannon 0.084  WZ saving 0.032  bits in square block (plain) 0.034
+bulk (bins 4-7)              values  93.9%  plain 1.244  cond 1.093  signal-info 0.171  Shannon 0.640  WZ saving 0.041  bits in square block (plain) 0.272
+
+== window 1004: datacenter A's message at B's cap, 518,062,080 values per step
+bin        values  bits plain  bits cond  signal-info  Shannon R(D)  WZ saving  square-block share
+rank 1       0.1%      1.570      1.552       1.390        1.807      1.023     0.373
+to 1%        1.1%      1.398      1.285       0.784        1.283      0.430     0.366
+1-2%         1.2%      1.358      1.227       0.405        0.905      0.155     0.365
+2-5%         3.7%      1.328      1.178       0.255        0.755      0.071     0.360
+5-10%        5.9%      1.303      1.142       0.155        0.655      0.029     0.350
+10-25%      17.2%      1.281      1.112       0.098        0.598      0.013     0.325
+25-50%      26.4%      1.268      1.093       0.066        0.566      0.006     0.267
+50-100%     44.4%      1.256      1.080       0.046        0.546      0.003     0.127
+all                          values 100.0%  plain 1.272  cond 1.101  signal-info 0.088  Shannon 0.588  WZ saving 0.017  bits in square block (plain) 0.289
+head = top 1% (bins 0-1)     values   1.2%  plain 0.017  cond 0.016  signal-info 0.010  Shannon 0.016  WZ saving 0.006  bits in square block (plain) 0.006
+head = top 5% (bins 0-3)     values   6.1%  plain 0.082  cond 0.073  signal-info 0.024  Shannon 0.054  WZ saving 0.010  bits in square block (plain) 0.030
+bulk (bins 4-7)              values  93.9%  plain 1.191  cond 1.027  signal-info 0.064  Shannon 0.534  WZ saving 0.007  bits in square block (plain) 0.259
+
+== shapes: 122 parts, 518,062,080 values; square block m x m holds 22.6% of the values; symmetric half 11.3%
+  mlp.linear_fc1                24 parts [(1024, 7168)]                  34.0% of values, square share  14.3%
+  self_attention.in_proj        18 parts [(1024, 8224)]                  29.3% of values, square share  12.5%
+  mlp.linear_fc2                24 parts [(1024, 3584)]                  17.0% of values, square share  28.6%
+  self_attention.out_proj       18 parts [(1024, 2048)]                   7.3% of values, square share  50.0%
+  self_attention.linear_proj     6 parts [(1024, 2048)]                   2.4% of values, square share  50.0%
+  self_attention.linear_qkv#0    6 parts [(1024, 2048)]                   2.4% of values, square share  50.0%
+  self_attention.linear_qkv#1    6 parts [(1024, 2048)]                   2.4% of values, square share  50.0%
+  mtp_model_layer.mlp.linear_fc1   1 parts [(1024, 7168)]                   1.4% of values, square share  14.3%
+  mtp_model_layer.mlp.linear_fc2   1 parts [(1024, 3584)]                   0.7% of values, square share  28.6%
+  self_attention.linear_qkv#2    6 parts [(512, 1024)]                    0.6% of values, square share  50.0%
+  self_attention.linear_qkv#3    6 parts [(512, 1024)]                    0.6% of values, square share  50.0%
+  mtp_model_layer.self_attention.linear_proj   1 parts [(1024, 2048)]                   0.4% of values, square share  50.0%
+  eh_proj                        1 parts [(1024, 2048)]                   0.4% of values, square share  50.0%
+  mtp_model_layer.self_attention.linear_qkv#0   1 parts [(1024, 2048)]                   0.4% of values, square share  50.0%
+  mtp_model_layer.self_attention.linear_qkv#1   1 parts [(1024, 2048)]                   0.4% of values, square share  50.0%
+  mtp_model_layer.self_attention.linear_qkv#2   1 parts [(512, 1024)]                    0.1% of values, square share  50.0%
+  mtp_model_layer.self_attention.linear_qkv#3   1 parts [(512, 1024)]                    0.1% of values, square share  50.0%
