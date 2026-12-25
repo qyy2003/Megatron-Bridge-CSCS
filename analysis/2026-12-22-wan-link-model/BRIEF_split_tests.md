@@ -9,6 +9,10 @@ one per worker session, independent of each other. They are **not part of the pa
 | S1 | 4, 5 | bench on the existing traces | written here, CPU-tested | 0.8 node-h |
 | S2 | 1, 2 | probe inside training, three time points | written here, CPU-tested on a toy model | 3.5 node-h |
 | S3 | 3 | Nesterov's fresh term in the head only: patch and control runs | to be written on the cluster | 2.8 node-h (+ 7 if the screen passes and the user agrees) |
+| S4 | 2 | head-size control with the existing probe (added 2026-12-25) | no new code; one launcher change, not run | 2.7 node-h |
+
+Status 2026-12-25: S1, S2 and S3 are done (results in `README.md`; S3's two 500-step runs 5709457 and
+5709458 are queued). S4 is open.
 
 The ways (details: `README.md`, "Other splits"):
 
@@ -165,6 +169,57 @@ momentum; forecast 0.07–0.24 bits per value). A clear gap closes it. `nesthead
 Nesterov matters at all here.
 
 Worst case: unit tests 0.2 + smokes 2 × 0.3 + 2 × 1.0 = 2.8 node-h.
+
+---
+
+## Brief S4: head-size control for way 2 (existing probe, three debug jobs)
+
+Added 2026-12-25, after S2. Question: S2's provisional step shared the top 5% of the directions (the
+head, 0.086 bits per value). It is 98% as far from the exact step as a step on the instance's own
+gradient alone, and still the next gradient barely moved (|dG|² / noise 0.037 at step 1,000). Is
+that because the head was shared? This is what the index buys in way 2.
+
+Head sizes and what they cost before the step (run from step 1,000, plain coder):
+
+| `SPLITPROBE_HEAD_BINS` | shared | values | bits per value |
+|---:|---|---:|---:|
+| 0 | nothing: every instance steps on its own gradient alone | 0 | 0 |
+| 2 | top 1% of the directions | 1.2% | 0.019 |
+| 4 | top 5% (S2, job 5709009) | 6.1% | 0.086 |
+| 6 | top 25% | 29.2% | 0.390 |
+
+Runs: S2's command of the run from step 1,000 (job 5709009: `SPLITPROBE=1001:8 MAX_STEPS=1009`,
+5566130's `iter_0001000`, debug, 2 nodes, 0:27) with
+
+    SPLITPROBE_HEAD_BINS=<h> SPLITPROBE_KS=28 EXP_SUFFIX=splitprobe-from1000-head<h>      h = 0, 2, 6
+
+`SPLITPROBE_KS=28` leaves out two of the three partial-batch passes; way 1 is not the question here.
+Run h = 0 first: it is the most informative, and it tests the launcher change.
+
+**New and untested on the cluster:** `launch.sh` now writes `SPLITPROBE_HEAD_BINS`, `SPLITPROBE_KS`,
+`SPLITPROBE_RATIOS` and `SPLITPROBE_FS` into the job script as `export` lines (as `NCCL_DEBUG`), so
+that the script records them and does not depend on the submitting shell. Checked here only with
+`bash -n` and the loop in isolation. The probe's toy test passes with head sizes 0, 2 and 6.
+
+- `SUBMIT=0` first: the generated script must contain `export SPLITPROBE_HEAD_BINS=<h>` and
+  `export SPLITPROBE_KS=28`.
+- In the job log the line `[splitprobe] setup: …` must show `KS (28,)` and `head = bins 0-<h − 1>`
+  (`0--1` for h = 0). If it still shows `0-3`, the variables did not reach the training processes:
+  stop, fix the way they are passed (`train/job_body.sh`), and only then run the other two.
+- For h = 0 the column "against one instance alone" of P.4 must be 1.000.
+
+Summary: `python3 scripts/summarize_probe.py data/probe_head_summary h0=<dir> h2=<dir>
+h4=data/probe_raw/1000 h6=<dir>`; copy the CSVs to `data/probe_raw/head<h>/`. The summarizer's "head"
+and "bulk" columns are always bins 0–3 and 4–7, whatever the run shared.
+
+Report P.0 (controls, fit residual), P.3 and P.4 for the four head sizes: |dG|² / noise (all, head,
+bulk), e_O / d_noise at f = 0.25 and 1, the loss at the provisional weights against the control.
+
+Prediction, written before the result: with nothing shared dG is several times larger, because the
+provisional step then differs in the head too, where S2 found the gradient's response. If dG stays
+as small as with the head shared, the exchange before the step is not needed for the matrices at all.
+
+Worst case 3 × 0.9 = 2.7 node-h; expected 1.2 (S2's runs took 0.40 each with three snapshot sizes).
 
 ---
 

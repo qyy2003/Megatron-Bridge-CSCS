@@ -262,6 +262,11 @@
 #                       analysis/2026-12-22-wan-link-model). About 4 extra forward-backward passes per measured
 #                       step; the control must reproduce training's loss and gradients on every measured step,
 #                       else the run stops. Training is unchanged. CSVs in <run>/logs/splitprobe/
+#   SPLITPROBE_HEAD_BINS [4]  (with SPLITPROBE) rank bins that the provisional step shares: 4 = top 5% of the
+#                       directions, 2 = top 1%, 0 = nothing (every instance steps on its own gradient alone).
+#                       SPLITPROBE_KS [16,24,28], SPLITPROBE_RATIOS [0.5,1.0], SPLITPROBE_FS [0.05,0.1,0.25,1.0]:
+#                       snapshot sizes, snapshot step ratios and shares f of the probe. All four are written
+#                       into the job script as export lines, so the script records what the job ran with
 #   ADAMSTAT [0]        1 = (OPTIMIZER=adam, GLOBAL_DP=1, TP=PP=CP=1; not with LOOKAHEAD / PERBIN) every step, per
 #                       hidden matrix (Muon's set, 101 at 0.8B): |G|^2 of the pre-clip reduced gradient, the ranks'
 #                       own gradients before the reduction (noise split, halves a/b as two "datacenters"), lags
@@ -433,6 +438,10 @@ if [ -n "$SPLITPROBE" ]; then
     [[ $SPLITPROBE =~ ^[1-9][0-9]*:[1-9][0-9]*$ ]] || { echo "SPLITPROBE must be first:count"; exit 1; }
     [ "$GRADSTAT_FULL" = 1 ] || { echo "SPLITPROBE needs GRADSTAT=1 or both (the gradient copies of xdc-gradstat)"; exit 1; }
     { [ -z "$LOOKAHEAD" ] && [ -z "$PERBIN" ]; } || { echo "SPLITPROBE, PERBIN and LOOKAHEAD all tap the data iterator: use one"; exit 1; }
+    [[ ${SPLITPROBE_HEAD_BINS:-4} =~ ^[0-7]$ ]] || { echo "SPLITPROBE_HEAD_BINS must be 0..7"; exit 1; }
+    for v in SPLITPROBE_KS SPLITPROBE_RATIOS SPLITPROBE_FS; do
+        [[ ${!v:-1} =~ ^[0-9.]+(,[0-9.]+)*$ ]] || { echo "$v must be a comma-separated list of numbers"; exit 1; }
+    done
 fi
 ADAMSTAT=${ADAMSTAT:-0}; ADAMSTAT_SVD=${ADAMSTAT_SVD:-1}
 case $ADAMSTAT in 0|1) ;; *) echo "ADAMSTAT must be 0 or 1"; exit 1 ;; esac
@@ -958,6 +967,11 @@ EOF
 [ -n "${NCCL_DEBUG:-}" ] && echo "export NCCL_DEBUG=$NCCL_DEBUG"
 [ -n "${NCCL_DEBUG_SUBSYS:-}" ] && echo "export NCCL_DEBUG_SUBSYS=$NCCL_DEBUG_SUBSYS"
 [ -n "${WORLD_SIZE:-}" ] && echo "export WORLD_SIZE=$WORLD_SIZE RANK=0"
+if [ -n "$SPLITPROBE" ]; then
+    for v in SPLITPROBE_KS SPLITPROBE_RATIOS SPLITPROBE_FS SPLITPROBE_HEAD_BINS; do
+        if [ -n "${!v:-}" ]; then echo "export $v=${!v}"; fi
+    done
+fi
 printf 'TRAIN_ARGS=('; printf ' %q' "${TRAIN_ARGS[@]}"; printf ' )\n\n'
 cat "$SRC/train/job_body.sh"   # = the working tree's, unless SRC_SNAPSHOT
 } > "$SCRIPT"

@@ -386,7 +386,8 @@ four.
 | `nesthead:0.05` | 5709224 | 501–620 | 22:08 | 0.74 |
 | `nesthead:0` | 5709274 | 501–620 | 21:04 | 0.70 |
 
-With the unit test 2.01 node-h (brief's worst case 2.8). The 500-step runs are not started.
+With the unit test 2.01 node-h (brief's worst case 2.8). The 500-step runs were submitted afterwards
+(5709457, 5709458; see the end of this section).
 
 Paired lm-loss gap against 5566130 on the same batches (run − control; ± standard error with the
 lag-1 correction; `scripts/nesthead_gaps.py` → `data/nesthead/gaps.md`, `gaps.csv`):
@@ -418,17 +419,110 @@ same command differ by at most 8e-5 over 501–515. Gradient norm over 561–620
 
 By the brief's rule (gap ≈ 0 opens way 3, a clear gap closes it) this is in between: the gap is clear
 as a measurement and small as a cost. 120 steps do not say whether the 3-step lag stays, closes or
-widens by step 1,000; the 500-step runs (2 × 3.5 node-h, normal partition) would, and they wait for
-the user's decision.
+widens by step 1,000; the 500-step runs (2 × 3.5 node-h, normal partition) would. The user agreed on
+2026-12-25: `nesthead:0.05` is job 5709457 and `nesthead:0` job 5709458 (501 → 1,000), pending in the
+queue of the normal partition when this was written. No result yet.
 
-## Further steps (not started)
+## Reading of the split tests and the plan after them (2026-12-25, local machine)
 
-1. Count the conditioned coder's bits inside the codec's in-loop emulation (rate only; the update is
-   unchanged). The paper programme's brief B3 (a) logs it.
-2. After S2: in-loop emulation of the way that survives (snapshot with a fresh head, or the optimistic
-   step) against B:1.4+EF.
-3. The exact Adam part (2.4 GB at 35B) becomes the largest part of the critical window once the
-   matrices leave it: it needs its own coding.
+Checked here: `summarize_probe.py` and `summarize_split.py`, run again on the committed raw CSVs,
+give the cluster's tables exactly (one header line names another output folder). Bench, probe and
+summarizers ran on the cluster as committed in ff11cd8, every job on its first submission. The job
+logs are not in the repository, so the nesthead gaps were not recomputed here.
+
+| way | measured | status |
+|---|---|---|
+| 1 bulk before | snapshot after 28 of 32 microbatches at half the final step: the bulk without an index has 0.53–0.54 of today's error, the late message is 0.047 bits (today 1.28–1.36). The dictionary is 2.04–2.14 bits and exists only in the last eighth of the forward-backward time | open: pays from 25 Gbit/s up |
+| 2 bulk after | head 0.084–0.100 bits before the step, bulk 1.20–1.26 bits during the next one; update error (0.083–0.116) × f of d_noise | open: the strongest on a slow link |
+| 3 tracked momentum | its optimizer control alone costs +0.0043 (2.8 control steps, level from step 520) | not pursued as a transport; 500-step runs queued |
+| 4 coset index | saves 0.00002–0.0009 bits of 1.27–1.45 | closed |
+| 5 skew / symmetric | per unit of noise energy the symmetric part causes 0.23–0.26 of the skew part's squared update error in N's own basis, 0.81–0.89 in the shared basis | closed for the codec |
+
+**Why two desk estimates missed.**
+
+- Way 4. The estimate (0.017–0.072 bits) was the saving of ideal binning over long blocks. A coset of
+  one symbol saves only where the value spreads over many more quantizer steps than the receiver's
+  uncertainty about it. Here the step is √12 × the noise, the two datacenters' noise difference has an
+  rms of 0.58 steps, and the symbols carry 1.3–2.1 bits: they rarely leave the few cells a coset
+  needs to stay decodable (the cheapest L is 6–32 where coding is used at all). Only rank 1 in the
+  early windows has enough signal (6% of its own bits, 0.1% of the values). The bench's self-test had
+  already put the break-even at a signal-to-noise ratio of 3.
+- Way 5. N = μ²M + (1 − μ²)cG contains the fresh gradient, and in the bulk its noise decides N's
+  singular vectors. The receiver knows that basis only after it has the message. In the basis both
+  sides share, the symmetric part is no cheaper to get wrong (gain² ratio 0.81–0.89).
+
+**Way 1 in plain terms.** P.1 makes the bulk's error without an index a formula. With the decoded
+snapshot used as it is (no factor), one datacenter's bulk is off by
+
+    2 (K / k − 1) + r²        in units of today's error (r = snapshot step / final step)
+
+measured within 1% (`data/split_link.md`, L.1): 0.54 at k = 28, r = 0.5; 0.92 at k = 24, r = 0.5;
+1.28 and more for every other tested pair. The probe's lower numbers (0.44, 0.66) use the best factor
+per bin (0.79 at k = 28), which pulls the bulk towards zero; the plain decoder has no such bias and
+still passes at r = 0.5. So "no bulk index" means: the bulk of both datacenters comes from the first k
+microbatches (for the two replicas to stay identical, each side has to use the decoded value of its
+own gradient too), and the last microbatches' bulk is not used in this step. With k = 28 the bulk's
+noise is 27% above the exact gradient's, where today's codec adds 50% in every bin (one step, before
+error feedback). The price is on the wire: 1.6 times today's whole message, in a window of 0.9 s
+(k = 28) or 2.2 s (k = 24) at 35B.
+
+**Way 2 in plain terms.** The update error is linear in f (within 6–13%): 0.116 f, 0.089 f, 0.083 f
+of d_noise at steps 500, 1,000, 1,500 (today's codec: 1.34 in one step). The provisional weights are
+half a step away from the exact ones, but in bulk directions, and the next gradient's response sits
+in the head (|dG|² / noise 0.04–0.08 there, 0.005–0.011 in the bulk).
+
+- My reading, not tested: the head is the part of the update the next gradient is sensitive to, so it
+  is the part that has to be exchanged before the step. S2 cannot show it, because every run shared
+  the same head. Brief S4 varies the head (nothing, top 1%, top 25%).
+- An observation without an explanation yet: the loss at the provisional weights is below the
+  control's in all three runs (−0.0018, −0.0007, −0.0004; around step 500 one step's progress is
+  −0.0014 to −0.0021), and dG is 82–84% anti-aligned with G. With noise that is independent from step to step a noisier
+  step should not lower the next loss. One candidate: an instance's gradient noise is correlated
+  over consecutive steps (its data stream), so a step that leans on its own bulk helps its own next
+  batch. The probe does not separate this from other causes.
+
+**On a link** (`scripts/split_link.py` → `data/split_link.md`, L.3: 35B volumes, the bits of the run
+from step 1,000, plain coder; seconds added per step and direction):
+
+| Gbit/s | one message | way 1 (best k, r with no more bulk error than today) | way 2 | way 2: f | way 2: update error / d_noise | of which the exact Adam part |
+|---:|---:|---|---:|---:|---:|---:|
+| 5 | 12.81 | 16.97 (k = 24, 0.5; 12.82 of it dictionary that did not fit) | 4.38 | 0.83 | 0.075 | 3.78 |
+| 10 | 6.40 | 7.40 (k = 24, 0.5; 5.32) | 2.19 | 0.42 | 0.037 | 1.89 |
+| 25 | 2.56 | 1.66 (k = 24, 0.5; 0.83) | 0.88 | 0.17 | 0.015 | 0.76 |
+| 40 | 1.60 | 0.52 (k = 24, 0.5; fits) | 0.55 | 0.10 | 0.009 | 0.47 |
+| 100 | 0.64 | 0.21 (k = 28, 0.5; fits) | 0.22 | 0.04 | 0.004 | 0.19 |
+
+- Way 2 leaves a third of today's added time at every capacity down to 4.2 Gbit/s, where the bulk
+  (42 Gbit) no longer fits into one forward-backward time (10.1 s).
+- Way 1 is worse than one message at 10 Gbit/s and below (the dictionary does not fit into its
+  window) and equal to way 2 from 40 Gbit/s up.
+- In both, 86% of what is left in the critical window is the exact Adam part. Without it way 2 would
+  expose 3.0 Gbit per direction: 0.30 s at 10 Gbit/s, 21 times below today's 6.40 s.
+- Not in this table: latency; the second orthogonalization per step that way 2 needs for the
+  correction, and the change of weights in the middle of a step; the snapshot's coding time in way 1.
+  f assumes the bulk transfer starts with the next step's first microbatch, which is conservative.
+
+Both ways are still open-loop results (see "What this does not show" in S2).
+
+## Further steps
+
+1. **Brief S4 (ready, no new code):** head-size control for way 2 with the existing probe
+   (`SPLITPROBE_HEAD_BINS` = 0, 2, 6 from step 1,000; `BRIEF_split_tests.md`). It says what the
+   index buys. Worst case 2.7 node-h on debug, expected 1.2.
+2. **Way 2 in the loop (code not written):** every step each instance takes its provisional step,
+   runs the first f × K microbatches of the next step there, then goes to the exact weights. The
+   optimizer's master weights stay exact, so only the model's copy changes. Screens of 15 steps from
+   step 500 at f = 0.25 and f = 1 against 5566130, then 120 steps on debug as in S3; 500 steps only
+   after that.
+3. **The Adam part (2.36 GB at 35B):** the largest part of the critical window once the bulk has
+   left it. It is not in the paper programme. Two options to look at: code it, or send it after the
+   step like the bulk (a provisional step on the instance's own gradient works for any optimizer).
+   First a desk look at what it consists of.
+4. **Way 1 in the loop:** only after way 2, and only as the option for links from 25 Gbit/s up. It
+   needs the partial batch inside the codec patch (`xdc-codec`).
+5. Ways 4 and 5 are closed. Way 3 is not pursued as a transport; its 500-step runs (5709457,
+   5709458) still answer whether the 3-step lag of `nesthead` stays.
+6. Unchanged: the conditioned coder's bits are counted by the paper programme's brief B3 (a).
 
 ## Files
 
@@ -442,6 +536,7 @@ the user's decision.
   `data/split_smoke`, `data/split_smoke_summary`
 - `scripts/snapshot_forecast.py` → `data/snapshot_summary/forecast.md`, `forecast.csv`
 - `scripts/split_numbers.py` → `data/snapshot_summary/split_numbers.txt`
+- `scripts/split_link.py` → `data/split_link.md`, `split_link.csv` (ways 1 and 2 on a link, from the probe's raw CSVs)
 - `scripts/split_bench.py`, `scripts/summarize_split.py`, `scripts/summarize_probe.py`, `BRIEF_split_tests.md`;
   outside this folder: `train/splitprobe.py`, `tests/test_splitprobe.py`
 - `data/snapshot_summary/tables.md` and `pooled.csv` (bench result), `data/snapshot_raw` (36 CSVs, 14 MB),

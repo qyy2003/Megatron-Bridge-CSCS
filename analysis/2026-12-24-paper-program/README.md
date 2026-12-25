@@ -202,3 +202,79 @@ Budget 6 node-h. Mostly login node.
    and without the measured Newton-Schulz / polar ratio.
 3. **Per kind and over training.** The three profiles of the paper's figure 1 per matrix kind and for
    the windows 104, 494, 1,002 and 1,900, from the existing CSVs.
+
+---
+
+# Status and changes (2026-12-25, after the smokes and the benches)
+
+No full run has started: 37 runs wait in `normal` (about 2,700 jobs ahead on 2026-12-25 00:00). What exists
+are 15-step smokes, unit tests and brief E. Sources: WORKLOG §34–§37 and the five `2026-12-24-*` folders.
+
+| ID | State | What the smoke or bench says (15 steps unless noted) |
+|---|---|---|
+| P1a band noise | 7 runs queued | `N:T:0.05` mechanics pass, mean gap −0.0025 |
+| P1b band drop | 3 runs queued | all three **below** the control: top 1% dropped −0.025, bottom half −0.004, bottom 90% −0.013 |
+| P2 seeds | 8 runs queued | seeds 4321, 8765; same batches as seed 1234 |
+| P3 horizon | 4 runs queued | – |
+| P4 baselines | 4 runs queued | scaled sign 1.00 bits, −0.0007; top-k 5% 0.39 bits, −0.0009; rank-r 1.42 bits, **+0.018 and rising** (+0.042 at step 515). SignMuon not added |
+| P5 9B | B:1.4 + EF and E:1.95 + EF queued | memory fits only in lean mode after five attempts; **two clocks dropped**; no validation; B adds 55% to a step (35 against 22.5 s), E 21% |
+| P6 clock map | 6 short + 2 full runs queued | `4:25:hold` 0.68 bits, +0.0016 (against +0.025 for `4:5:hold`) |
+| P7 AdamW | run queued | analysis script not written |
+| P8 decay | not started | needs the horizon control's step-2,000 checkpoint |
+| P9 benches | **done**, 0 node-h | see below |
+
+Spend: about 9 node-h used. Queued at their limits: A 79, B 80, C 44, D1 5 → 217 of 300 in the worst case,
+about 175 expected.
+
+## What the benches changed (all three corrected a statement of mine)
+
+1. **Rate law.** It holds in the bulk: ranks 10–100% (88% of the values) are within 0.03–0.04 bits of the
+   Gaussian rate at their own step / rms, in every kind. My desk numbers were wrong in two ways: the noise
+   share of the *coded* bins is 0.28–0.35, not 0.45 (0.45 is the raw gradient's), and "1.28–1.29 measured"
+   was the one-step bench without error feedback; with it the bulk costs 1.36–1.46 bits. The top 2% is not
+   Gaussian (0.3–1.1 bits below the prediction).
+2. **Conditional entropy.** Measured, not only computed: 1.414 → 1.259 bits per value (−11%) for 0.005 bits
+   of extra tables, over steps 502–512. The arithmetic coder's stream is the entropy term + 0–2 bits.
+3. **White noise through the polar factor.** The formula is right and does not describe the data: batch
+   noise is 295 × the matrix mean per coefficient at rank 1 and 0.2 × in the bottom half. With the measured
+   noise per bin the exact polar factor puts 63% of the update noise in the bottom half; with the measured
+   Newton-Schulz / polar ratio it gives 37% against 39% measured.
+4. **Per kind.** The anti-alignment holds in all ten kinds at step 1,000. One failing cell elsewhere:
+   attention value matrices at 450–497, persistence −0.15 in the bottom half.
+
+## Changes to the plan
+
+1. **Band drop is judged by pace, not level.** Any shortening lowers the loss at first (a shorter hop has
+   less excess loss), and the 15-step smokes show it for all three bands. Report the gap over 901–1,000
+   **and** its slope over 801–1,000. If a slope is still clearly non-zero at 1,000, continue that run to
+   1,500 from its checkpoint (reserve, ≤ 10 node-h).
+2. **Keep the rank-r full run** (5707602), on the watchdog's stop list at +0.05. The paper needs the curve of
+   a failing baseline, and a fast failure costs under 1 node-h.
+3. **If `4:25:hold` passes its 200 steps** (mean gap 601–700 ≤ +0.005), run it 501 → 1,000 at full length
+   (3.4 node-h): at 0.68 bits it would replace `2:5:hold` (0.77) as the headline.
+4. **9B:** two results only (B and uniform, paired train gap). Evaluate the step-1,000 checkpoints for a
+   validation gap only if the reserve allows at the end (6–8 node-h).
+5. **Accounting on:** `XDC_CODEC_BINS_EVERY=10` in every new scheme-B run from now on.
+6. **P8 decay** starts when the horizon control reaches step 2,000.
+7. **If the queue has not moved by 2026-12-28**, priorities for whatever slots open: (1) seeds B / E / two
+   clocks, (2) band noise, (3) scaled sign and top-k, (4) horizon, (5) 9B, (6) band drop, (7) clock map,
+   (8) AdamW. Runs without codec state (band noise, band drop, controls) can be cut into 30-minute debug
+   segments with checkpoints; runs with error feedback cannot (the residual is lost at a restart).
+
+## Predictions before the results (2026-12-25)
+
+Written down now so that the paper can say what was predicted. Each follows from the claim.
+
+| Run | Prediction | If it fails |
+|---|---|---|
+| Band noise, λ = 0.05 | gap over 901–1,000 ordered L > M > U > T; T within ±0.002; W between M and L | the sensitivity leg is not causal in training; §4.3 becomes a negative result |
+| Scaled sign + EF, 1.0 bit | fails like uniform + EF: gap > +0.010 and still rising at 1,000 (its step follows the signal's size) | if ≤ +0.005, "energy-scaled steps fail under error feedback" is wrong as stated and §5 must be rebuilt around what sign does |
+| Top-k + EF | gap > +0.02 at both rates | as above, for magnitude selection |
+| Rank-r + EF, 1.42 bits | fails (already +0.042 after 14 steps) | – |
+| Drop the top 1% | below the control, slope ≤ +0.001 per 100 steps | the top band carries pace after all |
+| Drop the bottom half / 90% | early dip, then a positive slope; above the control before step 1,000 for the 90% drop | the progress leg stays unproven; say so |
+| Clock map | k = 4 passes with a 25% or 50% head and fails with 10%; k = 2 passes with 10% | "the head must cover the directions that hop" is dropped |
+| Seeds | uniform / B gap ratio ≥ 5 on both seeds; two clocks ≤ +0.006 | report the spread; soften the headline |
+| Horizon | B and two clocks ≤ +0.008 at 3,000, slopes ≤ +0.0005 per 100; uniform > +0.03 at 2,000 | report the growth; the codec section claims 1,000 steps only |
+| 9B | uniform's gap ≥ 3 × B's | the claim is stated for 0.8B only |
+| AdamW | sensitivity roughly flat across bins (no division by singular values); persistence unknown | if AdamW shows the same inversion, the claim is about the gradient, not about Muon: retitle |
