@@ -610,25 +610,97 @@ from step 1,000, plain coder; seconds added per step and direction):
 
 Both ways are still open-loop results (see "What this does not show" in S2).
 
+## After S4, the 500-step runs and the adaptive-link campaign (2026-12-27, local machine)
+
+Checked here: `summarize_probe.py` on `data/probe_raw/head0`, `head2`, `head6` and `1000` gives
+`data/probe_head_summary` exactly. The window means of the 500-step gaps follow from
+`data/nesthead500/gaps.csv`; the per-step losses in that file come from job logs that are not in the
+repository.
+
+**What S4 settles.** The prediction held: with nothing shared |dG|² is 6.8 times larger. What counts
+is where the provisional step is wrong, not how far: it is equally far from the exact step with
+nothing, the top 1% or the top 5% shared (0.55–0.56 of |O|). For the next update the head buys a
+factor 1.7 (0.148 f → 0.089 f of d_noise), and the top 1% (0.019 bits) two thirds of that.
+
+**The same conclusion as the campaign's, from another measurement.**
+`analysis/2026-12-25-adaptive-link-codec` (another session, 25–27 December, runs in the loop; summary
+`REPORT_adaptive_link.md`) found that the bulk and the Adam part may cross during the next step if
+they are applied one step late (+0.004), and that the head may not be late at all (+0.077 one step
+late). S4 is the open-loop picture of this: the next gradient responds to an error in the head
+directions and hardly to one in the bulk. The campaign's schedule is way 2's schedule (head before
+the step, bulk during the next step) with the bulk applied one step late instead of corrected. It
+also settled the Adam part, item 3 of the plan of 2026-12-25: 1 bit per value costs nothing
+measurable over 500 steps, and one step of lateness about +0.001 in its 100-step screens.
+
+**The 500-step runs change a number the campaign relies on.** Its report (section 3.2) reads the
++0.004 of a bulk that is one step late as the price of heavy ball instead of Nesterov for the bulk,
+"and nothing on the link can remove it", because `nesthead:0.05` (heavy ball for the bulk, on time,
+no codec) cost the same +0.0043 over 561–620. The 500-step run shows that this price does not stay.
+Gap in blocks of 40 steps:
+
+| steps from | 501 | 541 | 581 | 621 | 661 | 701 | 741 | 781 | 821 | 861 | 901 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| heavy ball for the bulk, on time (`nesthead:0.05` 5709457, against the control) | +0.0028 | +0.0042 | +0.0044 | +0.0026 | +0.0028 | +0.0022 | +0.0017 | +0.0017 | +0.0012 | +0.0011 | +0.0013 |
+| bulk one step late (G1-fast8 5718734, against the codec's reference; the campaign's THEORY §10.2) | +0.005 | +0.005 | +0.004 | +0.004 | +0.004 | +0.004 | +0.005 | +0.004 | +0.004 | +0.004 | +0.004 |
+
+The two agree up to step 620 and differ by a factor 3 to 4 from step 800 on. If the two gaps are
+comparable, about +0.003 of the late bulk's cost at step 900 is not the price of heavy ball, and a
+bulk that is on time (way 1) or corrected within the step (way 2) could remove it. Limits: one run
+each; different references (the uncompressed control, and B:1.4 + EF on a perfect link); the second
+row has the codec and its error feedback in it; a window mean is reliable to about 0.0003.
+
+**New from the probe's data: the head can go early too (way 1 for the head only).** The law
+2 (K / k − 1) + r² holds in the head as in the bulk (`data/split_link.md`, L.4):
+
+| snapshot | head sent early, bits per value | head left / today's error, no late message | for comparison: head of today's message, sent late |
+|---|---:|---:|---:|
+| after 28 of 32 microbatches, half the final step | 0.132–0.151 | 0.53 | 0.084–0.100 |
+| after 24 of 32, half the final step | 0.136–0.153 | 0.88–0.91 | 0.084–0.100 |
+| after 28 of 32, the final step | 0.087–0.102 | 1.28 | 0.084–0.100 |
+
+The head's signal is 6 to 12 times one datacenter's noise there, so what the last four microbatches
+add to it is noise-sized. At 35B the first row is 4.7 Gbit in the last 0.9 s of the forward-backward
+phase. With the previous step's bulk and 1-bit Adam part (43.3 Gbit) ahead of it on the link, nothing
+is left on the wire when the phase ends from 4.9 Gbit/s up. Against the campaign's two schedules:
+
+| schedule | crosses before the step | added per step at 10 Gbit/s | weight sets | loss cost |
+|---|---|---:|---|---|
+| head first (campaign, G1-fast8) | the head of the full batch, 3.0 Gbit | 0.30 s | one | +0.004, level over 444 steps |
+| own head (campaign, V6 / H2-fast8) | nothing | 0 | two | +0.012 and rising |
+| head snapshot (this section) | nothing | 0 | one | not measured; the head is on time, from 7/8 of the batch |
+
+The snapshot head is "on time" in the campaign's sense: this step's gradient at this step's weights,
+the same decoded values in both datacenters. It is a desk result from open-loop data. In a run it
+needs the partial-batch gradients at microbatch k inside the codec: a point where all ranks of a
+datacenter have finished k microbatches, a projection on the head's basis and a small reduce-scatter
+while the GPUs go on computing. The head of the last microbatches is not used, or goes into the
+error feedback.
+
+**Status of the five ways (replaces the column of 2026-12-25).**
+
+| way | status |
+|---|---|
+| 1 bulk before | for the head alone: new candidate (above). For the whole bulk: unchanged, pays only from 25 Gbit/s up |
+| 2 bulk after | its schedule is the campaign's design, with the bulk applied one step late (+0.004). The correction within the step has not run in a loop; it could gain at most that +0.004 and costs a second orthogonalization per step |
+| 3 tracked momentum | its control costs +0.0010 at step 1,000, and the campaign's late bulk already gives up Nesterov's look-ahead in the bulk. What is left of way 3 is the rate: a tracked bulk momentum as the low-rate mode for links below one step's traffic per step |
+| 4 coset index, 5 skew / symmetric | closed |
+
 ## Further steps
 
-1. **Brief S4 (done 2026-12-26, section "S4" above):** head-size control for way 2 with the existing
-   probe (`SPLITPROBE_HEAD_BINS` = 0, 2, 6 from step 1,000). With nothing shared \|dG\|² / noise is
-   0.252 against 0.037 (top 5% shared); e_O / d_noise 0.148 f against 0.089 f. 1.06 node-h.
-2. **Way 2 in the loop (code not written):** every step each instance takes its provisional step,
-   runs the first f × K microbatches of the next step there, then goes to the exact weights. The
-   optimizer's master weights stay exact, so only the model's copy changes. Screens of 15 steps from
-   step 500 at f = 0.25 and f = 1 against 5566130, then 120 steps on debug as in S3; 500 steps only
-   after that.
-3. **The Adam part (2.36 GB at 35B):** the largest part of the critical window once the bulk has
-   left it. It is not in the paper programme. Two options to look at: code it, or send it after the
-   step like the bulk (a provisional step on the instance's own gradient works for any optimizer).
-   First a desk look at what it consists of.
-4. **Way 1 in the loop:** only after way 2, and only as the option for links from 25 Gbit/s up. It
-   needs the partial batch inside the codec patch (`xdc-codec`).
-5. Ways 4 and 5 are closed. Way 3 is not pursued as a transport. Its 500-step runs (5709457,
-   5709458) finished on 2026-12-27: the lag of `nesthead:0.05` stays at 2–3 steps and costs +0.0010
-   at 901–1,000 (section S3), less than the +0.0043 this decision was taken on.
+1. **Head snapshot in the loop (new; needs code in the codec's link emulator):** a 100-step screen
+   from step 500 against the reference 5598743, as the campaign's screens: head from the first 28
+   (and 24) microbatches at half the final step, the rest one step late. Passes if the gap is that of
+   G1 (+0.004). Brief written 2026-12-27: `BRIEF_S5_head_snapshot.md` (a worker builds the mode and
+   prepares five screens, D1–D5; the build costs at most 0.25 node-h, the pack of five screens 4.7
+   node-h at most on debug, 0.9 per screen). Not started.
+2. **Way 2's correction in the emulator** (the campaign's README lists it as open): head 5% before
+   the step, f = 0.25, 0.5 and 1, against G1. Worth at most +0.004.
+3. **Hand the 40-step comparison above to the campaign's session:** its statement that the link
+   cannot remove the +0.004 rests on the first 120 steps.
+4. **A low-rate mode from way 3** (tracked bulk momentum; bound 0.07 bits at half the momentum's
+   noise): desk work first. The campaign has no mode that holds below one step's traffic per step
+   except the two-clock codec (0.79 bits, +0.0040).
+5. Dropped: the Adam part (done by the campaign), way 1 for the whole bulk in the loop, ways 4 and 5.
 6. Unchanged: the conditioned coder's bits are counted by the paper programme's brief B3 (a).
 
 ## Files
@@ -646,7 +718,9 @@ Both ways are still open-loop results (see "What this does not show" in S2).
   `data/split_smoke`, `data/split_smoke_summary`
 - `scripts/snapshot_forecast.py` → `data/snapshot_summary/forecast.md`, `forecast.csv`
 - `scripts/split_numbers.py` → `data/snapshot_summary/split_numbers.txt`
-- `scripts/split_link.py` → `data/split_link.md`, `split_link.csv` (ways 1 and 2 on a link, from the probe's raw CSVs)
+- `scripts/split_link.py` → `data/split_link.md`, `split_link.csv` (ways 1 and 2 on a link, from the probe's raw CSVs;
+  L.4, added 2026-12-27: way 1 for the head only)
+- `BRIEF_S5_head_snapshot.md` (the head-snapshot mode for the campaign's link emulator; not started)
 - `scripts/split_bench.py`, `scripts/summarize_split.py`, `scripts/summarize_probe.py`, `BRIEF_split_tests.md`;
   outside this folder: `train/splitprobe.py`, `tests/test_splitprobe.py`
 - `data/snapshot_summary/tables.md` and `pooled.csv` (bench result), `data/snapshot_raw` (36 CSVs, 14 MB),

@@ -58,3 +58,49 @@ the bulk has arrived.
 | 400 | 0.16 | 0.05 (k=28, 0.5; spill 0.00) | 0.05 | 0.01 | 0.001 | 0.05 | 86% |
 
 Without the Adam part way 2 would expose 3.0 Gbit per direction (0.30 s at 10 Gbit/s), way 1 1.6 to 2.4 Gbit.
+
+## L.4 Way 1 for the head only: nothing after the last backward
+
+The head (rank bins 0-3) of the snapshot after k microbatches, used as it is (plain decoder), and no
+late message. Bits per value of the whole matrix. Below 1.00 the head has less error than with today's
+codec. Signal / noise = the head's signal energy over one datacenter's noise energy there.
+
+| run | k | ratio | values in the head | head snapshot (early) | head of today's message (late) | head left / noise | 2 (K/k - 1) + r^2 | signal / noise in the head |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 500 | 16 | 0.5 | 6.1% | 0.161 (0.160) | 0.100 (0.094) | 2.288 | 2.250 | 11.7 |
+| 500 | 16 | 1 | 6.1% | 0.110 (0.106) | 0.100 (0.094) | 3.038 | 3.000 | 11.7 |
+| 500 | 24 | 0.5 | 6.1% | 0.153 (0.152) | 0.100 (0.094) | 0.880 | 0.917 | 11.7 |
+| 500 | 24 | 1 | 6.1% | 0.104 (0.099) | 0.100 (0.094) | 1.630 | 1.667 | 11.7 |
+| 500 | 28 | 0.5 | 6.1% | 0.151 (0.149) | 0.100 (0.094) | 0.533 | 0.536 | 11.7 |
+| 500 | 28 | 1 | 6.1% | 0.102 (0.096) | 0.100 (0.094) | 1.283 | 1.286 | 11.7 |
+| 1000 | 16 | 0.5 | 6.1% | 0.150 (0.148) | 0.086 (0.079) | 2.249 | 2.250 | 7.1 |
+| 1000 | 16 | 1 | 6.1% | 0.100 (0.095) | 0.086 (0.079) | 2.999 | 3.000 | 7.1 |
+| 1000 | 24 | 0.5 | 6.1% | 0.138 (0.136) | 0.086 (0.079) | 0.901 | 0.917 | 7.1 |
+| 1000 | 24 | 1 | 6.1% | 0.092 (0.085) | 0.086 (0.079) | 1.651 | 1.667 | 7.1 |
+| 1000 | 28 | 0.5 | 6.1% | 0.134 (0.132) | 0.086 (0.079) | 0.527 | 0.536 | 7.1 |
+| 1000 | 28 | 1 | 6.1% | 0.089 (0.082) | 0.086 (0.079) | 1.277 | 1.286 | 7.1 |
+| 1500 | 16 | 0.5 | 6.1% | 0.148 (0.146) | 0.084 (0.076) | 2.248 | 2.250 | 6.0 |
+| 1500 | 16 | 1 | 6.1% | 0.099 (0.093) | 0.084 (0.076) | 2.998 | 3.000 | 6.0 |
+| 1500 | 24 | 0.5 | 6.1% | 0.136 (0.134) | 0.084 (0.076) | 0.913 | 0.917 | 6.0 |
+| 1500 | 24 | 1 | 6.1% | 0.090 (0.083) | 0.084 (0.076) | 1.663 | 1.667 | 6.0 |
+| 1500 | 28 | 0.5 | 6.1% | 0.132 (0.129) | 0.084 (0.076) | 0.534 | 0.536 | 6.0 |
+| 1500 | 28 | 1 | 6.1% | 0.087 (0.079) | 0.084 (0.076) | 1.284 | 1.286 | 6.0 |
+
+On a link (35B, run 1000's bits). During a forward-backward phase of 10.09 s the link first carries
+the previous step's bulk and 1-bit Adam part (43.3 Gbit), then this step's head snapshot. Seconds
+added per step; "head first" = the head of today's message after the last backward instead.
+
+| Gbit/s | late bulk and Adam part on the wire, s | head first | head snapshot, k = 28, ratio 0.5 | head snapshot, k = 24, ratio 0.5 |
+|---|---:|---:|---:|---:|
+| 2.5 | 17.32 | 1.21 | 9.11 | 9.17 |
+| 5 | 8.66 | 0.61 | 0.00 | 0.00 |
+| 10 | 4.33 | 0.30 | 0.00 | 0.00 |
+| 25 | 1.73 | 0.12 | 0.00 | 0.00 |
+| 40 | 1.08 | 0.08 | 0.00 | 0.00 |
+| 100 | 0.43 | 0.03 | 0.00 | 0.00 |
+| 400 | 0.11 | 0.01 | 0.00 | 0.00 |
+
+k = 28, ratio 0.5: head snapshot 4.7 Gbit, head left / noise 0.53; nothing is exposed from 4.9 Gbit/s up.
+k = 24, ratio 0.5: head snapshot 4.8 Gbit, head left / noise 0.90; nothing is exposed from 5.7 Gbit/s up.
+
+The snapshot's reduce-scatter inside the datacenter is charged with the head's share of the values.

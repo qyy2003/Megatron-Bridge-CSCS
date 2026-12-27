@@ -12,7 +12,9 @@ one per worker session, independent of each other. They are **not part of the pa
 | S4 | 2 | head-size control with the existing probe (added 2026-12-25) | no new code; one launcher change, not run | 2.7 node-h |
 
 Status 2026-12-25: S1, S2 and S3 are done (results in `README.md`; S3's two 500-step runs 5709457 and
-5709458 finished on 2026-12-27, README "S3"). S4 is done (2026-12-26; `README.md`, "S4").
+5709458 finished on 2026-12-27, README "S3"). S4 is done (2026-12-26; `README.md`, "S4"). The next
+brief, S5 (the head from a snapshot, in the adaptive-link campaign's emulator), is its own file:
+`BRIEF_S5_head_snapshot.md`.
 
 The ways (details: `README.md`, "Other splits"):
 

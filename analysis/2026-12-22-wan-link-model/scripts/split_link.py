@@ -25,6 +25,13 @@ Part 2, on a link: seconds added to a step ("exposed") for one direction at a gi
                 share of the next step's microbatches that run before the correction; the update error
                 it causes is read off the probe (e_O / d_noise is linear in f). Conservative: the
                 transfer is assumed to start with the next step's first microbatch.
+Part 3 (added 2026-12-27), way 1 for the head only: the snapshot's head (rank bins 0-3) is sent in the
+  last K - k microbatches and nothing after the last backward; bulk and Adam part cross during the
+  next step, as in analysis/2026-12-25-adaptive-link-codec (bulk one step late, Adam part 1 bit).
+  head left     the head's error variance without any late message, in units of today's error
+  on a link     the previous step's bulk goes first from the start of the forward-backward phase;
+                the head snapshot starts when it exists (k / K of the phase) and the link is free;
+                exposed = what is still on the wire when the phase ends.
 Not in the model: latency, the second orthogonalization way 2 needs per step, coding time.
 """
 import csv
@@ -85,7 +92,8 @@ def way1(snap):
             rec[key] += v
         g = "h" if b < HEAD else "b"
         for key, v in (("one_u", one_u), ("one_c", one_c), ("i_u", i_u), ("i_c", i_c), ("res", fl(r, "res2")),
-                       ("plain", dev2 + quant), ("dev", dev2), ("nn", fl(r, "Snn"))):
+                       ("plain", dev2 + quant), ("dev", dev2), ("nn", fl(r, "Snn")), ("d_u", d_u), ("d_c", d_c),
+                       ("xx", fl(r, "Sxx")), ("n", n)):
             rec[f"{g}_{key}"] += v
     out = {}
     for (k, ratio), rec in sorted(a.items()):
@@ -97,7 +105,9 @@ def way1(snap):
             "head_one_u": (rec["h_one_u"] + side * HEAD / NB) / n, "head_one_c": (rec["h_one_c"] + side * HEAD / NB) / n,
             "bulk_shrunk": rec["b_res"] / rec["b_nn"], "bulk_plain": rec["b_plain"] / rec["b_nn"],
             "bulk_scaling": rec["b_dev"] / (2 * rec["b_nn"]) / (K / k - 1),
-            "head_plain": rec["h_plain"] / rec["h_nn"],
+            "head_plain": rec["h_plain"] / rec["h_nn"], "head_shrunk": rec["h_res"] / rec["h_nn"],
+            "head_dict_u": (rec["h_d_u"] + side * HEAD / NB) / n, "head_dict_c": (rec["h_d_c"] + side * HEAD / NB) / n,
+            "head_values": rec["h_n"] / n, "head_snr": rec["h_xx"] / (2 * rec["h_nn"]) - 1,
         }
     return out
 
@@ -200,6 +210,54 @@ def main():
     P(f"Without the Adam part way 2 would expose {v0['head_one_u'] * gbit:.1f} Gbit per direction "
       f"({v0['head_one_u'] * gbit / 10:.2f} s at 10 Gbit/s), way 1 {min(v['head_idx_u'] for v in w1.values()) * gbit:.1f} to "
       f"{max(v['head_idx_u'] for v in w1.values()) * gbit:.1f} Gbit.")
+    P("")
+
+    # ---------------------------------------------------------------- head-only snapshot
+    P("## L.4 Way 1 for the head only: nothing after the last backward")
+    P("")
+    P("The head (rank bins 0-3) of the snapshot after k microbatches, used as it is (plain decoder), and no")
+    P("late message. Bits per value of the whole matrix. Below 1.00 the head has less error than with today's")
+    P("codec. Signal / noise = the head's signal energy over one datacenter's noise energy there.")
+    P("")
+    rows = []
+    for label, (w1x, _w2) in res.items():
+        for (k, ratio), v in w1x.items():
+            rows.append([label, k, f"{ratio:g}", f"{100 * v['head_values']:.1f}%",
+                         f"{v['head_dict_u']:.3f} ({v['head_dict_c']:.3f})", f"{v['head_one_u']:.3f} ({v['head_one_c']:.3f})",
+                         f"{v['head_plain']:.3f}", f"{2 * (K / k - 1) + ratio * ratio:.3f}", f"{v['head_snr']:.1f}"])
+            raw.append([label, "headsnap", k, ratio, v["head_dict_u"], v["head_dict_c"], v["head_one_u"], v["head_plain"],
+                        v["head_snr"], v["head_values"]])
+    table(["run", "k", "ratio", "values in the head", "head snapshot (early)", "head of today's message (late)",
+           "head left / noise", "2 (K/k - 1) + r^2", "signal / noise in the head"], rows)
+
+    adam1 = lm.ADAM_GB * 8 / 16.0          # the Adam part at 1 bit per value (bf16 = 16), Gbit
+    late = (v0["one_u"] - v0["head_one_u"]) * gbit + adam1
+    P(f"On a link (35B, run {MODEL_RUN}'s bits). During a forward-backward phase of {lm.T_FB:.2f} s the link first carries")
+    P(f"the previous step's bulk and 1-bit Adam part ({late:.1f} Gbit), then this step's head snapshot. Seconds")
+    P("added per step; \"head first\" = the head of today's message after the last backward instead.")
+    P("")
+    rows = []
+    picks = [(28, 0.5), (24, 0.5)]
+    for c in CAPS:
+        row = [f"{c:g}", f"{late / c:.2f}", f"{v0['head_one_u'] * gbit / c:.2f}"]
+        rec = ["35B", "headsnap_link", c, "", late / c, v0["head_one_u"] * gbit / c]
+        for k, ratio in picks:
+            v = w1[(k, ratio)]
+            start = max(k * lm.T_FB / K + rs * v["head_values"], late / c)
+            t = max(start + v["head_dict_u"] * gbit / c - lm.T_FB, 0.0)
+            row.append(f"{t:.2f}")
+            rec.append(t)
+        rows.append(row)
+        raw.append(rec)
+    table(["Gbit/s", "late bulk and Adam part on the wire, s", "head first"] +
+          [f"head snapshot, k = {k}, ratio {r:g}" for k, r in picks], rows)
+    for k, ratio in picks:
+        v = w1[(k, ratio)]
+        need = max(late / (k * lm.T_FB / K), v["head_dict_u"] * gbit / ((K - k) * lm.T_FB / K - rs * v["head_values"]))
+        P(f"k = {k}, ratio {ratio:g}: head snapshot {v['head_dict_u'] * gbit:.1f} Gbit, head left / noise {v['head_plain']:.2f}; "
+          f"nothing is exposed from {need:.1f} Gbit/s up.")
+    P("")
+    P("The snapshot's reduce-scatter inside the datacenter is charged with the head's share of the values.")
     P("")
 
     with open(os.path.join(DATA, "split_link.md"), "w") as f:

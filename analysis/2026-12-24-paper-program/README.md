@@ -278,3 +278,80 @@ Written down now so that the paper can say what was predicted. Each follows from
 | Horizon | B and two clocks ≤ +0.008 at 3,000, slopes ≤ +0.0005 per 100; uniform > +0.03 at 2,000 | report the growth; the codec section claims 1,000 steps only |
 | 9B | uniform's gap ≥ 3 × B's | the claim is stated for 0.8B only |
 | AdamW | sensitivity roughly flat across bins (no division by singular values); persistence unknown | if AdamW shows the same inversion, the claim is about the gradient, not about Muon: retitle |
+
+---
+
+# Results so far and brief F (2026-12-27)
+
+## Where the predictions of 12-25 stand
+
+| Prediction | Outcome | Source |
+|---|---|---|
+| Band noise ordered L > M > U > T | holds: +0.0351 > +0.0307 > +0.0186 > +0.0077; L / T = 4.6 | band-noise README |
+| T within ±0.002 | **fails**: +0.0077 | same |
+| Drop the top 1%: below the control, flat | **fails**: above the control from step 778, +0.0343 at 1,401–1,500, still rising | WORKLOG §51, §52 |
+| Drop the bottom half / 90%: dip, then above | holds: +0.0368 (levels off) / +0.1948 at 1,401–1,500 | same |
+| Scaled sign + EF > +0.010 and rising | in between: +0.0073 at 1.00 bit, rising | band-noise README |
+| Top-k + EF > +0.02 at both rates | holds at 0.39 bits (+0.0381), fails at 0.95 bits (+0.0094) | same |
+| Rank-r + EF fails | holds: stopped at step 552, +0.129 | same |
+| Clock: k = 4 passes with a 25% or 50% head | holds for 50% only; `4:25:hold` +0.0175 | same |
+| Bounce on new seeds | holds: first negative lag-1 at 57 / 55 / 58 | horizon-seeds README |
+
+**Consequence for the paper.** "The loud part does not matter" is refuted by the top-1% drop: its step is as
+necessary as the bottom half's. The claim that survives is about what each part of the spectrum needs:
+the top tolerates noise and must arrive on time; the bulk is fragile to noise and tolerates one step of
+lateness. The timing side is measured in `analysis/2026-12-25-adaptive-link-codec/THEORY_link.md`
+(§14: the bulk one step late +0.0041, equal to heavy ball for the bulk with nothing late, +0.0043;
+§16.1: the top 5% late by 1 / 2 / 3 / 4 steps +0.077 / +0.163 / +0.207 / +0.224).
+
+## Brief F: four additions (about 50 node-h, 60 worst case)
+
+Folder `analysis/2026-12-27-programme-additions/`. Common facts and checks as for briefs A–E (paired
+train-loss gap against the run's own control, gap 0 at the first step, `mom_mismatch` 0, static checks
+and `SUBMIT=0` before every submission, WORKLOG row per job, hand back after submitting). Stage 0 first.
+Order: F1 now (no code change), F3 after its look-up, F2 after its unit test, F4 after its memory smoke.
+
+**F1 Band noise: a second seed and more energies (6 runs, ≈ 17 node-h).** No code change.
+- Seed 4321, from its control 5708350's step-500 checkpoint, paired against 5708350: `XDC_CODEC=N:T:0.05`
+  and `N:L:0.05`, 501 → 1,000.
+- Seed 0, from 5566130's step 500: `N:T` and `N:L` at λ = 0.0125 and at λ = 0.8, 501 → 1,000. Put the two
+  λ = 0.8 runs on the watchdog's stop list at a 50-step mean gap of +0.25.
+Report: gap over 901–1,000 and slope per run; L / T per seed at λ = 0.05; for each band the exponent of
+the gap against λ over the four energies of seed 0 (0.0125, 0.05, 0.2, 0.8; the two middle ones exist:
+5707434, 5707439, 5707437, 5707440), as a least-squares fit in log-log with its residuals.
+
+**F2 The same quantizer in two bases (1 run, ≈ 4 node-h).** Extend `xdc-codec` with scheme `SB`: scaled
+sign per rank bin in codec B's shared basis. With C = the coefficients of X = gradient + residual in the
+basis, the message coefficient is mean|C_b| · sign(C_b) with one scale per rank bin b (8 scales per part
+as side information); error feedback as for `S`; bits = entropy of the signs + tables + side, as `S`
+counts them. Unit tests: with one bin and the identity basis `SB` equals `S` bitwise; telescoping of the
+residual; identical momenta; the bit count on a synthetic part. Then a 15-step smoke and the full run
+501 → 1,000 from 5566130's step 500. Report against `S` (5707572: 1.002 bits, +0.0073) and B:1.4 + EF.
+Question: at a fixed quantizer and rate, does the spectral basis lower the gap?
+
+**F3 Timing at full length (≤ 2 runs, ≈ 4 node-h).** First look up what exists: THEORY_link.md §8, §14, §19
+and WORKLOG §39–§57 for runs of at least 400 steps on the 2-node protocol with (a) the bulk one step late
+and the head on time, (b) the top 5% one step late and the bulk on time. Run only what is missing, 501 →
+1,000 from 5566130's step 500 with B:1.4 + EF: (a) `XDC_CODEC_LINK=5:acc:lag:1`, (b)
+`XDC_CODEC_LINK=5:acc:headlag:1` on the stop list at +0.15. Report both against B:1.4 + EF (5598743) and
+against `MUON_SPECTRAL=nesthead:0.05` (5709224 / 5709274), per 100 steps.
+
+**F4 Band noise on 9B (2 runs of 300 steps, ≈ 26 node-h).** Control 5594477 and its step-500 checkpoint, as
+brief C. Scheme `N` needs only the shared basis; use lean mode if `N` accepts it, and say so if not.
+1. Memory smoke: `N:L:0.05`, 15 steps, 4 nodes on debug. Margin rule of brief C: lifetime peak allocated
+   plus memory outside PyTorch, at least 8 GiB left of 95 on every logged rank. At most three attempts;
+   if it does not fit, stop and report.
+2. Full runs 501 → 800 (`train.exit_interval=800`, checkpoint at 800): `N:T:0.05` and `N:L:0.05`.
+Report the paired gap over 701–800 against 5594477, L / T, and beside it L / T of the 0.8B runs over the
+same window (from 5707434 and 5707437); step time against the control's 22.5 s.
+
+## Predictions for brief F (written before the runs)
+
+| Run | Prediction | If it fails |
+|---|---|---|
+| F1 seed 4321 | L / T between 3.5 and 6 (seed 0: 4.6) | report the spread; the factor is stated as a range |
+| F1 energies | exponent of the gap against λ between 0.4 and 0.6 in both bands (two-point values now: 0.50 and 0.57) | no law is stated; the figure shows the points only |
+| F2 `SB` | gap ≤ +0.005 at 1.0 bit, below `S`'s +0.0073 | the basis is not what helps at 1 bit; the paper's basis claim rests on the uniform quantizer alone and is weakened |
+| F3 bulk one late | level, +0.002 to +0.006 above B:1.4 + EF | the one-step identity of THEORY_link §14 does not carry to 500 steps |
+| F3 head one late | above +0.05 within 100 steps | the head is less urgent than the screens say; restate the timing claim |
+| F4 9B | L / T ≥ 3 | the sensitivity claim is stated for 0.8B only |
