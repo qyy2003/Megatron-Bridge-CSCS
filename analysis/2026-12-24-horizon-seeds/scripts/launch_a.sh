@@ -42,6 +42,12 @@ case $n in
     damp)   export MAX_STEPS=1000 MUON_SPECTRAL=damp:0.01:0 EXP_SUFFIX=from500 WALLTIME=02:30:00; X="$X $(from $CTL 500)" ;;
     top0.5) export MAX_STEPS=1000 MUON_SPECTRAL=top:0.5 EXP_SUFFIX=from500 WALLTIME=02:30:00; X="$X $(from $CTL 500)" ;;
     top0.1) export MAX_STEPS=1000 MUON_SPECTRAL=top:0.1 EXP_SUFFIX=from500 WALLTIME=02:30:00; X="$X $(from $CTL 500)" ;;
+    # programme change 1 of 2026-12-25: damp continued 1,001 -> 1,500 from its own step-1,000 checkpoint (its slope over
+    # 801-1,000 is +0.0072 per 100 steps), MAX_STEPS=3000 as the horizon control h-ctl, which is its pair on the same batches
+    damp-cont) export MAX_STEPS=3000 MUON_SPECTRAL=damp:0.01:0 EXP_SUFFIX=from1000-to1500 WALLTIME=02:00:00
+            X="$X $(from ${R%-adapt0x1}-damp0.01x0-gdp2-max1000-from500 1000) train.exit_interval=1500" ;;
+    damp-cont-smoke) export MAX_STEPS=3000 MUON_SPECTRAL=damp:0.01:0 EXP_SUFFIX=smoke-from1000; smoke 1015
+            X="$X $(from ${R%-adapt0x1}-damp0.01x0-gdp2-max1000-from500 1000)" ;;
     # the two failing two-clock settings at full length (501 -> 1,000)
     ck21) export MAX_STEPS=1000 EXP_SUFFIX=ppmon-from500 WALLTIME=02:30:00; codec C21; X="$X $(from $CTL 500)" ;;
     ck45) export MAX_STEPS=1000 EXP_SUFFIX=ppmon-from500 WALLTIME=02:30:00; codec C45; X="$X $(from $CTL 500)" ;;

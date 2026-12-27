@@ -1,7 +1,7 @@
 # Brief D: AdamW contrast (D1) and decay probe (D2) (2026-12-24)
 
-Brief: `analysis/2026-12-24-paper-program/README.md`, "Brief D". This folder so far holds **D1 only** (P7); D2 (P8)
-belongs to another task. Jobs and results: WORKLOG §37.
+Brief: `analysis/2026-12-24-paper-program/README.md`, "Brief D". D1 (P7): jobs and results in WORKLOG §37. D2 (P8): section "D2 decay probe" at the end of this file, submitted
+2026-12-25 behind the horizon control, WORKLOG §39.
 
 ## D1 question
 
@@ -63,3 +63,163 @@ conventions so that the two columns of the table are comparable:
 - persistence: §5's estimator on the rank-1 directions u_i v_iᵀ of the basis of step t−1, with d_s = (a_s − b_s)/2:
   X_k = Σ c(G_t) c(G_{t+k}), S_0 = Σ [c(G_t)² − c(d_t)²] over the bin's directions, persist10 = mean over k = 9..12 of
   Σ_t X_k / Σ_t S_0 (`analysis/2026-12-14-signal-consistency/scripts/trace_consistency.py`, lines 1–40 and 380–400).
+
+## D1 analysis script (tested on the smoke)
+
+`scripts/adam_profiles.py` (torch for `run` and `selftest`, standard library for `merge`) and its job
+`scripts/adam_profiles.sbatch` (1 node, one process per GPU; the container and environment of the trace check
+5709400). Per window the job runs the self-test, then `run` (4 processes, the matrices split by size) and `merge`:
+
+    TRACE_DIR=<trace dir> WINDOWS="450:48 1000:48" OUT=$PWD/analysis/2026-12-24-adam-profiles-decay/data/<name> \
+      sbatch [--partition=.. --time=..] analysis/2026-12-24-adam-profiles-decay/scripts/adam_profiles.sbatch
+
+A window is `<first>:<steps>[@<lags>]`; `@<lags>` sets the lags averaged into the persistence column (default
+9,10,11,12 = persist10; the smoke used `3:2@1 8:3@1,2`). Output per window in `OUT`: `raw_w<first>-<last>_p<i>.csv`
+(one row per step, part and bin), `meta_…json` (replay errors, time, memory), `profiles_w<first>-<last>.csv` (one row
+per matrix kind and bin, per-lag persistence, Muon columns) and `profiles_w<first>-<last>.md` (the four tables, AdamW
+beside Muon, linearity of the gain, per-lag persistence, steps, time and memory).
+
+**Conventions** (the script's docstring has the full list): the definitions of "D1 analysis" above, and
+- parts = the 101 matrices with QKV split per query group as on the Muon side (q, gate, k, v), each oriented wide;
+  kinds as `analysis/2026-12-24-benches/scripts/profiles_kind.py`, "all" pools them;
+- m, v are replayed in float32 from the pre moments (as `trace_check.py`) and checked against the post moments at the
+  end of the window (pooled < 1e-2, per matrix < 5e-2; `merge` exits 1 otherwise); the basis is computed in fp64;
+- energy, noise share and gain use the bench's cuts (round(f·m)), persistence the trace script's (ceil(f·m));
+- gain: white Gaussian δG on the bin's coefficients, |δG|² = the bin's noise energy E_b(d_t) of that step, at sizes
+  s = 1 and s = 1/2; the tables give gain(1), gain(1/2)/gain(1) and the pooled |δu₁ − 2 δu_½| / |δu₁| (0 = linear);
+- persistence reference steps are first … last (m_{first−1} is in the trace); a lag k needs t + k ≤ last;
+- Muon columns are read from `analysis/2026-12-24-benches/data/e3_profiles.csv`, not recomputed, and stay empty when
+  that file has no bench window inside the AdamW window or no trace window equal to it;
+- `run` refuses (exit 2, nothing written) an incomplete window (a missing or duplicated halves file, missing pre or
+  post moments, a matrix set or shape that differs, an Adam step count that does not advance by one per non-skipped
+  step); `merge` refuses unless every process wrote its files and the rows cover every (step, part, bin) once.
+
+**Self-test** (`adam_profiles.py selftest`, seconds, first step of every job; exit 1 on a failure): the per-part
+function on a random 64 × 48 problem against dense fp64 references from a full SVD: bin energies of a, b, d and the
+noise share; sum of the bin energies = |X|²; a bin's perturbation has no energy outside the bin; the gain at s = 1/2
+against the analytic linearisation and gain(1/2) = gain(1) for a small perturbation; X_k and S_0 of the persistence
+for every lag over 6 steps with lmax 3 and one skipped step (lag columns present exactly when t + k ≤ last, at most
+lmax bases kept, no gain on the skipped step, moments unchanged by it).
+
+<!-- d1-script-test-results -->
+**Job over all 101 matrices: 5721771 (debug, 1 node, COMPLETED 18:58–19:00, 2:29, 0.04 node-h).** Submitted by a
+retry loop at 18:3x with the command below; outputs in `data/smoke/` (`profiles_w3-4.md`, `profiles_w8-10.md`, CSVs,
+`meta_*.json`), log `logs/mbcscs-adam-profiles-5721771.log`. Self-test: 20 checks passed on cpu and on cuda. Both
+windows: 122 of 122 parts (101 matrices, QKV split), replay PASS (3–4: m 1.57e-3, v 2.83e-3; 8–10: m 1.20e-3,
+v 1.72e-3, worst matrix 2.26e-3), energy sums within 6.5e-10 of 1, no nan in any table, lag 1 present for 3–4 and
+lags 1–2 for 8–10. Pooled rows of window 8–10 (rank 1, to 1%, 1–2, 2–5, 5–10, 10–25, 25–50, 50–100%): energy 0.087 /
+0.061 / 0.027 / 0.059 / 0.081 / 0.193 / 0.227 / 0.266; noise share 0.028 / 0.228 / 0.344 / 0.358 / 0.384 / 0.423 /
+0.467 / 0.480; relative gain 0.34 / 0.37 / 0.37 / 0.37 / 0.37 / 0.37 / 0.38 / 0.39; persistence (lags 1–2) 1.10 /
+0.98 / 0.56 / 0.42 / 0.44 / 0.58 / 0.86 / 0.97. These are steps 8–10 of training (learning rate ≤ 3e-6): a test of
+the instrument, not a result. **Gain linearity at these steps:** gain(1/2) / gain(1) = 1.001–1.021 (median), but the
+pooled |δu₁ − 2δu_½| / |δu₁| is 0.13–0.20, so the perturbed update is not a linear function of the perturbation
+at noise level here; to be re-read on the windows at 450 and 1,000. **Time and memory:** per process 26–27 s to open
+a window, 6.2 s of file reading and 1.1 s of computing per step (4 processes side by side), GPU 1.8 GiB, host
+11–12 GiB per process. From that, a 48-step window with 12 lags is about 27 + 48 × (6.2 + 1.1 × 1.5 to 3) s = 7 to 8.5
+min; both windows about 17 min. **For the full run's traces: one job, 1 node, `--time=01:00:00` (3 × margin)**; a
+30-min debug job per window also fits by the same numbers but with a margin of 3.5 × only on one window. Not tested:
+lags above 2, 12 kept bases per part, a skipped step on real data, the Muon columns (no Muon window at steps 3–10).
+
+The paragraph below is the state before that job ran, kept for the record.
+
+**Test on the smoke traces (2026-12-26): only one matrix so far, on the login node; the job over all 101 matrices
+has not run** (sbatch was refused 14 times between 17:53 and 18:24, `QOSMaxSubmitJobPerUserLimit`: the debug
+partition's two job slots of this user were held by other jobs). To submit it from the repository root:
+
+    TRACE_DIR=/capstor/scratch/cscs/yqin/mbcscs/traces/train-q35-0.8b-gbs512to2560-sl4096-max1050-adamtrace-smoke \
+      WINDOWS="3:2@1 8:3@1,2" OUT=$PWD/analysis/2026-12-24-adam-profiles-decay/data/smoke \
+      sbatch analysis/2026-12-24-adam-profiles-decay/scripts/adam_profiles.sbatch
+
+What ran, with a CPU build of torch 2.16 in a temporary venv
+(`/iopsstor/scratch/cscs/yqin/mbcscs/tmp-work/d1-selftest-venv`, 4 threads):
+- `selftest`: ALL PASSED, 20 checks, 3 s. Bin energies vs dense 5e-16 of the total, noise share 6e-14 (relative),
+  sum of the bin energies vs |X|² 2e-15, perturbation energy outside its bin 0, gain vs the analytic linearisation
+  1.8e-5 and gain(1/2)/gain(1) − 1 = 1.8e-5 at a noise of 1e-3 |G|, X_k and S_0 vs dense 4e-13; a synthetic gradient
+  with lag-1 correlation 0.7 gives a pooled persistence of 0.67 / 0.43 / 0.32 at lags 1 / 2 / 3 (0.7^k = 0.70 / 0.49 /
+  0.34).
+- `run --window 3:2 --max-matrices 1 --device cpu` and `merge --allow-partial --lags 1` on the smoke's first window:
+  one matrix (`decoder.layers.0.self_attention.in_proj.weight`, 8,224 × 1,024, kind gdn_in, 1 of 122 parts), 16 rows,
+  no nan. Replay vs the post moments: m 1.8e-3, v 3.0e-3 (PASS; `trace_check.py` had 1.6e-3 / 2.8e-3 pooled over all
+  matrices). Sum of the bin energies vs |X|²: 3.9e-16 in the run, 2.2e-10 after the CSV's 10 digits.
+
+  | bin | rank 1 | to 1 % | 1–2 % | 2–5 % | 5–10 % | 10–25 % | 25–50 % | 50–100 % |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|
+  | energy share (sums to 1.000) | 0.037 | 0.179 | 0.087 | 0.117 | 0.111 | 0.170 | 0.139 | 0.159 |
+  | noise share | 0.336 | 0.418 | 0.380 | 0.345 | 0.386 | 0.451 | 0.494 | 0.497 |
+  | relative gain, s = 1 (median of steps 3, 4) | 0.79 | 0.73 | 0.79 | 0.78 | 0.78 | 0.75 | 0.76 | 0.76 |
+  | gain(1/2) / gain(1) | 1.10 | 1.12 | 1.10 | 1.10 | 1.11 | 1.12 | 1.12 | 1.13 |
+  | persistence, lag 1 (step 3 → 4) | 0.90 | 1.00 | 0.97 | 0.97 | 0.98 | 0.98 | 1.02 | 1.15 |
+
+  The gain is not linear at the noise level here (|δu₁ − 2 δu_½| / |δu₁| = 0.32–0.39): at Adam steps 3–4 a
+  noise-sized δG changes v̂ as much as m̂. The full run's tables carry the same two linearity rows, to be read before
+  the gain column is compared with Muon's.
+- Time and memory of that run: 26 s to check and open the window's files (every process reads the pre and post
+  moments of all 101 matrices: 12.3 GiB host memory per process, so about 50 GiB for 4 processes), 5.7 s per step
+  for this matrix on 4 CPU threads (its 8.4 M elements are the mean matrix size). No GPU timing exists yet. The job's
+  log and the `.md` give seconds per step; with them, time limit per 48-step window ≈ 3 × (48 × 1.5 × the smoke's
+  seconds per step + 5 min), where 1.5 allows for 12 lags instead of 2. Until then: 1 node (4 GPUs), `normal`
+  partition, both windows in one job, `--time=01:30:00` (a guess of 10–20 min per window from the CPU time).
+
+**What the smoke cannot test:** lags above 2 and persist10 on trace data (windows of 2 and 3 steps; the self-test
+covers the lag bookkeeping on a synthetic part only); the memory of 12 kept bases per part and the run time of 48
+steps (extrapolated from the smoke's time per step); a skipped step in a real window; the Muon columns (no Muon
+window overlaps steps 3–10); AdamW at steps 3–10 is in warm-up with almost unmoved weights, so the smoke's numbers
+say nothing about the D1 question.
+
+## D2 decay probe (P8; submitted 2026-12-25, waits for the horizon control)
+
+Question: what happens to the bounce when the learning rate falls?
+
+**Runs** (`scripts/launch_d2.sh <name>`; 0.8B, 2 nodes, monitor `adapt:0:1`, `GRADSTAT=norms GRADSTAT_LAGS=1,2,4,8`,
+snapshot `src-8f8a7c7111ae`, `MAX_STEPS=3000` as the horizon control, stop at 2,500 by `train.exit_interval`):
+
+| Job | Name | What | Limit | State |
+|---|---|---|---|---|
+| 5710628 | decay-smoke | 15 steps from 5566130's step 1,000, rate falling linearly from step 1,000 to 10% at 1,500 | debug 2 × 0:30 | COMPLETED 8:39. Printed rate 2.9946e-4 at step 1,001 … 2.9190e-4 at 1,015 = 3e-5 + 2.7e-4 (1 − (s − 1000)/500) to all seven digits; 0 skipped / nan steps; 8 gradient-norm files |
+| 5710664 | decay | from the horizon control's (5707219) step-2,000 checkpoint, steps 2,001–2,500, rate 3e-4 → 3e-5 linearly | 2 × 2:30, `afterok:5707219` | pending |
+| 5710665 | const | the same with the schedule untouched (3e-4) | 2 × 2:30, `afterok:5707219` | pending |
+
+**The schedule can be changed on restart**, so the brief's fallback (a short schedule from scratch) is not used. The
+recipe sets `override_opt_param_scheduler`: at a restart the scheduler takes the command line's schedule and only the
+sample count from the checkpoint (the job logs print "overriding … value"). The peak rate and the minimum (3e-5 = 10%)
+are unchanged; only the shape is. The scheduler counts samples and the launcher gives its lengths in units of the
+final batch size 2,560, while the batch size is 512 until step 3,577. `scheduler.lr_decay_style=linear
+scheduler.lr_warmup_iters=400 scheduler.lr_decay_iters=500` therefore puts the end of the "warmup" at step 2,000
+(rate = peak there) and the end of the linear decay at step 2,500.
+
+**Why step 2,000 and not 3,000:** the horizon control itself covers 2,001–2,500 at the constant rate on the same
+batches, so the loss of the decay run has a paired control. The recipe keeps the three latest checkpoints; when the
+horizon control ends at 3,000 these are 2,000, 2,500 and 3,000.
+
+**Why a second run (`const`), which the brief does not ask for:** the horizon control runs without the gradient-norm
+recorder, so it has no lag cosines. Without `const` the cosines of the decay run could only be compared with its
+own first steps, and a drift of the cosines with training could not be told from the effect of the rate. Cost:
+one more run of 500 steps (about 3 node-h expected, 5 at the limit). `const` also checks the restart: its loss
+should follow the horizon control's 2,001–2,500 within the spread of two runs of the same code.
+
+**To report** (per 100 steps, decay beside const, against the learning rate): lag-1 and lag-2 cosines, the
+alternating share, |G|² and the front (deepest bin with uphill ≥ 0.9); the paired train-loss gap of the decay run
+against the horizon control. Validation at 2,500 exists in all three runs (same `MAX_STEPS`), but the decay runs
+start their evaluation history at 2,000 and the horizon control at 1,000; compare decay with const only.
+
+**Not checked by the smoke:** a restart from a checkpoint of the horizon control (it does not exist yet), and the
+rate below 2.9e-4.
+
+**How to run the table** (`scripts/decay_table.py`; python3.11, login node, seconds; standard library only, the
+definitions are imported from `analysis/2026-12-24-horizon-seeds/scripts/seed_table.py`):
+
+```bash
+cd /iopsstor/scratch/cscs/yqin/Megatron-Bridge-CSCS
+D=analysis/2026-12-24-adam-profiles-decay/scripts/decay_table.py
+python3.11 -B $D decay=5710664 const=5710665      # defaults: --ctl 5707219 --range 2001-2500 --block 100 --lr-check decay=2000 --val-at 2500
+python3.11 -B $D decay=5710628 --range 1001-1010 --block 5 --width 5 --lr-check decay=1000   # the smoke
+```
+
+Per block: the printed rate, lag-1 / lag-2 cosines, alternating share, |G|², the fronts of the windows of width
+`--width` (default 20) that tile the block, and the uphill shares of the two deepest bins; then the paired loss
+against `--ctl`, the validation at `--val-at` and the check of the printed rate against the D2 formula. A block, a
+front window, a control or a validation the runs do not cover is refused ("NOT COVERED: …" in the cell, the list
+on stderr, exit status 1); nothing is filled. Tested on the smoke only (2026-12-26): the recorder's files there hold
+1,001–1,010 of the 15 steps, so 1,011–1,015 is refused for the lags; the rate matches the formula at
+all 15 steps (largest relative deviation 2e-16).
+

@@ -1,0 +1,847 @@
+{
+ "window": [
+  8,
+  3,
+  10
+ ],
+ "proc": 2,
+ "nproc": 4,
+ "trace_dir": "/capstor/scratch/cscs/yqin/mbcscs/traces/train-q35-0.8b-gbs512to2560-sl4096-max1050-adamtrace-smoke",
+ "src": "/iopsstor/scratch/cscs/yqin/mbcscs/code/src-0290c88a8b39",
+ "device": "cuda",
+ "torch": "2.13.0a0+8145d630e8.nv26.06",
+ "lmax": 12,
+ "qkv_split": [
+  1024,
+  1024,
+  256,
+  256
+ ],
+ "max_matrices": 0,
+ "all_parts": [
+  [
+   "decoder.layers.0.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.0.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.0.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.0.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.1.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.1.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.1.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.1.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.2.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.2.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.2.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.2.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.3.self_attention.linear_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.3.self_attention.linear_qkv.weight",
+   "q"
+  ],
+  [
+   "decoder.layers.3.self_attention.linear_qkv.weight",
+   "gate"
+  ],
+  [
+   "decoder.layers.3.self_attention.linear_qkv.weight",
+   "k"
+  ],
+  [
+   "decoder.layers.3.self_attention.linear_qkv.weight",
+   "v"
+  ],
+  [
+   "decoder.layers.3.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.3.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.4.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.4.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.4.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.4.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.5.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.5.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.5.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.5.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.6.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.6.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.6.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.6.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.7.self_attention.linear_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.7.self_attention.linear_qkv.weight",
+   "q"
+  ],
+  [
+   "decoder.layers.7.self_attention.linear_qkv.weight",
+   "gate"
+  ],
+  [
+   "decoder.layers.7.self_attention.linear_qkv.weight",
+   "k"
+  ],
+  [
+   "decoder.layers.7.self_attention.linear_qkv.weight",
+   "v"
+  ],
+  [
+   "decoder.layers.7.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.7.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.8.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.8.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.8.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.8.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.9.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.9.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.9.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.9.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.10.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.10.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.10.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.10.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.11.self_attention.linear_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.11.self_attention.linear_qkv.weight",
+   "q"
+  ],
+  [
+   "decoder.layers.11.self_attention.linear_qkv.weight",
+   "gate"
+  ],
+  [
+   "decoder.layers.11.self_attention.linear_qkv.weight",
+   "k"
+  ],
+  [
+   "decoder.layers.11.self_attention.linear_qkv.weight",
+   "v"
+  ],
+  [
+   "decoder.layers.11.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.11.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.12.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.12.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.12.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.12.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.13.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.13.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.13.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.13.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.14.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.14.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.14.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.14.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.15.self_attention.linear_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.15.self_attention.linear_qkv.weight",
+   "q"
+  ],
+  [
+   "decoder.layers.15.self_attention.linear_qkv.weight",
+   "gate"
+  ],
+  [
+   "decoder.layers.15.self_attention.linear_qkv.weight",
+   "k"
+  ],
+  [
+   "decoder.layers.15.self_attention.linear_qkv.weight",
+   "v"
+  ],
+  [
+   "decoder.layers.15.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.15.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.16.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.16.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.16.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.16.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.17.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.17.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.17.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.17.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.18.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.18.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.18.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.18.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.19.self_attention.linear_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.19.self_attention.linear_qkv.weight",
+   "q"
+  ],
+  [
+   "decoder.layers.19.self_attention.linear_qkv.weight",
+   "gate"
+  ],
+  [
+   "decoder.layers.19.self_attention.linear_qkv.weight",
+   "k"
+  ],
+  [
+   "decoder.layers.19.self_attention.linear_qkv.weight",
+   "v"
+  ],
+  [
+   "decoder.layers.19.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.19.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.20.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.20.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.20.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.20.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.21.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.21.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.21.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.21.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.22.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.22.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.22.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.22.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.23.self_attention.linear_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.23.self_attention.linear_qkv.weight",
+   "q"
+  ],
+  [
+   "decoder.layers.23.self_attention.linear_qkv.weight",
+   "gate"
+  ],
+  [
+   "decoder.layers.23.self_attention.linear_qkv.weight",
+   "k"
+  ],
+  [
+   "decoder.layers.23.self_attention.linear_qkv.weight",
+   "v"
+  ],
+  [
+   "decoder.layers.23.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.23.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "mtp.layers.0.eh_proj.weight",
+   ""
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.self_attention.linear_proj.weight",
+   ""
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.self_attention.linear_qkv.weight",
+   "q"
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.self_attention.linear_qkv.weight",
+   "gate"
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.self_attention.linear_qkv.weight",
+   "k"
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.self_attention.linear_qkv.weight",
+   "v"
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.mlp.linear_fc2.weight",
+   ""
+  ]
+ ],
+ "done": [
+  [
+   "decoder.layers.0.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.0.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.1.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.3.self_attention.linear_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.3.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.4.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.5.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.7.self_attention.linear_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.7.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.8.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.10.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.10.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.13.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.13.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.14.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.16.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.17.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.17.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.18.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.19.self_attention.linear_qkv.weight",
+   "q"
+  ],
+  [
+   "decoder.layers.19.self_attention.linear_qkv.weight",
+   "gate"
+  ],
+  [
+   "decoder.layers.19.self_attention.linear_qkv.weight",
+   "k"
+  ],
+  [
+   "decoder.layers.19.self_attention.linear_qkv.weight",
+   "v"
+  ],
+  [
+   "decoder.layers.20.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.20.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.20.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.21.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.self_attention.linear_proj.weight",
+   ""
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.self_attention.linear_qkv.weight",
+   "q"
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.self_attention.linear_qkv.weight",
+   "gate"
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.self_attention.linear_qkv.weight",
+   "k"
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.self_attention.linear_qkv.weight",
+   "v"
+  ]
+ ],
+ "replay": {
+  "decoder.layers.0.self_attention.out_proj.weight": [
+   7.924875602200231e-08,
+   0.031646883032224175,
+   4.751207847023015e-14,
+   1.4912124972921387e-08
+  ],
+  "decoder.layers.0.mlp.linear_fc1.weight": [
+   2.0458826707518047e-09,
+   0.0014115900496903004,
+   9.78655991291889e-18,
+   3.826686908501045e-12
+  ],
+  "decoder.layers.1.self_attention.out_proj.weight": [
+   9.186293229503257e-09,
+   0.003726743302397955,
+   6.134378246367291e-16,
+   1.9146304423292848e-10
+  ],
+  "decoder.layers.3.self_attention.linear_proj.weight": [
+   1.485731443479157e-09,
+   0.0024494345593274315,
+   4.422108605017513e-17,
+   2.013972544154039e-11
+  ],
+  "decoder.layers.3.mlp.linear_fc2.weight": [
+   3.546006663050117e-09,
+   0.0038999423475706424,
+   6.876636033513838e-17,
+   3.228924664527376e-11
+  ],
+  "decoder.layers.4.mlp.linear_fc1.weight": [
+   1.1840280620228237e-10,
+   0.00010968339057835982,
+   3.1041336694089867e-20,
+   1.2233255375673246e-14
+  ],
+  "decoder.layers.5.self_attention.in_proj.weight": [
+   4.814583067200063e-11,
+   1.9917660115244644e-05,
+   4.597464991735594e-21,
+   1.5157320778279688e-15
+  ],
+  "decoder.layers.7.self_attention.linear_proj.weight": [
+   1.06894816607727e-09,
+   0.0018601456683136016,
+   2.9928326456430607e-17,
+   1.3102943370107885e-11
+  ],
+  "decoder.layers.7.mlp.linear_fc2.weight": [
+   1.2238618229635034e-09,
+   0.0017350905494436235,
+   9.321610359232458e-18,
+   4.9140218660511675e-12
+  ],
+  "decoder.layers.8.mlp.linear_fc1.weight": [
+   4.3324250889441033e-11,
+   5.889108050919818e-05,
+   6.015419389718983e-21,
+   3.0913793936333796e-15
+  ],
+  "decoder.layers.10.self_attention.in_proj.weight": [
+   9.120483854846247e-12,
+   4.905112286143396e-06,
+   1.9682156773167712e-22,
+   7.144416343477356e-17
+  ],
+  "decoder.layers.10.mlp.linear_fc1.weight": [
+   3.332044132413042e-11,
+   5.223386095088265e-05,
+   4.487561904318333e-21,
+   2.4708472695387014e-15
+  ],
+  "decoder.layers.13.self_attention.out_proj.weight": [
+   9.534543502356482e-11,
+   0.0001112675421880336,
+   1.087653939276465e-19,
+   4.8011351253553317e-14
+  ],
+  "decoder.layers.13.mlp.linear_fc2.weight": [
+   5.794095787610058e-10,
+   0.001102682901315342,
+   3.229790937291592e-18,
+   2.0858856994000994e-12
+  ],
+  "decoder.layers.14.mlp.linear_fc1.weight": [
+   2.3167206487504282e-11,
+   4.171754662835016e-05,
+   2.6405353549415275e-21,
+   1.604522369524658e-15
+  ],
+  "decoder.layers.16.self_attention.in_proj.weight": [
+   3.502251560268411e-12,
+   1.986199053814503e-06,
+   2.8506742075731884e-23,
+   9.683430612420198e-18
+  ],
+  "decoder.layers.17.self_attention.out_proj.weight": [
+   5.75560527639227e-11,
+   8.803260775526154e-05,
+   4.89884636154949e-20,
+   2.6319440177034506e-14
+  ],
+  "decoder.layers.17.mlp.linear_fc2.weight": [
+   5.513319530121203e-10,
+   0.0010067509963155132,
+   3.276184265441397e-18,
+   1.9040661535060634e-12
+  ],
+  "decoder.layers.18.mlp.linear_fc1.weight": [
+   1.9083498458715587e-11,
+   3.7217749554896646e-05,
+   2.1139811145899373e-21,
+   1.380892039033611e-15
+  ],
+  "decoder.layers.19.self_attention.linear_qkv.weight": [
+   3.280370384531624e-11,
+   3.8589903823686086e-05,
+   9.276023301868645e-20,
+   2.3272956308909003e-14
+  ],
+  "decoder.layers.20.self_attention.in_proj.weight": [
+   2.078595591075346e-12,
+   1.2912150131170101e-06,
+   1.05792596302988e-23,
+   3.711858694523733e-18
+  ],
+  "decoder.layers.20.self_attention.out_proj.weight": [
+   5.073880794633542e-11,
+   7.778095216418562e-05,
+   4.0496943984629323e-20,
+   2.0705218997107396e-14
+  ],
+  "decoder.layers.20.mlp.linear_fc2.weight": [
+   4.522827220391789e-10,
+   0.0008886459328322741,
+   2.1976967208832795e-18,
+   1.4161244440948729e-12
+  ],
+  "decoder.layers.21.mlp.linear_fc1.weight": [
+   1.719164530042745e-11,
+   3.2890467838526035e-05,
+   1.6375747895151065e-21,
+   1.0455680054770985e-15
+  ],
+  "mtp.layers.0.mtp_model_layer.self_attention.linear_proj.weight": [
+   1.5066902542812088e-12,
+   2.8550029657603495e-06,
+   5.2711895293310004e-23,
+   2.7972642691586575e-17
+  ],
+  "mtp.layers.0.mtp_model_layer.self_attention.linear_qkv.weight": [
+   2.8587103950207136e-14,
+   5.559561781189472e-08,
+   6.701544362247362e-26,
+   3.371845328263956e-20
+  ]
+ },
+ "post_checked": true,
+ "energy_sum_max_rel": 1.820258694120817e-15,
+ "steps": {
+  "8": {
+   "clip": 0.42326931750468,
+   "adam_step": 8.0,
+   "skipped": false,
+   "lr": 4.2e-06,
+   "wd": 0.033,
+   "loss": 12.550548553466797,
+   "grad_norm": 2.362560987472534,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "9": {
+   "clip": 0.4192775232682864,
+   "adam_step": 9.0,
+   "skipped": false,
+   "lr": 4.8e-06,
+   "wd": 0.033,
+   "loss": 12.516905784606934,
+   "grad_norm": 2.385054111480713,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "10": {
+   "clip": 0.4113749707422365,
+   "adam_step": 10.0,
+   "skipped": false,
+   "lr": 5.399999999999999e-06,
+   "wd": 0.033,
+   "loss": 12.484777450561523,
+   "grad_norm": 2.4308712482452393,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  }
+ },
+ "time": {
+  "total": 49.6542022228241,
+  "load": 27.214216470718384,
+  "io": 18.65487003326416,
+  "compute": 3.3216099739074707
+ },
+ "gpu_max_mem_GiB": 1.7955565452575684,
+ "host_maxrss_GiB": 11.506591796875
+}

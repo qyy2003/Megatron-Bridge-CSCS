@@ -1,0 +1,1182 @@
+# Patch: emulated compressed exchange of the Adam-trained part between optimizer instances
+#        (set xdc-codec, second patch; apply after 0001-xdc-codec.patch)
+#
+# Problem:   with the Muon matrices coded at ~1.4 bits per value (0001), the part exchanged exactly dominates
+#            the wire: the parameters muon-zero1 leaves to Adam (embedding / output matrix, norm gains), bf16 =
+#            16 bits per value (analysis/2026-12-25-adaptive-link-codec, brief A1). Published compressors for
+#            this part need a fair test inside the training loop.
+# What:      new module megatron/core/optimizer/xdc_adam.py, off unless xdc_adam.configure is called
+#            (train/pretrain.py --xdc-adam SCHEME / --xdc-adam-bench). _ParamAndGradBucketGroup.start_grad_sync
+#            calls xdc_adam.on_grad_sync right after xdc_codec's hook, before the inter-instance all-reduce:
+#            every piece of an Adam tensor with >= 65,536 values that this rank owns (ZeRO-1 byte shards of the
+#            DistributedOptimizer) is replaced in the local shard by the instance's encoded-then-decoded
+#            gradient, so both instances apply the same decoded average and Adam's m, v stay bitwise identical
+#            (checked: adam_mismatch). Schemes: Q:<b>[:max|g128|g128h|sig] (QSGD-style stochastic uniform; scale
+#            per-row max, per group of 128 (SDP4Bit, optionally Hadamard-rotated) or clipped at c x rms), QS:<b>
+#            (statistical quantization, MuLoCo), E:<alpha> (dithered uniform, per-row rms), S (scaled sign),
+#            K:<frac> (top-k, natural compression), KR:<frac> (row top-k, bf16), V:<alpha> (dithered uniform with
+#            the step alpha sqrt(v_hat) per coordinate); optional error feedback; first step exact (warm-up).
+#            DistributedOptimizer.step_with_ready_grads calls xdc_adam.before_step (bits, errors against a shadow
+#            Adam state, one-step update error and d_noise) and xdc_adam.after_step (shadow start, state check,
+#            log line). Bench mode: nothing coded, every candidate evaluated one-step on the real gradients and
+#            Adam state. xdc_codec.py is not touched; with xdc_adam not configured every hook is a no-op.
+# L11:       (2026-12-26, brief L11, the worker of briefs L1-L10) scheme X = no coding (the exact bf16 exchange
+#            through the same code path, the lossless reference) and configure(..., link=) / --xdc-adam-link:
+#            lag:<d> (each instance puts its message of step n - d; nothing for n <= d), own:<d> (A puts a_n -
+#            a_(n-d)/2, B b_hat_(n-d)/2; A's view as xdc_codec's own:d), own:inf (A's own gradient for good);
+#            senders, residuals and bits unchanged; Adam works on the applied gradient. Without them every number
+#            is as before (unit test against the previous module).
+# Porting:   the grad-sync hook goes right after xdc_codec's (0001) in start_grad_sync; the optimizer hooks
+#            around super().step_with_ready_grads() in DistributedOptimizer. Relies on DistributedOptimizer's
+#            model_float16_groups / shard_fp32_from_float16_groups (and the fp32 pair), _get_model_param_range_map
+#            (["param"] = the owned range of a parameter), param.main_grad being a view into the bucket's grad
+#            buffer, and on Adam's state (exp_avg, exp_avg_sq; step count in state["step"] for torch.optim, in
+#            group["step"] for TransformerEngine / Apex FusedAdam). Unit test tests/test_xdc_adam.py.
+#
+# Applied to: Megatron-LM a0f793d + patches/optional/muon-zero1 (+ muon-spectral) + xdc-codec/0001
+diff --git a/megatron/core/distributed/param_and_grad_buffer.py b/megatron/core/distributed/param_and_grad_buffer.py
+index c3da300..6ac0582 100644
+--- a/megatron/core/distributed/param_and_grad_buffer.py
++++ b/megatron/core/distributed/param_and_grad_buffer.py
+@@ -750,6 +750,13 @@ class _ParamAndGradBucketGroup:
+             if xdc_codec.enabled():
+                 with stream_context, torch.no_grad():
+                     xdc_codec.on_grad_sync(self, reduce_op)
++            # The same for the Adam-trained part (megatron.core.optimizer.xdc_adam, --xdc-adam): the
++            # pieces of the large Adam tensors (embedding / output matrix) this rank owns.
++            from megatron.core.optimizer import xdc_adam
++
++            if xdc_adam.enabled():
++                with stream_context, torch.no_grad():
++                    xdc_adam.on_grad_sync(self, reduce_op)
+             # Create a new coalescing manager for the inter-instance all-reduce.
+             with (
+                 stream_context,
+diff --git a/megatron/core/optimizer/distrib_optimizer.py b/megatron/core/optimizer/distrib_optimizer.py
+index 782d326..6f94b50 100644
+--- a/megatron/core/optimizer/distrib_optimizer.py
++++ b/megatron/core/optimizer/distrib_optimizer.py
+@@ -62,6 +62,7 @@ from ..fp8_utils import (
+ )
+ from ..transformer.fsdp_dtensor_checkpoint import handle_experts_in_state_dict
+ from ..transformer.module import MegatronModule
++from . import xdc_adam
+ from .grad_scaler import MegatronGradScaler
+ from .optimizer import (
+     MixedPrecisionOptimizer,
+@@ -3160,8 +3161,15 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
+         Under the hood, either launch synchronous param all-gathers or get ready to launch
+         asynchorous all-gathers that get overlapped with the next forward pass.
+         """
++        # Emulated compressed cross-instance exchange of the Adam-trained part: diagnostics against
++        # an exact shadow Adam state before the step, the state check after it (no-ops unless
++        # xdc_adam.configure was called).
++        xdc_adam.before_step(self)
++
+         update_successful = super().step_with_ready_grads()
+ 
++        xdc_adam.after_step(self)
++
+         should_sync_params = not self.ddp_config.overlap_param_gather and not getattr(
+             self, '_defer_param_sync', False
+         )
+diff --git a/megatron/core/optimizer/xdc_adam.py b/megatron/core/optimizer/xdc_adam.py
+new file mode 100644
+index 0000000..9dd9f43
+--- /dev/null
++++ b/megatron/core/optimizer/xdc_adam.py
+@@ -0,0 +1,1094 @@
++# Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
++
++"""Emulated compressed exchange of the Adam-trained part between optimizer instances ("datacenters").
++
++Companion of ``xdc_codec`` (which codes the Muon matrices) for the parameters that the layer-wise Muon setup leaves to
++Adam: with ``OPTIMIZER=muon-zero1`` these are the embedding / output matrix, the norm gains and every other tensor that
++is not a 2-D hidden matrix. They live in their own gradient buffer, managed by a ``DistributedOptimizer`` (ZeRO-1 with
++byte-level shards: a rank of an instance owns a contiguous range of the flat buffer, so it owns a *piece* of a large
++tensor, in general not aligned with the tensor's rows). Their gradients cross between the two instances in the same
++place as the Muon gradients: the inter-instance all-reduce of each rank's shard in
++``_ParamAndGradBucketGroup.start_grad_sync``, today in the buffer's dtype (bf16), i.e. 16 bits per value.
++
++The emulation follows the Muon codec's contract. Once ``configure`` has been called (train/pretrain.py ``--xdc-adam``),
++``on_grad_sync`` runs right before that all-reduce and replaces, for every coded tensor piece this rank owns, the
++instance's own gradient by its encoded-then-decoded version (no bit stream: quantize, dequantize, count the bits). The
++all-reduce then sums the two decoded messages; both instances apply the same decoded average, so Adam's first and
++second moments stay bitwise identical on both (column ``adam_mismatch``: integer checksum of exp_avg and exp_avg_sq,
++every ``diag_every``-th coded step). The first step after ``configure`` is exchanged exactly (warm-up; the state is not
++checkpointed). Tensors with fewer than MIN_VALUES = 65,536 values (norm gains, biases) are sent exactly and counted at
++16 bits per value. A = the instance's own gradient in units of the global mean (before clipping), per piece. For a 2-D
++tensor "per row" means per row of the matrix (a token of the embedding matrix); a piece that starts or ends inside a
++row treats the part of the row it owns as a row. Tensors of other dimensions are one row. Every per-row scalar is side
++information of 16 bits (SIDE), counted in the rate. "Per tensor" quantities (top-k, a single rms) are per piece.
++
++Schemes (``configure(scheme=...)``; all are published methods, nothing here is new):
++
++- ``Q:<b>[:<scale>]``: stochastic uniform quantization to b bits, 2^b - 1 levels including the sign (integers
++  -s..s, s = 2^(b-1) - 1, times scale / s), unbiased random rounding to a neighbouring level (QSGD, Alistarh et al.
++  2017; TernGrad for b = 2). Scale variants: ``max`` (default): per-row max |A|; ``g128``: groups of 128 consecutive
++  values of the row with the max per group (SDP4Bit, arXiv 2410.15526; 16 bits per group counted); ``g128h``: the same
++  after an orthonormal 32 x 32 Hadamard rotation of consecutive blocks of 32 values (rotated back after decoding);
++  ``sig``: scale = c x per-row rms (about zero), c = 3 for b <= 3 and 6 for b >= 4, values outside +-scale clipped
++  (biased there), random rounding inside. Bits: fixed length b per value + side, and the entropy of the symbols.
++- ``QS:<b>``: statistical quantization (MuLoCo / SparseLoCo, arXiv 2505.23725, 2508.15706): per row, 2^b bins of
++  equal width over mean +- 6 sigma (values outside go to the end bins), each value decoded to the mean of the values
++  of its bin (the centroids are side information: 16 bits per centroid, 2^b per row, sent in bf16). Deterministic.
++- ``E:<alpha>``: subtractive-dither uniform quantizer, step alpha x per-row rms, entropy coded (the Muon codec's E
++  per row; Schuchman 1964 / Ziv 1985: error uniform, independent of the signal, unbiased).
++- ``S``: scaled sign, per row mean|X| sign(X) (EF-signSGD, Karimireddy et al. 2019; meant with error feedback).
++- ``K:<frac>``: top-k by magnitude over the piece, values as signed powers of two by natural compression
++  (``xdc_codec.encode_k``; Stich et al. 2018, Horvath et al. 2019); positions and values in one entropy.
++- ``KR:<frac>``: row top-k: the round(frac x rows) rows with the largest norm are sent in bf16, the others not at
++  all. Bits: 16 per delivered value + 1 per row (the row mask).
++- ``V:<alpha>``: subtractive-dither uniform quantizer with a step per coordinate, alpha x sqrt(v_hat_i), v_hat =
++  Adam's bias-corrected second moment before the step (identical on both instances, so no side information), floored
++  at V_FLOOR = 1e-3 x the piece's rms of sqrt(v_hat) so that no step is 0; entropy coded. Quantization in the
++  preconditioned units, the idea behind 1-bit Adam's frozen variance (Tang et al. 2021). A coordinate whose step would
++  still be 0 (v_hat all zero) is sent exactly and counted at 16 bits. A coordinate with v_hat_i = 0 gets no dither
++  (rounded to the nearest multiple of the floor step): an exact 0 stays 0 there; with dither Adam would turn the
++  tiny decoded value into a full-size step, its second moment being 0.
++
++- ``X`` (2026-12-26, brief L11): no coding; the message is the own gradient as it sits in the buffer, so the exchange is
++  bitwise the exact one (bits: 16 per value). The lossless reference for the link timing below.
++
++Timing of the Adam part (2026-12-26, brief L11; ``configure(..., link=...)``, ``XDC_ADAM_LINK``; needs a scheme, not bench):
++the decoded mean of the coded pieces is applied late or replaced by the own gradient, with the sender (message, residual,
++bits) unchanged. The existing inter-instance all-reduce forms the applied gradient from two contributions each instance
++computes from its own data (buffer units; a_n = the instance's own gradient in units of the global mean, x_hat_n = its
++message as sent):
++- ``lag:<d>``: each instance puts its message of coded step n - d (a ring of d slots in the buffer dtype, lossless), so
++  the sum is the decoded mean of step n - d; nothing (0) for n <= d.
++- ``own:<d>``: A (instance 0) puts a_n - a_(n-d) / 2, B puts b_hat_(n-d) / 2, so the sum is a_n + (b_hat_(n-d) - a_(n-d)) / 2
++  (brief L7's own:d for the Adam part; A's view); n <= d: a_n (B: 0). Rings of d slots in the buffer dtype (A: its own
++  gradient, B: its message). ``own:inf``: A puts a_n, B 0, for good (no ring).
++Adam (m, v, step count, bias correction, clipping, weight decay) works on the applied gradient as without the knob: the
++second moment sees the applied gradient (with lag, a step with nothing applied decays m and v by beta1 / beta2 and still
++moves the weights on m). Tensors under min_values stay exact and on time. Both instances apply the same sum (one
++weight set), so adam_mismatch stays 0; eG2 / G2 and the shadow columns then measure the timing error against the exact,
++on-time average. Without the knob every number is as before.
++
++Error feedback (``ef=True``, EF14 / EF-signSGD): each instance keeps a residual eps per coded piece (fp32, units of A,
++zero after the warm-up step), codes X = A + eps and keeps eps <- X - message (the message as sent, after the rounding to
++the buffer's dtype). Known pitfall (1-bit Adam, CD-Adam): the residual's energy enters Adam's second moment and does not
++cancel there; the columns ``dV2 / V2`` (|v - v*|^2 against the shadow state) show it.
++
++Diagnostics per step and tensor kind, appended to ``<out_dir>/xdc_adam_r<rank>.csv`` (ADAM_FIELDS; additive sums over
++the rank's pieces; summing the ranks of an instance gives that instance's tensor):
++
++- ``values``, ``exact`` (values sent exactly), ``bits`` (entropy of the symbols + 16 bits per used symbol of the
++  frequency table + side information; exact values at 16), ``bits_fixed`` (fixed-length count where the scheme has one,
++  else nan);
++- ``eA2 / A2``: this instance's message against its own gradient; ``eps2``: |eps|^2 after the exchange;
++  ``eG2 / G2``: the decoded average against the exact average (one more, diagnostic all-reduce of the exact shards);
++- against a shadow Adam state (m*, v*; started as the run's own state after the warm-up step and updated with the
++  exact average times the coded run's clip factor, same betas / eps / step count): ``eU2 / U2`` for the update
++  u = m_hat / (sqrt(v_hat) + eps) after this step's gradient, ``dV2 / V2`` = |v - v*|^2, |v*|^2;
++- every ``diag_every``-th coded step: ``eU1_2 / U1_2``: one-step update error (the coded run's state with the coded
++  against the exact gradient), ``dn2``: d_noise^2, the update from either instance's own exact gradient against the
++  exact average's (mean of the two); ``adam_mismatch``.
++
++Bench mode (``configure(scheme=None, bench=True)``): nothing is coded and nothing else is exchanged, so training is
++bitwise the uncoded run. Every ``diag_every``-th step after the first, each rank evaluates a list of candidates
++(``bench_candidates``) one-step, without error feedback, on its real pieces and the real Adam state: it codes its own
++gradient A and the other instance's B = 2 G - A (known locally once the exact average G has arrived), forms the decoded
++average as the buffer would (messages rounded to the buffer's dtype, summed there) and writes per (step, kind,
++candidate) to ``xdc_adam_bench_r<rank>.csv``: values, bits of its own message (entropy coded; fixed length where
++defined), eA2 / A2, the one-step update error^2, |u|^2 and d_noise^2. ``xdc_adam_stats_r<rank>.csv`` gets per (step,
++kind): rows, rows whose own / average gradient is exactly 0, the energy of the own gradient in the top 1 / 5 / 25% of
++the rows by norm (per piece, summed), |A|^2, |B|^2 and |A - B|^2 (noise share = |A - B|^2 / (|A|^2 + |B|^2)).
++
++Memory per rank: two copies of every shard that holds Adam parameters (own, exact sum) in the buffer's dtype, per coded
++value fp32 m*, v* (8 B) and with error feedback eps (4 B); transients of a few fp32 copies of the largest piece.
++"""
++
++import csv
++import logging
++import math
++import os
++import time
++from typing import Dict, List, Optional
++
++import torch
++
++from .xdc_codec import FLUSH_EVERY, SIDE, encode_k, encode_r, entropy_bits, int_checksum, kind_of, make_gen, quantize, s64
++
++logger = logging.getLogger(__name__)
++
++MIN_VALUES = 65536  # tensors with fewer values are exchanged exactly
++EXACT_BITS = 16.0  # bits per value of an exact (bf16) exchange
++V_FLOOR = 1e-3  # V: floor of sqrt(v_hat), relative to the piece's rms of sqrt(v_hat)
++GROUP = 128  # Q:<b>:g128: values per scale group
++HAD = 32  # Q:<b>:g128h: size of the Hadamard blocks
++QS_SIGMAS = 6.0  # QS: the bins cover mean +- QS_SIGMAS sigma
++Q_VARIANTS = ("max", "g128", "g128h", "sig")
++SCHEMES = ("Q", "QS", "E", "S", "K", "KR", "V", "X")
++ADAM_FIELDS = (
++    "step", "instance", "kind", "parts", "values", "exact", "bits", "bits_fixed", "eA2", "A2", "eG2", "G2",
++    "eU2", "U2", "dV2", "V2", "eps2", "eU1_2", "U1_2", "dn2", "adam_mismatch", "sec_hook", "sec_opt",
++)
++BENCH_FIELDS = ("step", "instance", "kind", "cand", "values", "bits", "bits_fixed", "eA2", "A2", "eU1_2", "U1_2", "dn2")
++STATS_FIELDS = ("step", "instance", "kind", "rows", "zeroA", "zeroG", "top1", "top5", "top25", "A2", "B2", "dAB2")
++
++
++# ---------------------------------------------------------------------------------------------
++# Building blocks (pure functions of tensors; tests/test_xdc_adam.py checks them)
++# ---------------------------------------------------------------------------------------------
++
++
++def parse_scheme(spec) -> Optional[dict]:
++    """'Q:4', 'Q:4:g128', 'QS:2', 'E:1.3', 'S', 'K:0.05', 'KR:0.15', 'V:1.2' -> dict(kind, par, var, spec); None / '' ->
++    None. Raises ValueError on anything else."""
++    if spec is None or spec == "":
++        return None
++    parts = str(spec).split(":")
++    kind = parts[0]
++    bad = ValueError(
++        "xdc_adam: scheme must be Q:<b>[:max|g128|g128h|sig], QS:<b>, E:<alpha>, S, K:<frac>, KR:<frac>, V:<alpha> or X, "
++        f"got {spec!r}"
++    )
++    if kind not in SCHEMES:
++        raise bad
++    if kind in ("S", "X"):  # X (brief L11): the exact exchange through the same code path
++        if len(parts) != 1:
++            raise bad
++        return dict(kind=kind, par=0.0, var="", spec=kind)
++    var = ""
++    if kind == "Q":
++        if len(parts) not in (2, 3):
++            raise bad
++        var = parts[2] if len(parts) == 3 else "max"
++        if var not in Q_VARIANTS:
++            raise bad
++    elif len(parts) != 2:
++        raise bad
++    try:
++        par = float(parts[1])
++    except ValueError:
++        raise bad
++    if not math.isfinite(par):
++        raise bad
++    if kind in ("Q", "QS"):
++        if par != int(par) or not (2 if kind == "Q" else 1) <= par <= 8:
++            raise bad
++    elif kind in ("K", "KR"):
++        if not 0 < par <= 1:
++            raise bad
++    elif not par > 0:
++        raise bad
++    return dict(kind=kind, par=par, var=var, spec=str(spec))
++
++
++def parse_link(spec) -> Optional[dict]:
++    """Brief L11: 'lag:<d>', 'own:<d>', 'own:inf' (d >= 1) -> dict(kind 'lag' / 'own', d (None for own:inf), spec);
++    None / '' -> None. Raises ValueError on anything else."""
++    if spec is None or spec == "":
++        return None
++    bad = ValueError(f"xdc_adam: link must be lag:<d>, own:<d> or own:inf (d >= 1), got {spec!r}")
++    parts = str(spec).split(":")
++    if len(parts) != 2 or parts[0] not in ("lag", "own"):
++        raise bad
++    if parts[0] == "own" and parts[1] == "inf":
++        return dict(kind="own", d=None, spec=str(spec))
++    if not parts[1].isdigit() or int(parts[1]) < 1:
++        raise bad
++    return dict(kind=parts[0], d=int(parts[1]), spec=str(spec))
++
++
++def row_layout(start: int, n: int, shape) -> tuple:
++    """Rows of the piece [start, start + n) of a tensor (row-major): (front pad f, rows, columns). 2-D: the matrix's
++    rows, a row cut by the piece counts as a row of the part owned; more dimensions: rows of shape[0]; else one row."""
++    if len(shape) >= 2:
++        ncol = 1
++        for s in shape[1:]:
++            ncol *= int(s)
++        f = start % ncol
++        return f, -(-(f + n) // ncol), ncol
++    return 0, 1, n
++
++
++def as_rows(x: torch.Tensor, f: int, rows: int, ncol: int) -> torch.Tensor:
++    """The flat piece as a rows x ncol matrix, zero-padded in front (f values) and at the end."""
++    back = rows * ncol - f - x.numel()
++    if f or back:
++        x = torch.nn.functional.pad(x, (f, back))
++    return x.reshape(rows, ncol)
++
++
++def real(X: torch.Tensor, f: int, n: int) -> torch.Tensor:
++    """Inverse of as_rows: the piece's n values."""
++    return X.reshape(-1)[f : f + n]
++
++
++def row_counts(f: int, n: int, rows: int, ncol: int, device) -> torch.Tensor:
++    """Values of the piece per row (float64)."""
++    cnt = torch.full((rows,), float(ncol), dtype=torch.float64, device=device)
++    cnt[0] -= f
++    cnt[-1] -= rows * ncol - f - n
++    return cnt
++
++
++def q_groups(f: int, n: int, rows: int, ncol: int) -> int:
++    """Q:<b>:g128: scale groups that hold a value of the piece."""
++    if ncol % GROUP == 0:
++        return (f + n - 1) // GROUP - f // GROUP + 1
++    return rows * (-(-ncol // GROUP))
++
++
++def q_levels(bits) -> float:
++    return float(2 ** (int(bits) - 1) - 1)
++
++
++def hadamard(n: int, device, dtype) -> torch.Tensor:
++    """Orthonormal, symmetric n x n Hadamard matrix (Sylvester; n a power of two): H H = I."""
++    H = torch.ones(1, 1, device=device, dtype=dtype)
++    while H.shape[0] < n:
++        H = torch.cat([torch.cat([H, H], 1), torch.cat([H, -H], 1)], 0)
++    return H / math.sqrt(n)
++
++
++def stoch_round(X: torch.Tensor, scale: torch.Tensor, s: float, gen: torch.Generator):
++    """X / scale clipped to [-1, 1], times s, rounded at random to one of the two neighbouring integers (unbiased
++    inside the clip). scale broadcasts over the rows; a zero scale sends zeros. Returns (X_hat, symbols in -s..s)."""
++    safe = torch.where(scale > 0, scale, torch.ones_like(scale))
++    y = (X / safe).clamp_(-1.0, 1.0) * s
++    u = torch.rand(X.shape, generator=gen, device=X.device, dtype=X.dtype)
++    q = torch.floor(y + u).clamp_(-s, s)
++    return q * (safe / s) * (scale > 0), q
++
++
++def enc_q(X: torch.Tensor, bits, gen: torch.Generator, var: str = "max", cnt: Optional[torch.Tensor] = None):
++    """Scheme Q on a rows x ncol matrix. Returns (X_hat, symbols; g128h: the symbols of the rotated values)."""
++    s = q_levels(bits)
++    rows, ncol = X.shape
++    if var == "max":
++        return stoch_round(X, X.abs().amax(1, keepdim=True), s, gen)
++    if var == "sig":
++        c = 3.0 if bits <= 3 else 6.0
++        sig = (X.double().pow(2).sum(1, keepdim=True) / cnt[:, None]).sqrt().float()
++        return stoch_round(X, c * sig, s, gen)
++    if var not in ("g128", "g128h"):
++        raise ValueError(f"xdc_adam: unknown Q scale variant {var!r}")
++    pad = (-ncol) % GROUP
++    Y = torch.nn.functional.pad(X, (0, pad)) if pad else X
++    H = None
++    if var == "g128h":
++        H = hadamard(HAD, X.device, X.dtype)
++        Y = Y.reshape(-1, HAD) @ H
++    Y = Y.reshape(-1, GROUP)
++    Yh, q = stoch_round(Y, Y.abs().amax(1, keepdim=True), s, gen)
++    if H is not None:
++        Yh = Yh.reshape(-1, HAD) @ H
++    Yh = Yh.reshape(rows, ncol + pad)
++    q = q.reshape(rows, ncol + pad)
++    return (Yh[:, :ncol], q[:, :ncol]) if pad else (Yh, q)
++
++
++def enc_qs(X: torch.Tensor, bits, cnt: torch.Tensor, w: Optional[torch.Tensor] = None):
++    """Scheme QS on a rows x ncol matrix; cnt = values per row, w = 1 for the piece's values and 0 for padding (None:
++    no padding). Returns (X_hat, bin indices (int64), centroids rows x 2^b as sent (bf16 values))."""
++    nb = 2 ** int(bits)
++    Xd = X.double()
++    c = cnt[:, None]
++    mu = Xd.sum(1, keepdim=True) / c
++    sig = (Xd.pow(2).sum(1, keepdim=True) / c - mu * mu).clamp_min(0.0).sqrt()
++    width = 2.0 * QS_SIGMAS * sig / nb
++    safe = torch.where(width > 0, width, torch.ones_like(width))
++    idx = torch.floor((Xd - (mu - QS_SIGMAS * sig)) / safe).clamp_(0, nb - 1).long()
++    sums = torch.zeros(X.shape[0], nb, dtype=torch.float64, device=X.device).scatter_add_(1, idx, Xd)
++    one = torch.ones_like(Xd) if w is None else w.double()
++    cnts = torch.zeros(X.shape[0], nb, dtype=torch.float64, device=X.device).scatter_add_(1, idx, one)
++    cent = (sums / cnts.clamp_min(1.0)).float().bfloat16().float()
++    return cent.gather(1, idx), idx, cent
++
++
++def enc_e(X: torch.Tensor, alpha: float, cnt: torch.Tensor, gen: torch.Generator, per_row: bool = True):
++    """Scheme E on a rows x ncol matrix: step alpha x rms per row (per_row) or of the whole piece. A row of zeros sends
++    zeros. Returns (X_hat, symbols, steps rows x 1 or 1 x 1)."""
++    if per_row:
++        ms = X.double().pow(2).sum(1, keepdim=True) / cnt[:, None]
++    else:
++        ms = (X.double().pow(2).sum() / cnt.sum()).reshape(1, 1)
++    step = (alpha * ms.sqrt()).float()
++    live = step > 0
++    Xh, q = quantize(X, torch.where(live, step, torch.ones_like(step)), gen)
++    return Xh * live, q * live, step
++
++
++def enc_s(X: torch.Tensor, cnt: torch.Tensor, per_row: bool = True):
++    """Scheme S on a rows x ncol matrix: mean|X| sign(X) per row or per piece. Returns (X_hat, symbols, scales)."""
++    if per_row:
++        scale = (X.double().abs().sum(1, keepdim=True) / cnt[:, None]).float()
++    else:
++        scale = (X.double().abs().sum() / cnt.sum()).float().reshape(1, 1)
++    q = torch.sign(X)
++    return q * scale, q, scale
++
++
++def enc_kr(X: torch.Tensor, frac: float):
++    """Scheme KR on a rows x ncol matrix: the k = max(1, round(frac rows)) rows of largest norm in bf16, the others 0.
++    Returns (X_hat, kept rows (bool), k)."""
++    rows = X.shape[0]
++    k = max(1, min(rows, int(round(frac * rows))))
++    idx = torch.topk(X.double().pow(2).sum(1), k, sorted=False).indices
++    keep = torch.zeros(rows, dtype=torch.bool, device=X.device)
++    keep[idx] = True
++    return X.bfloat16().float() * keep[:, None], keep, k
++
++
++def enc_v(x: torch.Tensor, alpha: float, vhat: torch.Tensor, gen: torch.Generator):
++    """Scheme V on a flat piece: subtractive dither with the step alpha max(sqrt(vhat_i), V_FLOOR rms(sqrt(vhat))).
++    A coordinate with vhat_i = 0 (no non-zero decoded gradient so far) is rounded to the nearest multiple of its
++    (floor) step without dither, so that an exact 0 stays 0: dither there would hand Adam a tiny non-zero gradient
++    where its second moment is 0, which it turns into a full-size step. Elsewhere bitwise xdc_codec.quantize.
++    Returns (x_hat, symbols, live): live = False where the step is 0 (vhat all zero): sent exactly."""
++    floor = V_FLOOR * vhat.double().mean().sqrt().float()
++    step = alpha * torch.maximum(vhat.sqrt(), floor)
++    live = step > 0
++    safe = torch.where(live, step, torch.ones_like(step))
++    u = torch.rand(x.shape, generator=gen, device=x.device, dtype=x.dtype) - 0.5
++    u = torch.where(vhat > 0, u, torch.zeros_like(u))
++    q = torch.round(x / safe + u)
++    return torch.where(live, (q - u) * safe, x), q, live
++
++
++def encode(sch: dict, x: torch.Tensor, lay: tuple, cnt: torch.Tensor, gen: torch.Generator,
++           vhat: Optional[torch.Tensor] = None, per_row: bool = True):
++    """One message. sch: parse_scheme's dict (kind R, bench only: rank round(par x columns), cold start); x: the flat
++    fp32 piece (A, or A + eps); lay = row_layout; cnt = row_counts. Returns (x_hat (flat, fp32), bits (entropy of the
++    symbols + frequency table + side information), fixed-length bits or nan)."""
++    kind, par = sch["kind"], sch["par"]
++    f, rows, ncol = lay
++    n = x.numel()
++    nan = float("nan")
++    if kind == "X":  # brief L11: no coding (the message is x itself; 16 bits per value)
++        return x.clone(), EXACT_BITS * n, EXACT_BITS * n
++    if kind == "K":
++        xh, q, _, _ = encode_k(x, par, gen)
++        return xh, entropy_bits(q) + SIDE, nan
++    if kind == "V":
++        xh, q, live = enc_v(x, par, vhat, gen)
++        nlive = int(live.sum())
++        bits = EXACT_BITS * (n - nlive)
++        if nlive == n:
++            bits += entropy_bits(q)
++        elif nlive > 0:
++            bits += entropy_bits(q[live])
++        return xh, bits, nan
++    X = as_rows(x, f, rows, ncol)
++    nside = rows if per_row else 1
++    if kind == "Q":
++        Xh, q = enc_q(X, par, gen, sch["var"], cnt)
++        side = SIDE * (q_groups(f, n, rows, ncol) if sch["var"] in ("g128", "g128h") else rows)
++        bits, fixed = entropy_bits(real(q, f, n)) + side, par * n + side
++    elif kind == "QS":
++        w = as_rows(torch.ones_like(x), f, rows, ncol) if rows * ncol != n else None
++        Xh, q, _ = enc_qs(X, par, cnt, w)
++        side = SIDE * rows * 2 ** int(par)
++        bits, fixed = entropy_bits(real(q, f, n)) + side, par * n + side
++    elif kind == "E":
++        Xh, q, _ = enc_e(X, par, cnt, gen, per_row)
++        bits, fixed = entropy_bits(real(q, f, n)) + SIDE * nside, nan
++    elif kind == "S":
++        Xh, q, _ = enc_s(X, cnt, per_row)
++        bits, fixed = entropy_bits(real(q, f, n)) + SIDE * nside, float(n) + SIDE * nside
++    elif kind == "KR":
++        Xh, keep, _ = enc_kr(X, par)
++        bits = fixed = EXACT_BITS * float(cnt[keep].sum()) + rows
++    elif kind == "R":
++        r = max(1, int(round(par * ncol)))
++        Q = torch.randn(ncol, r, generator=gen, device=x.device, dtype=x.dtype)
++        Xh, _ = encode_r(X, Q)
++        bits = fixed = 16.0 * r * (rows + ncol)
++    else:
++        raise ValueError(f"xdc_adam: unknown scheme kind {kind!r}")
++    return real(Xh, f, n), bits, fixed
++
++
++def adam_hp(opt, group: dict, main_param) -> tuple:
++    """(beta1, beta2, eps, steps taken so far, bias correction) of one parameter: torch.optim.Adam(W) keeps the step
++    count per parameter (state['step']), TransformerEngine's / Apex's FusedAdam per group (group['step'])."""
++    b1, b2 = group.get("betas", (0.9, 0.999))
++    s = opt.state.get(main_param, {}).get("step", group.get("step", 0))
++    t = int(s.item()) if torch.is_tensor(s) else int(s)
++    return float(b1), float(b2), float(group.get("eps", 1e-8)), t, bool(group.get("bias_correction", True))
++
++
++def adam_update(m: torch.Tensor, v: torch.Tensor, g: torch.Tensor, hp: tuple):
++    """Adam's direction after one more step with the gradient g from the state (m, v) after hp's t steps:
++    u = m_hat / (sqrt(v_hat) + eps). Returns (u, m', v')."""
++    b1, b2, eps, t, bc = hp
++    m1 = torch.lerp(m, g, 1 - b1)
++    v1 = v * b2 + (1 - b2) * g * g
++    c1 = 1 - b1 ** (t + 1) if bc else 1.0
++    c2 = 1 - b2 ** (t + 1) if bc else 1.0
++    return (m1 / c1) / ((v1 / c2).sqrt() + eps), m1, v1
++
++
++def v_hat(v: torch.Tensor, hp: tuple) -> torch.Tensor:
++    """Bias-corrected second moment before the step (after hp's t steps)."""
++    _, b2, _, t, bc = hp
++    return v / (1 - b2**t) if (bc and t > 0) else v
++
++
++def bench_candidates() -> List[tuple]:
++    """(label, scheme dict, per_row) of the bench."""
++    out = []
++    for b in (8, 4, 3, 2):
++        for var in Q_VARIANTS:
++            out.append((f"Q{b}{var}", dict(kind="Q", par=float(b), var=var), True))
++    for b in (2, 3, 4):
++        out.append((f"QS{b}", dict(kind="QS", par=float(b), var=""), True))
++    alphas = (0.5, 1.0, 1.4, 2.0, 2.8, 4.0)
++    for a in alphas:
++        out.append((f"E{a:g}", dict(kind="E", par=a, var=""), True))
++    for a in alphas:
++        out.append((f"Et{a:g}", dict(kind="E", par=a, var=""), False))
++    out.append(("S", dict(kind="S", par=0.0, var=""), True))
++    out.append(("St", dict(kind="S", par=0.0, var=""), False))
++    for fr in (0.01, 0.05, 0.15):
++        out.append((f"K{fr:g}", dict(kind="K", par=fr, var=""), True))
++    for fr in (0.05, 0.15, 0.5):
++        out.append((f"KR{fr:g}", dict(kind="KR", par=fr, var=""), True))
++    for a in alphas:
++        out.append((f"V{a:g}", dict(kind="V", par=a, var=""), True))
++    for fr in (0.03, 0.1):
++        out.append((f"R{fr:g}", dict(kind="R", par=fr, var=""), True))
++    return out
++
++
++# ---------------------------------------------------------------------------------------------
++# The codec of one rank
++# ---------------------------------------------------------------------------------------------
++
++
++class _Rec:
++    """One bucket's local shard (the part of the gradient buffer this rank exchanges across instances)."""
++
++    def __init__(self, view: torch.Tensor) -> None:
++        self.view = view
++        self.own = torch.empty_like(view)  # own exact gradient (before encoding)
++        self.exact = None  # exact sum across instances (diagnostic all-reduce; coded mode)
++        self.entries: List["_Entry"] = []
++
++
++class _Entry:
++    """The piece of one Adam parameter that this rank owns."""
++
++    def __init__(self, name, model_param, main_param, opt, group, rec, off, start, n, coded, ef, device) -> None:
++        self.name = name
++        self.kind = kind_of(name)
++        self.model_param = model_param
++        self.main_param = main_param
++        self.opt = opt
++        self.group = group
++        self.rec = rec
++        self.off = off  # offset of the piece in the shard
++        self.start = start  # offset of the piece in the parameter
++        self.n = n
++        self.shape = tuple(model_param.shape)
++        self.coded = coded  # eligible for coding (the parameter has >= min_values values)
++        self.lay = row_layout(start, n, self.shape)
++        self.cnt = row_counts(self.lay[0], n, self.lay[1], self.lay[2], device) if coded else None
++        self.resid = torch.zeros(n, dtype=torch.float32, device=device) if (ef and coded) else None
++        self.mstar = self.vstar = None  # shadow Adam state (coded mode; set after the warm-up step)
++        zero = torch.zeros((), dtype=torch.float64, device=device)
++        self.err = [zero, zero, zero]  # eA2, A2, eps2 of the last exchange
++        self.bits = self.fixed = 0.0
++
++    def slice(self, flat: torch.Tensor) -> torch.Tensor:
++        return flat[self.off : self.off + self.n]
++
++    def state(self):
++        st = self.opt.state.get(self.main_param, {})
++        return st.get("exp_avg"), st.get("exp_avg_sq")
++
++    def state_f(self, device):
++        """(m, v) as fp32 tensors of the piece (zeros before Adam's first step)."""
++        m, v = self.state()
++        m = torch.zeros(self.n, dtype=torch.float32, device=device) if m is None else m.float().reshape(-1)
++        v = torch.zeros(self.n, dtype=torch.float32, device=device) if v is None else v.float().reshape(-1)
++        return m, v
++
++    def hp(self) -> tuple:
++        return adam_hp(self.opt, self.group, self.main_param)
++
++
++class _Codec:
++    def __init__(self, cfg: dict) -> None:
++        self.sch = cfg["scheme"]  # parse_scheme dict, or None (bench mode)
++        self.out_dir = cfg.get("out_dir")
++        self.diag_every = max(1, int(cfg.get("diag_every", 5)))
++        self.ef = bool(cfg.get("ef", False))
++        self.bench = bool(cfg.get("bench", False))
++        self.min_values = int(cfg.get("min_values", MIN_VALUES))
++        self.cands = bench_candidates() if self.bench else []
++        self.link = cfg.get("link")  # brief L11: parse_link dict or None
++        self.debug = None  # tests: a dict -> per (name, start) the last message as sent (buffer dtype)
++        self.step = 0
++        self.rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
++        self.recs: Dict[tuple, _Rec] = {}
++        self.entries: Optional[List[_Entry]] = None
++        self.owner = None  # the DistributedOptimizer whose parameters are coded
++        self.ready = False  # the warm-up step is over
++        self.active = False  # this step is past the warm-up (coded or benched)
++        self.n_coded = 0
++        self.inter_group = None
++        self.intra_group = None
++        self.reduce_sum = True
++        self.instance = 0
++        self.num_instances = 2
++        self.rows: List[list] = []
++        self.bench_rows: List[list] = []
++        self.stats_rows: List[list] = []
++        self.bacc: Dict[tuple, List[float]] = {}
++        self.t_hook = 0.0
++        self.t_opt = 0.0
++        self.mismatch = float("nan")
++        self.checked_now = False
++        self.line = None  # this step's log line (rank 0), printed after the step with the state check
++
++    # ---------------- exchange (inside start_grad_sync) -----------------------------------------
++
++    def on_grad_sync(self, group, reduce_op) -> None:
++        if self.inter_group is None:
++            self.inter_group = group.inter_distributed_optimizer_instance_group
++            self.intra_group = group.intra_distributed_optimizer_instance_group
++            self.reduce_sum = reduce_op == torch.distributed.ReduceOp.SUM
++        t0 = time.perf_counter()
++        coded = False
++        for idx, bucket in enumerate(group.buckets):
++            key = (id(group), idx)
++            if self.entries is None:  # warm-up step: keep every shard's own gradient until the pieces are known
++                if group.cached_grad_buffer_shard_list[idx] is None:
++                    from megatron.core.distributed.param_and_grad_buffer import shard_buffer
++
++                    group.cached_grad_buffer_shard_list[idx] = shard_buffer(
++                        bucket.grad_data, group.intra_distributed_optimizer_instance_size
++                    )
++                view = group.cached_grad_buffer_shard_list[idx][group.intra_distributed_optimizer_instance_rank]
++                rec = self.recs.get(key)
++                if rec is None:
++                    rec = self.recs[key] = _Rec(view)
++                rec.own.copy_(view)
++                continue
++            rec = self.recs.get(key)
++            if rec is None:
++                continue
++            rec.own.copy_(rec.view)
++            if self.ready and self.sch is not None:
++                with torch.no_grad():
++                    for e in rec.entries:
++                        if e.coded:
++                            self._encode(e)
++                rec.exact.copy_(rec.own)
++                torch.distributed.all_reduce(rec.exact, op=reduce_op, group=self.inter_group)
++                coded = True
++        if coded:
++            torch.cuda.current_stream().synchronize()
++        self.t_hook += time.perf_counter() - t0
++
++    def _own_scale(self) -> float:
++        return float(self.num_instances) if self.reduce_sum else 1.0
++
++    def _encode(self, e: _Entry) -> None:
++        scale = self._own_scale()
++        view = e.slice(e.rec.view)
++        A = e.slice(e.rec.own).float() * scale
++        X = A + e.resid if e.resid is not None else A
++        gen = make_gen(X.device, "xdcadam", self.step, e.name, e.start, self.instance)
++        vh = v_hat(e.state_f(X.device)[1], e.hp()) if self.sch["kind"] == "V" else None
++        xh, e.bits, e.fixed = encode(self.sch, X, e.lay, e.cnt, gen, vh)
++        if self.link is None:
++            view.copy_(xh / scale)
++            sent = view.float() * scale  # as sent: after the rounding to the buffer's dtype
++        else:  # brief L11: the message as the plain exchange sends it; the view gets the link's contribution
++            ref = (xh / scale).to(view.dtype)
++            sent = ref.float() * scale
++            view.copy_(self._link_view(e, ref, A, scale))
++            if self.debug is not None:
++                self.debug[(e.name, e.start)] = ref.clone()
++        e.err[0] = s64(sent - A)
++        e.err[1] = s64(A)
++        if e.resid is not None:
++            e.resid.copy_(X - sent)
++            e.err[2] = s64(e.resid)
++
++    def _link_view(self, e: _Entry, ref: torch.Tensor, A: torch.Tensor, scale: float) -> torch.Tensor:
++        """Brief L11: this instance's contribution at coded step n = n_coded + 1 (buffer units). ref = its message as
++        sent (buffer dtype), A = its own gradient (units of the global mean). lag: the message of step n - d (0 for
++        n <= d); own: A puts a_n - a_(n-d) / 2, B b_hat_(n-d) / 2 (a_n / 0 for n <= d and with own:inf)."""
++        lk, d = self.link, self.link["d"]
++        f = self.num_instances / scale  # contributions in the units of the decoded sum
++        if lk["kind"] == "lag":
++            slot = self.n_coded % d
++            late = e.ring[slot]  # the message as sent at step n - d
++            out = late.clone() if late is not None else torch.zeros_like(ref)
++            if late is None:
++                e.ring[slot] = ref.clone()
++            else:
++                late.copy_(ref)
++            return out
++        if d is None:  # own:inf: A's own gradient for good, B nothing
++            out = A if self.instance == 0 else torch.zeros_like(A)
++            return out if f == 1.0 else out * f
++        slot = self.n_coded % d
++        late = e.ring[slot]  # A: its own gradient of step n - d, B: its message of step n - d (buffer dtype)
++        if self.instance == 0:
++            out = A - 0.5 * (late.float() * scale) if late is not None else A
++            new = e.slice(e.rec.own)
++        else:
++            out = 0.5 * (late.float() * scale) if late is not None else torch.zeros_like(A)
++            new = ref
++        if late is None:
++            e.ring[slot] = new.clone()
++        else:
++            late.copy_(new)
++        return out if f == 1.0 else out * f
++
++    # ---------------- registration ---------------------------------------------------------------
++
++    def register(self, optimizer) -> None:
++        self.owner = optimizer
++        self.rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
++        self.instance = int(getattr(optimizer, "distributed_optimizer_instance_id", 0))
++        chunks = list(getattr(optimizer, "model_chunks", []) or [])
++        if chunks:
++            self.num_instances = int(chunks[0].ddp_config.num_distributed_optimizer_instances)
++        if self.num_instances != 2:
++            raise RuntimeError(f"xdc_adam: needs exactly 2 optimizer instances, got {self.num_instances}")
++        names = {}
++        for chunk in chunks:
++            for name, param in chunk.named_parameters():
++                names[param] = name
++        torch_opt = optimizer.optimizer
++        group_of = {}
++        for g in torch_opt.param_groups:
++            for p in g["params"]:
++                group_of[id(p)] = g
++        views = [(rec.view.data_ptr(), rec.view.numel(), rec) for rec in self.recs.values()]
++        pairs = list(zip(getattr(optimizer, "model_float16_groups", []), getattr(optimizer, "shard_fp32_from_float16_groups", [])))
++        pairs += list(zip(getattr(optimizer, "model_fp32_groups", []), getattr(optimizer, "shard_fp32_groups", [])))
++        entries, skipped = [], 0
++        for model_group, main_group in pairs:
++            for model_param, main_param in zip(model_group, main_group):
++                grad = getattr(model_param, "main_grad", None)
++                if grad is None or main_param is None:
++                    skipped += 1
++                    continue
++                rng = optimizer._get_model_param_range_map(model_param)["param"]
++                start, n = int(rng.start), int(rng.end) - int(rng.start)
++                if n <= 0:
++                    continue
++                addr = grad.reshape(-1)[start : start + n].data_ptr()
++                found = None
++                for base, numel, rec in views:
++                    es = rec.view.element_size()
++                    if base <= addr and addr + n * es <= base + numel * es:
++                        found = (rec, (addr - base) // es)
++                        break
++                if found is None:
++                    raise RuntimeError(
++                        f"xdc_adam: the gradient of {names.get(model_param)} [{start}, {start + n}) is not in this rank's "
++                        "shard of an inter-instance bucket (the codec cannot replace it)"
++                    )
++                rec, off = found
++                e = _Entry(
++                    names.get(model_param, f"param{len(entries)}"), model_param, main_param, torch_opt,
++                    group_of.get(id(main_param), torch_opt.param_groups[0]), rec, off, start, n,
++                    model_param.numel() >= self.min_values, self.ef and self.sch is not None, grad.device,
++                )
++                rec.entries.append(e)
++                entries.append(e)
++        for e in entries:  # brief L11: the link's pieces in flight (buffer dtype), slot (n - 1) % d
++            e.ring = [None] * (self.link["d"] or 0) if (self.link is not None and e.coded) else []
++        # free the shards without Adam parameters (the Muon buffers); the exact-sum copy of the others
++        self.recs = {k: r for k, r in self.recs.items() if r.entries}
++        if self.sch is not None:
++            for r in self.recs.values():
++                r.exact = torch.empty_like(r.view)
++        self.entries = entries
++        nbytes = sum((2 if self.sch is not None else 1) * r.view.numel() * r.view.element_size() for r in self.recs.values())
++        coded_values = sum(e.n for e in entries if e.coded)
++        if self.sch is not None:
++            nbytes += (12 if self.ef else 8) * coded_values
++        if self.link is not None and self.link["d"]:  # brief L11: the rings (buffer dtype)
++            nbytes += sum(self.link["d"] * e.n * e.rec.view.element_size() for e in entries if e.coded)
++        values = sum(e.n for e in entries)
++        stats = torch.tensor([nbytes, values, coded_values, len(entries)], dtype=torch.float64, device="cuda")
++        mx = stats.clone()
++        if torch.distributed.is_initialized():
++            torch.distributed.all_reduce(mx, op=torch.distributed.ReduceOp.MAX)
++        hp = entries[0].hp() if entries else None
++        what = f"scheme {self.sch['spec']}, error feedback {self.ef}" if self.sch is not None else (
++            f"bench mode ({len(self.cands)} candidates, nothing coded)")
++        if self.link is not None:  # brief L11
++            lk = self.link
++            what += (f", link {lk['spec']}: " + (
++                f"the decoded mean applied {lk['d']} coded step(s) late (nothing before)" if lk["kind"] == "lag" else
++                "instance 0's own gradient for good (never corrected)" if lk["d"] is None else
++                f"instance 0's own gradient now, the other's message {lk['d']} coded step(s) late (A's view)"))
++        msg = (
++            f"xdc_adam: {what} (instance {self.instance}/{self.num_instances}, diag every {self.diag_every}, tensors with "
++            f"< {self.min_values} values exact): rank {self.rank} owns {len(entries)} pieces ({values / 1e6:.2f}M values, "
++            f"{coded_values / 1e6:.2f}M in {sum(1 for e in entries if e.coded)} coded pieces), {skipped} skipped; optimizer "
++            f"{type(torch_opt).__name__}, (beta1, beta2, eps, steps so far, bias correction) = {hp}; codec memory "
++            f"{nbytes / 2**30:.2f} GiB here, max over ranks {float(mx[0]) / 2**30:.2f} GiB"
++        )
++        if self.rank == 0:
++            print(msg, flush=True)
++            self._print_params(chunks)
++        logger.info(msg)
++
++    def _print_params(self, chunks) -> None:
++        """Rank 0: the parameters of the Adam part (not managed by the layer-wise optimizer), per kind."""
++        kinds: Dict[tuple, List[float]] = {}
++        out_names, total, ncoded = [], 0, 0
++        for chunk in chunks:
++            for name, p in chunk.named_parameters():
++                if not getattr(p, "requires_grad", True) or getattr(p, "is_managed_by_layer_wise_optimizer", False):
++                    continue
++                if "output_layer" in name:
++                    out_names.append(name)
++                k = kinds.setdefault((kind_of(name), tuple(p.shape)), [0, 0])
++                k[0] += 1
++                k[1] += p.numel()
++                total += p.numel()
++                ncoded += p.numel() if p.numel() >= self.min_values else 0
++        print(f"xdc_adam parameters (Adam part): {total} values in {sum(int(k[0]) for k in kinds.values())} tensors, "
++              f"{ncoded} values coded, {total - ncoded} exact; output layer weight among them: "
++              f"{', '.join(out_names) if out_names else 'none (tied to the embedding, or managed elsewhere)'}", flush=True)
++        for (kind, shape), (cnt, num) in sorted(kinds.items(), key=lambda kv: -kv[1][1]):
++            each = num // max(int(cnt), 1)
++            print(f"xdc_adam parameter kind {kind}: shape {list(shape)}, {int(cnt)} tensors, {int(num)} values, "
++                  f"{'coded' if each >= self.min_values else 'exact'}", flush=True)
++
++    # ---------------- before / after the optimizer step ----------------------------------------
++
++    @torch.no_grad()
++    def before_step(self, optimizer) -> None:
++        if getattr(optimizer, "is_stub_optimizer", False) or (self.owner is not None and optimizer is not self.owner):
++            return
++        t0 = time.perf_counter()
++        if self.entries is None:
++            self.register(optimizer)
++        self.active = self.ready
++        self.checked_now = False
++        self.line = None
++        if not self.active:
++            self.t_opt = time.perf_counter() - t0
++            return
++        coded = self.sch is not None
++        diag = self.n_coded % self.diag_every == 0
++        scale = self._own_scale()
++        dev = torch.device("cuda", torch.cuda.current_device())
++        # the coded run's clip factor: per piece <g_clipped, S> / <S, S>; a piece with S = 0 takes the rank's
++        work = [e for e in self.entries if e.coded and (coded or diag)]
++        cs = []
++        if work:
++            dots = torch.zeros(len(work), 2, dtype=torch.float64, device=dev)
++            for i, e in enumerate(work):
++                gh = e.main_param.grad
++                if gh is not None:
++                    Sd = e.slice(e.rec.view).double()
++                    dots[i, 0] = (gh.reshape(-1).double() * Sd).sum()
++                    dots[i, 1] = Sd.pow(2).sum()
++            d = dots.tolist()
++            num, den = sum(x[0] for x in d), sum(x[1] for x in d)
++            c_rank = num / den if den > 0 else 1.0
++            cs = [x[0] / x[1] if x[1] > 0 else c_rank for x in d]
++        acc: Dict[str, List[float]] = {}
++        self.bacc = {}
++        ci = 0
++        for e in self.entries:
++            a = acc.setdefault(e.kind, [0.0] * 17)
++            a[0] += 1
++            a[1] += e.n
++            if not (e.coded and coded):  # exchanged exactly
++                a[2] += e.n
++                a[3] += EXACT_BITS * e.n
++                a[4] += EXACT_BITS * e.n
++            else:
++                a[3] += e.bits
++                a[4] += e.fixed
++            if not (e.coded and (coded or diag)):
++                continue
++            c = cs[ci]
++            ci += 1
++            S = e.slice(e.rec.view).float()  # decoded average (exact in bench mode)
++            gh = e.main_param.grad  # what Adam uses: S after gradient clipping
++            gh = torch.zeros(e.n, dtype=torch.float32, device=dev) if gh is None else gh.reshape(-1).float()
++            m, v = e.state_f(dev)
++            hp = e.hp()
++            G = e.slice(e.rec.exact).float() if coded else S  # exact average
++            gs = c * G  # exact gradient with the coded run's clip factor
++            r = torch.zeros(12, dtype=torch.float64, device=dev)  # eA2 A2 eG2 G2 eU2 U2 dV2 V2 eps2 eU1_2 U1_2 dn2
++            u, _, v1 = adam_update(m, v, gh, hp)
++            if coded:
++                us, ms1, vs1 = adam_update(e.mstar, e.vstar, gs, hp)
++                r[0], r[1], r[8] = e.err[0], e.err[1], e.err[2]
++                r[2] = s64(S - G)
++                r[3] = s64(G)
++                r[4] = s64(u - us)
++                r[5] = s64(us)
++                r[6] = s64(v1 - vs1)
++                r[7] = s64(vs1)
++                e.mstar, e.vstar = ms1, vs1
++                del us, ms1, vs1
++            del v1
++            A = u1 = None
++            if diag:
++                A = e.slice(e.rec.own).float() * scale  # own gradient, units of the mean, before clipping
++                if not coded:
++                    r[1] = s64(A)
++                    r[3] = s64(G)
++                u1 = adam_update(m, v, gs, hp)[0]
++                r[9] = s64(u - u1)
++                r[10] = s64(u1)
++                dn = torch.zeros((), dtype=torch.float64, device=dev)
++                for Xo in (A, self.num_instances * G - A):
++                    dn = dn + s64(adam_update(m, v, c * Xo, hp)[0] - u1)
++                r[11] = dn / 2
++            vals = r.tolist()
++            for i, x in enumerate(vals):
++                a[5 + i] += x
++            del u, gs, S
++            if diag and self.bench:
++                self._bench(e, A, G, c, m, v, hp, u1, vals[1], vals[10], vals[11])
++        for (kind, label), b in self.bacc.items():
++            if label == "":
++                self.stats_rows.append([self.step, self.instance, kind] + b)
++            else:
++                self.bench_rows.append([self.step, self.instance, kind, label, int(b[0])] + b[1:])
++        self._log(acc, diag, time.perf_counter() - t0)
++        self.t_opt = time.perf_counter() - t0
++
++    def _bench(self, e: _Entry, A, G, c: float, m, v, hp: tuple, u1, A2: float, U1_2: float, dn2: float) -> None:
++        """One-step evaluation of every candidate on this piece: A = own gradient, G = exact average (units of the mean,
++        before clipping); (m, v, hp) = Adam's state before the step; u1 = the exact update."""
++        scale = self._own_scale()
++        dt = e.rec.view.dtype
++        B = self.num_instances * G - A
++        vh = v_hat(v, hp)
++        f, rows, ncol = e.lay
++        for label, sch, per_row in self.cands:
++            if sch["kind"] == "R" and (len(e.shape) < 2 or rows < 2 * max(1, int(round(sch["par"] * ncol)))):
++                continue
++            msgs, own = [], None
++            for inst, Xo in ((self.instance, A), (1 - self.instance, B)):
++                gen = make_gen(A.device, "xdcadam", self.step, e.name, e.start, inst, label)
++                xh, bits, fixed = encode(sch, Xo, e.lay, e.cnt, gen, vh, per_row)
++                msg = (xh / scale).to(dt)
++                if own is None:
++                    own = (bits, fixed, s64(msg.float() * scale - A))
++                msgs.append(msg)
++                del xh
++            Gh = (msgs[0] + msgs[1]).float() if self.reduce_sum else (msgs[0].float() + msgs[1].float()) / self.num_instances
++            del msgs
++            eU = float(s64(adam_update(m, v, c * Gh, hp)[0] - u1))
++            del Gh
++            b = self.bacc.setdefault((e.kind, label), [0.0] * 8)
++            for i, x in enumerate((e.n, own[0], own[1], float(own[2]), A2, eU, U1_2, dn2)):
++                b[i] += x
++        # statistics of the piece's rows
++        nA = as_rows(A, f, rows, ncol).double().pow(2).sum(1)
++        nG = as_rows(G, f, rows, ncol).double().pow(2).sum(1)
++        cum = torch.sort(nA, descending=True).values.cumsum(0)
++        top = [cum[min(rows, max(1, math.ceil(p * rows))) - 1] for p in (0.01, 0.05, 0.25)]
++        st = torch.stack([(nA == 0).sum().double(), (nG == 0).sum().double(), *top, nA.sum(), s64(B), s64(A - B)]).tolist()
++        b = self.bacc.setdefault((e.kind, ""), [0.0] * 9)
++        for i, x in enumerate([float(rows)] + st):
++            b[i] += x
++
++    def after_step(self, optimizer) -> None:
++        if self.entries is None or (self.owner is not None and optimizer is not self.owner):
++            return
++        t0 = time.perf_counter()
++        dev = torch.device("cuda", torch.cuda.current_device())
++        if not self.ready and self.sch is not None:  # warm-up step: the shadow state starts as the run's own
++            for e in self.entries:
++                if e.coded:
++                    m, v = e.state_f(dev)
++                    e.mstar, e.vstar = m.clone(), v.clone()
++        if self.active and self.n_coded % self.diag_every == 0:  # Adam's state identical on both instances?
++            ts = []
++            for e in self.entries:
++                ts += [x.float() for x in e.state() if x is not None]
++            self.mismatch = self._mismatch(int_checksum(ts, dev) if ts else torch.zeros((), dtype=torch.int64, device=dev))
++            self.checked_now = True
++        if self.active:
++            self.n_coded += 1
++        self.ready = True
++        self.t_opt += time.perf_counter() - t0
++        for row in self.rows:
++            if row[0] == self.step:
++                if self.checked_now:
++                    row[20] = self.mismatch
++                row[21] = self.t_hook
++                row[22] = self.t_opt
++        self.t_hook = 0.0
++        if self.line is not None:
++            print(self.line + (f"; adam_mismatch {self.mismatch:g}" if self.checked_now else ""), flush=True)
++            self.line = None
++        if self.step % FLUSH_EVERY == 0:
++            self.flush()
++
++    def _mismatch(self, checksum: torch.Tensor) -> float:
++        if not torch.distributed.is_initialized():
++            return 0.0
++        both = [torch.zeros_like(checksum) for _ in range(self.num_instances)]
++        torch.distributed.all_gather(both, checksum, group=self.inter_group)
++        bad = torch.tensor([float(any(int(b) != int(both[0]) for b in both))], device=checksum.device)
++        torch.distributed.all_reduce(bad, op=torch.distributed.ReduceOp.MAX)
++        return float(bad)
++
++    # ---------------- logging ------------------------------------------------------------------
++
++    def _log(self, acc: Dict[str, List[float]], diag: bool, sec_before: float) -> None:
++        nan = float("nan")
++        for kind, a in sorted(acc.items()):
++            self.rows.append(
++                [self.step, self.instance, kind, int(a[0]), int(a[1]), int(a[2]), a[3], a[4]] + a[5:14]
++                + (a[14:17] if diag else [nan, nan, nan]) + [nan, nan, nan]
++            )
++        # totals over the instance's ranks: one line per step from rank 0 (after the step, with the state check)
++        keys = ("values", "exact", "bits", "fixed", "eA2", "A2", "eG2", "G2", "eU2", "U2", "dV2", "V2", "eps2", "eU1_2",
++                "U1_2", "dn2")
++        nb = len(self.cands)
++        tot = torch.zeros(len(keys) + 2 + 4 * nb, dtype=torch.float64, device="cuda")
++        for a in acc.values():
++            for j in range(len(keys)):
++                tot[j] += a[1 + j]
++        tot[len(keys)] = self.t_hook
++        tot[len(keys) + 1] = sec_before
++        if diag and nb:  # bench: per candidate bits, eA2, eU1_2, values (all kinds)
++            for (kind, label), b in self.bacc.items():
++                if label == "":
++                    continue
++                j = len(keys) + 2 + 4 * [c[0] for c in self.cands].index(label)
++                tot[j] += b[1]
++                tot[j + 1] += b[3]
++                tot[j + 2] += b[5]
++                tot[j + 3] += b[0]
++        nranks = 1
++        if torch.distributed.is_initialized() and self.intra_group is not None:
++            torch.distributed.all_reduce(tot, group=self.intra_group)
++            nranks = torch.distributed.get_world_size(self.intra_group)
++        if self.rank != 0:
++            return
++        t = tot.tolist()
++        v = dict(zip(keys, t))
++
++        def rel(a, b):
++            return math.sqrt(v[a] / v[b]) if v[b] > 0 else nan
++
++        cv = v["values"] - v["exact"]
++        line = f"xdc_adam step {self.step}: bits/value {v['bits'] / max(v['values'], 1):.3f}"
++        if self.sch is not None:
++            line += (
++                f" (coded tensors {(v['bits'] - EXACT_BITS * v['exact']) / max(cv, 1):.3f}, fixed length "
++                f"{(v['fixed'] - EXACT_BITS * v['exact']) / max(cv, 1):.3f}), e_A {rel('eA2', 'A2'):.4f}, e_G {rel('eG2', 'G2'):.4f}, "
++                f"e_U(shadow) {rel('eU2', 'U2'):.4f}, |dv|/|v| {rel('dV2', 'V2'):.4f}"
++            )
++            if self.ef:
++                line += f", |eps|/|A| {rel('eps2', 'A2'):.4f}"
++            if self.link is not None:  # brief L11
++                line += f", link {self.link['spec']}"
++        if diag:
++            line += (
++                f", e_U(1-step) {rel('eU1_2', 'U1_2'):.4f}, d_noise {rel('dn2', 'U1_2'):.4f}, "
++                f"e_U/d_noise {math.sqrt(v['eU1_2'] / v['dn2']) if v['dn2'] > 0 else nan:.3f}"
++            )
++        line += (f"; s per rank (mean of {nranks}): hook {t[len(keys)] / nranks:.3f}, "
++                 f"before-step {t[len(keys) + 1] / nranks:.3f}")
++        self.line = line
++        if diag and nb:
++            for i, (label, _, _) in enumerate(self.cands):
++                j = len(keys) + 2 + 4 * i
++                if t[j + 3] > 0:
++                    print(
++                        f"xdc_adam bench step {self.step} {label}: bits/value {t[j] / t[j + 3]:.3f}, "
++                        f"e_A {math.sqrt(t[j + 1] / v['A2']) if v['A2'] > 0 else nan:.4f}, "
++                        f"e_U/d_noise {math.sqrt(t[j + 2] / v['dn2']) if v['dn2'] > 0 else nan:.3f}",
++                        flush=True,
++                    )
++
++    def flush(self) -> None:
++        for rows, name, fields in ((self.rows, "xdc_adam", ADAM_FIELDS), (self.bench_rows, "xdc_adam_bench", BENCH_FIELDS),
++                                   (self.stats_rows, "xdc_adam_stats", STATS_FIELDS)):
++            if rows and self.out_dir:
++                os.makedirs(self.out_dir, exist_ok=True)
++                path = os.path.join(self.out_dir, f"{name}_r{self.rank:03d}.csv")
++                new = not os.path.exists(path)
++                with open(path, "a", newline="") as f:
++                    w = csv.writer(f)
++                    if new:
++                        w.writerow(fields)
++                    w.writerows(rows)
++            rows.clear()
++
++
++# ---------------------------------------------------------------------------------------------
++# Module interface (train/pretrain.py, DDP bucket groups, DistributedOptimizer)
++# ---------------------------------------------------------------------------------------------
++
++_cfg: Optional[dict] = None
++_codec: Optional[_Codec] = None
++
++
++def configure(scheme=None, out_dir: Optional[str] = None, diag_every: int = 5, ef: bool = False, bench: bool = False,
++              min_values: int = MIN_VALUES, link=None) -> None:
++    """Switch the emulation on for this process (before training starts). scheme: see parse_scheme (None or '' with
++    bench=True: bench mode, nothing coded); ef: error feedback (needs a scheme); min_values: smaller tensors are exact.
++    link (brief L11): 'lag:<d>', 'own:<d>' or 'own:inf' (parse_link; needs a scheme); None or '' = on time."""
++    global _cfg, _codec
++    sch = parse_scheme(scheme)
++    lk = parse_link(link)
++    if lk is not None and sch is None:
++        raise ValueError(f"xdc_adam: the link ({link!r}) needs a scheme (X for the exact exchange), not bench mode")
++    if sch is None and not bench:
++        raise ValueError("xdc_adam: give a scheme or bench=True")
++    if sch is not None and bench:
++        raise ValueError("xdc_adam: bench mode codes nothing; give either a scheme or bench=True")
++    if ef and sch is None:
++        raise ValueError("xdc_adam: error feedback needs a scheme")
++    if int(diag_every) < 1:
++        raise ValueError("xdc_adam: diag_every must be >= 1")
++    _cfg = dict(scheme=sch, out_dir=out_dir, diag_every=int(diag_every), ef=bool(ef), bench=bool(bench),
++                min_values=int(min_values))
++    if lk is not None:  # brief L11 (only when set: the dict of every other run is as before)
++        _cfg["link"] = lk
++    _codec = _Codec(_cfg)
++
++
++def enabled() -> bool:
++    return _codec is not None
++
++
++def set_step(step: int) -> None:
++    """The training iteration about to run (1-based, as logged): seeds and log rows."""
++    if _codec is not None:
++        _codec.step = int(step)
++
++
++def on_grad_sync(bucket_group, reduce_op) -> None:
++    """Called by _ParamAndGradBucketGroup.start_grad_sync right before the inter-instance all-reduce, inside its
++    stream context."""
++    if _codec is not None:
++        _codec.on_grad_sync(bucket_group, reduce_op)
++
++
++def before_step(optimizer) -> None:
++    """Called by DistributedOptimizer.step_with_ready_grads before the inner optimizer's step."""
++    if _codec is not None:
++        _codec.before_step(optimizer)
++
++
++def after_step(optimizer) -> None:
++    if _codec is not None:
++        _codec.after_step(optimizer)
++
++
++def finish() -> None:
++    if _codec is not None:
++        _codec.flush()

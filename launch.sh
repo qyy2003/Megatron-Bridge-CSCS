@@ -237,6 +237,89 @@
 #                       per datacenter); mode burst applies a bulk when it arrives, hold applies 1/k of it in
 #                       the send step and the k-1 steps after it. k=1 burst = plain B+EF. Run name tag
 #                       "-ck<k>h<h><b|h>" after the ef tag
+#                       XDC_CODEC_LINK [] <h>:<mode>:<pattern> (needs XDC_CODEC=B:* and XDC_CODEC_EF=1, not with
+#                       XDC_CODEC_CLOCK; analysis/2026-12-25-adaptive-link-codec): link impairments on the two
+#                       clocks' burst path. h = head as for the clock; mode acc (what was not delivered is sent
+#                       later) or drop (discarded); pattern per:<k> (bulk every k-th coded step; acc = clock
+#                       <k>:<h>:burst), rand:<p> (a step's bulk lost with probability p), out:<P>:<L> (no bulk in
+#                       the last L of every P coded steps), pkt:<p> (packets of 32768 coefficients lost with
+#                       probability p per datacenter); "+h" after rand / out / pkt: the head is hit too (rand /
+#                       out: nothing arrives in a lost step). Run name tag "-lk<h><a|d><pattern>" after the ef
+#                       tag, e.g. 5:acc:out:50:5+h -> -lk5aout50x5h. Brief L2 (2026-12-25): lag:<d> (head on time,
+#                       the whole bulk of a step applied d coded steps later; sender as per:1 = plain B+EF) and
+#                       lag:<d>+pkt:<p>[+h] (packet loss as pkt, the delivered bulk d steps late); tags -lk5alag1,
+#                       -lk5alag1pkt0.1. Brief L4: per:<k>+lag:<d> (per:k's sender, the bulk of a send step applied
+#                       d coded steps later, head-only steps in between); tag -lk5aper2lag1. Brief L6: alllag:<d> (the
+#                       whole message applied d coded steps late; nothing for the coded matrices on steps 1..d, Muon
+#                       steps on momentum) and headlag:<d> (the head d steps late, the bulk on time); tags -lk5aalllag1,
+#                       -lk5aheadlag1. Brief L7: own:<d> / own:inf (one weight set, instance 0's view: the step takes
+#                       its own uncoded gradient now and the other's decoded message d steps late, or never; full
+#                       Muon step; no gap head / catch-up); tags -lk5aown2, -lk5aowninf. Brief L8: own2:<d> (two
+#                       weight sets: each instance keeps its own Muon weights and momenta of the coded matrices and
+#                       steps on x_n - x_(n-d) + g_hat_(n-d), x = its own uncoded gradient, g_hat = the decoded mean
+#                       of per:1; the codec's state from a shared proxy; CSV xdc_w_r<rank>.csv with wdist / wmove;
+#                       no gap head / catch-up / dark hold; needs checkpoint.save=null in EXTRA); tag -lk5aown2d2.
+#                       Brief L9 (2026-12-26): ownhead:<d> (one weight set, instance 0's view: the step takes the head
+#                       piece H_n(a_n) of its own uncoded gradient now (coefficients in rank bins 0..h% of the codec's
+#                       basis) and the decoded mean d steps late for everything else and in place of that head:
+#                       H_n(a_n) - H_(n-d)(a_(n-d)) + g_hat_(n-d)); tag -lk5aownhead1. ownhead2:<d> (the same with two
+#                       weight sets, as own2: xdc_w CSV, XDC_CODEC_LINK_AVG, checkpoint.save=null); tag -lk5aownhead2d1.
+#                       Both: CSV xdc_h_r<rank>.csv (do the two datacenters' own heads agree?); no gap head / catch-up
+#                       / dark hold. Brief L10: ownhead:<d1>+tail:<t>:<d2> and ownhead2:<d1>+tail:<t>:<d2> (t 2, 5,
+#                       10, 25 or 50 with t > h, d2 > d1): the decoded mean's tail (rank bins below t% of the codec's
+#                       basis) arrives d2 steps late, the band between h% and t% d1 steps late; tags
+#                       -lk5aownhead1tail25d2, -lk5aownhead2d1tail25d2
+#                       XDC_CODEC_LINK_DARK [step] hold (with XDC_CODEC_LINK rand / out and +h): in a step in which
+#                       nothing arrives no optimizer step at all (no Muon / Adam step, no state update; the
+#                       learning-rate schedule counts the step); step = step on momentum alone. Run name tag
+#                       "-hold" after the -lk tag
+#                       XDC_CODEC_LINK_GAP [full] head (brief L3; with XDC_CODEC_LINK per:k (k >= 2), rand / out without
+#                       +h, or lag): in a coded step without bulk the Muon update of every coded matrix is restricted
+#                       to the head directions of the codec's basis (P_U O P_V); momentum and weight decay unchanged.
+#                       Run name tag "-gaphead" after the -lk tag
+#                       XDC_CODEC_LINK_CATCHUP [] (brief L5; needs XDC_CODEC_LINK, since brief L6 not gap head): on a
+#                       step with an applied bulk the Muon update of the coded matrices is H + c (O - H), H = its head
+#                       part; c = a number > 0 (below 1 since brief L6), auto (coded steps since the previous bulk step,
+#                       1 for the first) or auto:<max>. Run name tag "-cu<c>" after -gaphead (auto:4 -> -cuauto4)
+#                       XDC_CODEC_LINK_HEXTRAP [0] kappa_h (brief L13; with XDC_CODEC_LINK headlag:<d> or headlag:<dh>+lag:<db>,
+#                       not with gap head / catch-up): the late head is applied as H_(n-dh) + kappa_h (H_(n-dh) -
+#                       H_(n-dh-2)) (two steps apart: keeps the phase of a period-2 signal); 0 = off. Tag "-hx<kappa_h>"
+#                       after the -lk tag (before -ex). Brief L13 also: XDC_CODEC_LINK pattern headlag:<dh>+lag:<db> (head of
+#                       the decoded mean dh, bulk db coded steps late, one weight set; dh = db without extrapolation =
+#                       alllag:<d>); tag -lk5aheadlag2lag1; XDC_CODEC_LINK_EXTRAP applies to its bulk
+#                       XDC_CODEC_LINK_MEXTRAP [0] kappa_m (brief L14; the same patterns as XDC_CODEC_LINK_EXTRAP, not together
+#                       with it, not with gap head / catch-up): the late piece applied as P + kappa_m (S_n - S_(n-1)), S the
+#                       EMA (Muon's mu) of the raw late pieces; 0 = off. Tag "-mx<kappa_m>". Brief L14 also:
+#                       XDC_CODEC_LINK_EXTRAP=<kappa>:2 = the raw difference over two steps (tag "-ex<kappa>g2")
+#                       XDC_CODEC_LINK_EXTRAP [0] kappa (brief L12; with XDC_CODEC_LINK lag:<d> or ownhead[2]:<d1>+tail:<t>:<d2>,
+#                       not with gap head / catch-up): the late bulk (lag) / the late tail (+tail) is applied as
+#                       x_(n-d) + kappa (x_(n-d) - x_(n-d-1)); 0 = off. Run name tag "-ex<kappa>" after the -lk tag
+#                       XDC_CODEC_LINK_AVG [0] R (brief L8; with XDC_CODEC_LINK own2:<d> or ownhead2:<d>): after every R-th coded
+#                       step the two instances' coded Muon weights are replaced by their mean (momenta not); 0 =
+#                       never. Run name tag "-avg<R>" after the -lk tag
+#   XDC_ADAM []         muon-zero1 with GLOBAL_DP=2 only (patch set xdc-codec, module xdc_adam; 2026-12-25,
+#                       analysis/2026-12-25-adaptive-link-codec, brief A1): emulate a compressed exchange of the
+#                       Adam-trained part (embedding / output matrix; tensors under 65,536 values stay exact, 16 bits
+#                       per value) between the two datacenters, alone or together with XDC_CODEC. Schemes (per row =
+#                       per token): Q:<b>[:max|g128|g128h|sig] = stochastic uniform quantization to b bits (QSGD),
+#                       scale per-row max (default) / max per group of 128 values (SDP4Bit; g128h after a 32 x 32
+#                       Hadamard rotation) / clipped at 3 (b <= 3) or 6 x the per-row rms; QS:<b> = statistical
+#                       quantization (MuLoCo: 2^b bins over mean +- 6 sigma per row, decoded to the bin's mean);
+#                       E:<alpha> = dithered uniform, step alpha x per-row rms, entropy coded; S = scaled sign per
+#                       row; K:<frac> = top-k with natural compression; KR:<frac> = the frac rows of largest norm
+#                       in bf16; V:<alpha> = dithered uniform with the step alpha x sqrt(v_hat) per coordinate
+#                       (Adam's second moment, shared state). XDC_ADAM_EF [0] 1 = error feedback. The first step
+#                       after a start is exchanged exactly. Diagnostics (bits, errors against a shadow Adam state,
+#                       adam_mismatch) to <run>/logs/xdc_codec/xdc_adam_r<rank>.csv and one line per step in the
+#                       job log; XDC_ADAM_DIAG_EVERY [5]. Run name tag "-xa<scheme>[ef]" (Q:4:g128 -> -xaQ4g128).
+#                       XDC_ADAM_BENCH [0] 1 (without XDC_ADAM): nothing is coded (training bitwise unchanged);
+#                       every XDC_ADAM_DIAG_EVERY-th step the candidates are evaluated one-step on the real
+#                       gradients and Adam state (xdc_adam_bench_r<rank>.csv, xdc_adam_stats_r<rank>.csv); tag
+#                       "-xabench". Brief L11 (2026-12-26): XDC_ADAM=X = no coding (the exact bf16 exchange through
+#                       the same code path; tag -xaX). XDC_ADAM_LINK [] (needs XDC_ADAM): lag:<d> = the Adam part's
+#                       decoded mean applied d coded steps late (nothing before), own:<d> / own:inf = instance 0's own
+#                       gradient now and the other's message d steps late (never corrected); tag "-xl<link>" after
+#                       the -xa tag (own:2 -> -xlown2)
 #   SAVE_STEPS []       comma-separated iterations: checkpoint exactly there and nowhere else (pretrain.py
 #                       --save-steps; overrides SAVE_INTERVAL at run time). Add EXTRA checkpoint.most_recent_k=-1
 #                       or the recipe's most_recent_k (3) deletes the older ones
@@ -403,6 +486,103 @@ if [ -n "$XDC_CODEC_CLOCK" ]; then
     { [[ $XDC_CODEC == B:* ]] && [ "$XDC_CODEC_EF" = 1 ]; } \
         || { echo "XDC_CODEC_CLOCK needs XDC_CODEC=B:<alpha> and XDC_CODEC_EF=1"; exit 1; }
 fi
+XDC_CODEC_LINK=${XDC_CODEC_LINK:-}
+if [ -n "$XDC_CODEC_LINK" ]; then
+    [[ $XDC_CODEC_LINK =~ ^(1|2|5|10|25|50):(acc|drop):(per:[1-9][0-9]*|(rand|pkt):0*\.?[0-9]+(\+h)?|out:[1-9][0-9]*:[0-9]+(\+h)?|lag:[1-9][0-9]*|lag:[1-9][0-9]*\+pkt:0*\.?[0-9]+(\+h)?|per:[1-9][0-9]*\+lag:[1-9][0-9]*|(all|head)lag:[1-9][0-9]*|headlag:[1-9][0-9]*\+lag:[1-9][0-9]*|own:([1-9][0-9]*|inf)|own2:[1-9][0-9]*|ownhead2?:[1-9][0-9]*(\+tail:(2|5|10|25|50):[1-9][0-9]*)?)$ ]] \
+        || { echo "XDC_CODEC_LINK must be <h>:<acc|drop>:<per:k|rand:p|out:P:L|pkt:p|lag:d|lag:d+pkt:p|per:k+lag:d|alllag:d|headlag:d|headlag:dh+lag:db|own:d|own:inf|own2:d|ownhead:d|ownhead2:d|ownhead[2]:d+tail:t:d2>[+h] (h 1, 2, 5, 10, 25 or 50; +h after rand / out / pkt only), got '$XDC_CODEC_LINK'"; exit 1; }
+    IFS=: read -r XDC_LH XDC_LM XDC_LP XDC_LA XDC_LB <<< "${XDC_CODEC_LINK%+h}"
+    XDC_LPAT=${XDC_CODEC_LINK#*:*:}; XDC_LPAT=${XDC_LPAT%+h}   # the pattern, e.g. out:50:5, lag:1+pkt:0.1
+    if [[ $XDC_LPAT == *+tail:* ]]; then   # brief L10: ownhead[2]:d1+tail:t:d2 needs t > h and d2 > d1
+        XDC_LT=${XDC_LPAT#*+tail:}; XDC_LD1=${XDC_LPAT%%+tail:*}; XDC_LD1=${XDC_LD1#*:}
+        (( ${XDC_LT%%:*} > XDC_LH && ${XDC_LT#*:} > XDC_LD1 )) \
+            || { echo "XDC_CODEC_LINK +tail:t:d2 needs t > h and d2 > d1, got '$XDC_CODEC_LINK'"; exit 1; }
+    fi
+    if [ "$XDC_LP" = out ]; then
+        (( XDC_LB < XDC_LA )) || { echo "XDC_CODEC_LINK out:P:L needs L < P, got '$XDC_CODEC_LINK'"; exit 1; }
+    elif [ "$XDC_LP" = rand ] || [ "$XDC_LP" = pkt ] || [[ $XDC_LPAT == *+pkt:* ]]; then
+        XDC_LPP=${XDC_LPAT##*:}
+        awk -v p="$XDC_LPP" 'BEGIN { exit !(p + 0 >= 0 && p + 0 < 1) }' || { echo "XDC_CODEC_LINK: p needs 0 <= p < 1, got '$XDC_CODEC_LINK'"; exit 1; }
+    fi
+    { [[ $XDC_CODEC == B:* ]] && [ "$XDC_CODEC_EF" = 1 ] && [ -z "$XDC_CODEC_CLOCK" ] && [ "$XDC_CODEC_LEAN$XDC_CODEC_RC_EVERY" = 00 ]; } \
+        || { echo "XDC_CODEC_LINK needs XDC_CODEC=B:<alpha> and XDC_CODEC_EF=1, and takes no XDC_CODEC_CLOCK, XDC_CODEC_LEAN or XDC_CODEC_RC_EVERY"; exit 1; }
+fi
+XDC_CODEC_LINK_DARK=${XDC_CODEC_LINK_DARK:-}
+if [ -n "$XDC_CODEC_LINK_DARK" ]; then
+    [[ $XDC_CODEC_LINK_DARK =~ ^(step|hold)$ ]] || { echo "XDC_CODEC_LINK_DARK must be step or hold, got '$XDC_CODEC_LINK_DARK'"; exit 1; }
+    [ -n "$XDC_CODEC_LINK" ] || { echo "XDC_CODEC_LINK_DARK needs XDC_CODEC_LINK"; exit 1; }
+    [ "$XDC_CODEC_LINK_DARK" = step ] || [[ $XDC_CODEC_LINK =~ :(rand|out):.*\+h$ ]] \
+        || { echo "XDC_CODEC_LINK_DARK=hold needs a link with lost steps (rand or out with +h), got '$XDC_CODEC_LINK'"; exit 1; }
+fi
+XDC_CODEC_LINK_GAP=${XDC_CODEC_LINK_GAP:-}
+if [ -n "$XDC_CODEC_LINK_GAP" ]; then
+    [[ $XDC_CODEC_LINK_GAP =~ ^(full|head)$ ]] || { echo "XDC_CODEC_LINK_GAP must be full or head, got '$XDC_CODEC_LINK_GAP'"; exit 1; }
+    [ -n "$XDC_CODEC_LINK" ] || { echo "XDC_CODEC_LINK_GAP needs XDC_CODEC_LINK"; exit 1; }
+    if [ "$XDC_CODEC_LINK_GAP" = head ]; then
+        { [[ $XDC_CODEC_LINK != *+h ]] && [[ ! $XDC_CODEC_LINK =~ :(per:1|pkt:[^:]*|headlag:[0-9]+|headlag:[0-9]+\+lag:[0-9]+|own:[0-9a-z]+|own2:[0-9]+|ownhead2?:[0-9]+(\+tail:[0-9]+:[0-9]+)?)$ ]]; } \
+            || { echo "XDC_CODEC_LINK_GAP=head needs a link with steps without bulk (per:k with k >= 2, rand or out without +h, lag:d), got '$XDC_CODEC_LINK'"; exit 1; }
+    fi
+fi
+XDC_CODEC_LINK_CATCHUP=${XDC_CODEC_LINK_CATCHUP:-}
+if [ -n "$XDC_CODEC_LINK_CATCHUP" ]; then
+    [ -n "$XDC_CODEC_LINK" ] || { echo "XDC_CODEC_LINK_CATCHUP needs XDC_CODEC_LINK"; exit 1; }
+    [[ $XDC_CODEC_LINK != *:own:* && $XDC_CODEC_LINK != *:own2:* && ! $XDC_CODEC_LINK =~ :ownhead2?: ]] || { echo "XDC_CODEC_LINK_CATCHUP does not apply to own:<d>, own2:<d>, ownhead:<d> or ownhead2:<d> (full Muon step every step)"; exit 1; }
+    [[ ! $XDC_CODEC_LINK =~ :headlag:[0-9]+\+lag:[0-9]+$ ]] || { echo "XDC_CODEC_LINK_CATCHUP does not go with headlag:<dh>+lag:<db>"; exit 1; }
+    [[ $XDC_CODEC_LINK_CATCHUP =~ ^(auto|auto:[0-9]*\.?[0-9]+|[0-9]*\.?[0-9]+)$ ]] \
+        || { echo "XDC_CODEC_LINK_CATCHUP must be a number > 0, auto or auto:<max>, got '$XDC_CODEC_LINK_CATCHUP'"; exit 1; }
+    if [[ $XDC_CODEC_LINK_CATCHUP == auto:* ]]; then
+        awk -v c="${XDC_CODEC_LINK_CATCHUP#auto:}" 'BEGIN { exit !(c + 0 >= 1) }' \
+            || { echo "XDC_CODEC_LINK_CATCHUP: the cap of auto must be >= 1, got '$XDC_CODEC_LINK_CATCHUP'"; exit 1; }
+    elif [ "$XDC_CODEC_LINK_CATCHUP" != auto ]; then
+        awk -v c="$XDC_CODEC_LINK_CATCHUP" 'BEGIN { exit !(c + 0 > 0) }' \
+            || { echo "XDC_CODEC_LINK_CATCHUP: the factor must be > 0, got '$XDC_CODEC_LINK_CATCHUP'"; exit 1; }
+    fi
+fi
+XDC_CODEC_LINK_AVG=${XDC_CODEC_LINK_AVG:-0}
+[[ $XDC_CODEC_LINK_AVG =~ ^[0-9]+$ ]] || { echo "XDC_CODEC_LINK_AVG must be an integer >= 0, got '$XDC_CODEC_LINK_AVG'"; exit 1; }
+XDC_CODEC_LINK_AVG=$((10#$XDC_CODEC_LINK_AVG))
+(( XDC_CODEC_LINK_AVG == 0 )) || [[ $XDC_CODEC_LINK == *:own2:* || $XDC_CODEC_LINK == *:ownhead2:* ]] \
+    || { echo "XDC_CODEC_LINK_AVG needs XDC_CODEC_LINK own2:<d> or ownhead2:<d> (two weight sets), got '$XDC_CODEC_LINK'"; exit 1; }
+XDC_CODEC_LINK_EXTRAP=${XDC_CODEC_LINK_EXTRAP:-}   # brief L12
+XDC_CODEC_LINK_EXTRAP_GAP=1   # brief L14: <kappa>:2 = the raw difference over two steps
+if [ -n "$XDC_CODEC_LINK_EXTRAP" ]; then
+    [[ $XDC_CODEC_LINK_EXTRAP =~ ^[0-9]*\.?[0-9]+(:2)?$ ]] || { echo "XDC_CODEC_LINK_EXTRAP must be a number >= 0, optionally with :2, got '$XDC_CODEC_LINK_EXTRAP'"; exit 1; }
+    if [[ $XDC_CODEC_LINK_EXTRAP == *:2 ]]; then XDC_CODEC_LINK_EXTRAP_GAP=2; XDC_CODEC_LINK_EXTRAP=${XDC_CODEC_LINK_EXTRAP%:2}; fi
+    if awk -v k="$XDC_CODEC_LINK_EXTRAP" 'BEGIN { exit !(k + 0 == 0) }'; then
+        XDC_CODEC_LINK_EXTRAP=; XDC_CODEC_LINK_EXTRAP_GAP=1   # 0 = off (no tag, no argument)
+    else
+        [[ ${XDC_CODEC_LINK:-} =~ :lag:[1-9][0-9]*$ || ${XDC_CODEC_LINK:-} =~ :ownhead2?:[1-9][0-9]*\+tail:[0-9]+:[0-9]+$ \
+           || ${XDC_CODEC_LINK:-} =~ :headlag:[1-9][0-9]*\+lag:[1-9][0-9]*$ ]] \
+            || { echo "XDC_CODEC_LINK_EXTRAP needs XDC_CODEC_LINK lag:<d>, headlag:<dh>+lag:<db> or ownhead[2]:<d1>+tail:<t>:<d2>, got '${XDC_CODEC_LINK:-}'"; exit 1; }
+        [ "${XDC_CODEC_LINK_GAP:-}" != head ] && [ -z "${XDC_CODEC_LINK_CATCHUP:-}" ] \
+            || { echo "XDC_CODEC_LINK_EXTRAP does not go with XDC_CODEC_LINK_GAP=head or XDC_CODEC_LINK_CATCHUP"; exit 1; }
+    fi
+fi
+XDC_CODEC_LINK_MEXTRAP=${XDC_CODEC_LINK_MEXTRAP:-}   # brief L14
+if [ -n "$XDC_CODEC_LINK_MEXTRAP" ]; then
+    [[ $XDC_CODEC_LINK_MEXTRAP =~ ^[0-9]*\.?[0-9]+$ ]] || { echo "XDC_CODEC_LINK_MEXTRAP must be a number >= 0, got '$XDC_CODEC_LINK_MEXTRAP'"; exit 1; }
+    if awk -v k="$XDC_CODEC_LINK_MEXTRAP" 'BEGIN { exit !(k + 0 == 0) }'; then
+        XDC_CODEC_LINK_MEXTRAP=   # 0 = off (no tag, no argument)
+    else
+        [[ ${XDC_CODEC_LINK:-} =~ :lag:[1-9][0-9]*$ || ${XDC_CODEC_LINK:-} =~ :ownhead2?:[1-9][0-9]*\+tail:[0-9]+:[0-9]+$ \
+           || ${XDC_CODEC_LINK:-} =~ :headlag:[1-9][0-9]*\+lag:[1-9][0-9]*$ ]] \
+            || { echo "XDC_CODEC_LINK_MEXTRAP needs XDC_CODEC_LINK lag:<d>, headlag:<dh>+lag:<db> or ownhead[2]:<d1>+tail:<t>:<d2>, got '${XDC_CODEC_LINK:-}'"; exit 1; }
+        [ -z "$XDC_CODEC_LINK_EXTRAP" ] || { echo "XDC_CODEC_LINK_MEXTRAP and XDC_CODEC_LINK_EXTRAP do not go together"; exit 1; }
+        [ "${XDC_CODEC_LINK_GAP:-}" != head ] && [ -z "${XDC_CODEC_LINK_CATCHUP:-}" ] \
+            || { echo "XDC_CODEC_LINK_MEXTRAP does not go with XDC_CODEC_LINK_GAP=head or XDC_CODEC_LINK_CATCHUP"; exit 1; }
+    fi
+fi
+XDC_CODEC_LINK_HEXTRAP=${XDC_CODEC_LINK_HEXTRAP:-}   # brief L13
+if [ -n "$XDC_CODEC_LINK_HEXTRAP" ]; then
+    [[ $XDC_CODEC_LINK_HEXTRAP =~ ^[0-9]*\.?[0-9]+$ ]] || { echo "XDC_CODEC_LINK_HEXTRAP must be a number >= 0, got '$XDC_CODEC_LINK_HEXTRAP'"; exit 1; }
+    if awk -v k="$XDC_CODEC_LINK_HEXTRAP" 'BEGIN { exit !(k + 0 == 0) }'; then
+        XDC_CODEC_LINK_HEXTRAP=   # 0 = off (no tag, no argument)
+    else
+        [[ ${XDC_CODEC_LINK:-} =~ :headlag:[1-9][0-9]*(\+lag:[1-9][0-9]*)?$ ]] \
+            || { echo "XDC_CODEC_LINK_HEXTRAP needs XDC_CODEC_LINK headlag:<d> or headlag:<dh>+lag:<db>, got '${XDC_CODEC_LINK:-}'"; exit 1; }
+        [ "${XDC_CODEC_LINK_GAP:-}" != head ] && [ -z "${XDC_CODEC_LINK_CATCHUP:-}" ] \
+            || { echo "XDC_CODEC_LINK_HEXTRAP does not go with XDC_CODEC_LINK_GAP=head or XDC_CODEC_LINK_CATCHUP"; exit 1; }
+    fi
+fi
 if [ -n "$XDC_CODEC" ]; then
     [[ $XDC_CODEC =~ ^[BE]:[0-9]*\.?[0-9]+$ || $XDC_CODEC =~ ^N:[TUMLW]:[0-9]*\.?[0-9]+$ || $XDC_CODEC = S || $XDC_CODEC =~ ^[KR]:[0-9]*\.?[0-9]+$ ]] \
         || { echo "XDC_CODEC must be B:<alpha>, E:<alpha>, N:<group>:<lambda> (group T, U, M, L or W), S, K:<frac> or R:<frac>, got '$XDC_CODEC'"; exit 1; }
@@ -415,6 +595,30 @@ if [ -n "$XDC_CODEC" ]; then
     [[ $XDC_CODEC_DIAG_EVERY =~ ^[1-9][0-9]*$ && $XDC_CODEC_GAIN_EVERY =~ ^[1-9][0-9]*$ ]] \
         || { echo "XDC_CODEC_DIAG_EVERY and XDC_CODEC_GAIN_EVERY must be integers >= 1"; exit 1; }
     IMPLIED_SETS="$IMPLIED_SETS xdc-codec"
+fi
+XDC_ADAM=${XDC_ADAM:-}; XDC_ADAM_EF=${XDC_ADAM_EF:-0}; XDC_ADAM_BENCH=${XDC_ADAM_BENCH:-0}; XDC_ADAM_DIAG_EVERY=${XDC_ADAM_DIAG_EVERY:-5}
+[[ $XDC_ADAM_EF =~ ^[01]$ && $XDC_ADAM_BENCH =~ ^[01]$ ]] || { echo "XDC_ADAM_EF and XDC_ADAM_BENCH must be 0 or 1"; exit 1; }
+[ "$XDC_ADAM_EF" = 0 ] || [ -n "$XDC_ADAM" ] || { echo "XDC_ADAM_EF=1 needs XDC_ADAM"; exit 1; }
+XDC_ADAM_LINK=${XDC_ADAM_LINK:-}   # brief L11
+if [ -n "$XDC_ADAM_LINK" ]; then
+    [[ $XDC_ADAM_LINK =~ ^(lag:[1-9][0-9]*|own:([1-9][0-9]*|inf))$ ]] || { echo "XDC_ADAM_LINK must be lag:<d>, own:<d> or own:inf (d >= 1), got '$XDC_ADAM_LINK'"; exit 1; }
+    [ -n "$XDC_ADAM" ] || { echo "XDC_ADAM_LINK needs XDC_ADAM (X for the exact exchange)"; exit 1; }
+fi
+if [ -n "$XDC_ADAM" ] || [ "$XDC_ADAM_BENCH" = 1 ]; then
+    [ -z "$XDC_ADAM" ] || [ "$XDC_ADAM_BENCH" = 0 ] || { echo "XDC_ADAM_BENCH=1 codes nothing: use it without XDC_ADAM"; exit 1; }
+    if [ -n "$XDC_ADAM" ]; then
+        [[ $XDC_ADAM =~ ^Q:[2-8](:(max|g128|g128h|sig))?$ || $XDC_ADAM =~ ^QS:[1-8]$ || $XDC_ADAM =~ ^(E|V|K|KR):[0-9]*\.?[0-9]+$ || $XDC_ADAM =~ ^(S|X)$ ]] \
+            || { echo "XDC_ADAM must be Q:<b>[:max|g128|g128h|sig], QS:<b>, E:<alpha>, S, K:<frac>, KR:<frac>, V:<alpha> or X, got '$XDC_ADAM'"; exit 1; }
+        if [[ $XDC_ADAM =~ ^(K|KR): ]]; then
+            awk -v f="${XDC_ADAM#*:}" 'BEGIN { exit !(f + 0 > 0 && f + 0 <= 1) }' || { echo "XDC_ADAM=$XDC_ADAM: the fraction must be in (0, 1]"; exit 1; }
+        elif [[ $XDC_ADAM =~ ^[EV]: ]]; then
+            awk -v f="${XDC_ADAM#*:}" 'BEGIN { exit !(f + 0 > 0) }' || { echo "XDC_ADAM=$XDC_ADAM: alpha must be > 0"; exit 1; }
+        fi
+    fi
+    { [ "$OPTIMIZER" = muon-zero1 ] && (( GLOBAL_DP == 2 )); } || { echo "XDC_ADAM / XDC_ADAM_BENCH need OPTIMIZER=muon-zero1 and GLOBAL_DP=2"; exit 1; }
+    [ "$GRADSTAT" = 0 ] || { echo "XDC_ADAM and GRADSTAT patch the same lines (patch sets xdc-codec, xdc-gradstat): use one"; exit 1; }
+    [[ $XDC_ADAM_DIAG_EVERY =~ ^[1-9][0-9]*$ ]] || { echo "XDC_ADAM_DIAG_EVERY must be an integer >= 1"; exit 1; }
+    [[ " $IMPLIED_SETS " == *" xdc-codec "* ]] || IMPLIED_SETS="$IMPLIED_SETS xdc-codec"
 fi
 DION_SCALE=${DION_SCALE:-1}
 for set in $IMPLIED_SETS; do
@@ -728,6 +932,10 @@ case $CKPT in
 esac
 # shellcheck disable=SC2206
 [ -n "${EXTRA:-}" ] && OVERRIDES+=($EXTRA)
+if [[ ${XDC_CODEC_LINK:-} == *:own2:* || ${XDC_CODEC_LINK:-} == *:ownhead2:* ]]; then   # brief L8 / L9: the two weight sets differ, saving is refused (as in train/pretrain.py)
+    XDC_SAVE=; for o in "${OVERRIDES[@]}"; do [[ $o == checkpoint.save=* ]] && XDC_SAVE=${o#checkpoint.save=}; done
+    [ "$XDC_SAVE" = null ] || { echo "XDC_CODEC_LINK own2:<d> / ownhead2:<d> (two weight sets) refuses saving: needs checkpoint.save=null (EXTRA), got '${XDC_SAVE}'"; exit 1; }
+fi
 
 ################ Names and paths ################
 TAG="${MTAG}-${NODES}n"
@@ -766,6 +974,29 @@ if [ -n "$XDC_CODEC" ]; then OPT_TAG+="-xdc${XDC_CODEC//:/}"; [ "$XDC_CODEC_EF" 
 if [ -n "$XDC_CODEC_CLOCK" ]; then   # -ck<k>h<h><b|h>
     IFS=: read -r XDC_CK XDC_CH XDC_CM <<< "$XDC_CODEC_CLOCK"; OPT_TAG+="-ck${XDC_CK}h${XDC_CH}${XDC_CM:0:1}"
 fi
+if [ -n "$XDC_CODEC_LINK" ]; then   # -lk<h><a|d><pattern><params>[h]: 5:acc:out:50:5+h -> -lk5aout50x5h
+    XDC_LTAIL=; XDC_LPAT0=$XDC_LPAT   # brief L10: +tail:t:d2 -> tail<t>d<d2> after the mode's own tag
+    if [[ $XDC_LPAT == *+tail:* ]]; then XDC_LT=${XDC_LPAT#*+tail:}; XDC_LTAIL=tail${XDC_LT%%:*}d${XDC_LT#*:}; XDC_LPAT=${XDC_LPAT%%+tail:*}; fi
+    case $XDC_LPAT in
+        out:*) XDC_LTAG=out${XDC_LPAT#out:}; XDC_LTAG=${XDC_LTAG/:/x} ;;   # out:50:5 -> out50x5
+        own2:*) XDC_LTAG=own2d${XDC_LPAT#own2:} ;;   # own2:2 -> own2d2 (own22 would read as own:22)
+        ownhead2:*) XDC_LTAG=ownhead2d${XDC_LPAT#ownhead2:} ;;   # brief L9: ownhead2:1 -> ownhead2d1 (ownhead:1 -> ownhead1 below)
+        *) XDC_LTAG=${XDC_LPAT//+pkt:/pkt}; XDC_LTAG=${XDC_LTAG//+lag:/lag}; XDC_LTAG=${XDC_LTAG//:/} ;;   # pkt:0.1 -> pkt0.1, lag:1+pkt:0.1 -> lag1pkt0.1, per:2+lag:1 -> per2lag1
+    esac
+    XDC_LTAG+=$XDC_LTAIL; XDC_LPAT=$XDC_LPAT0
+    OPT_TAG+="-lk${XDC_LH}${XDC_LM:0:1}${XDC_LTAG}"; [[ $XDC_CODEC_LINK == *+h ]] && OPT_TAG+=h
+    [ "$XDC_CODEC_LINK_DARK" = hold ] && OPT_TAG+="-hold"
+    [ "$XDC_CODEC_LINK_GAP" = head ] && OPT_TAG+="-gaphead"
+    [ -n "$XDC_CODEC_LINK_CATCHUP" ] && OPT_TAG+="-cu${XDC_CODEC_LINK_CATCHUP//:/}"
+    (( XDC_CODEC_LINK_AVG > 0 )) && OPT_TAG+="-avg${XDC_CODEC_LINK_AVG}"
+    [ -n "$XDC_CODEC_LINK_HEXTRAP" ] && OPT_TAG+="-hx${XDC_CODEC_LINK_HEXTRAP}"   # brief L13: kappa_h 1 -> -hx1
+    [ -n "$XDC_CODEC_LINK_EXTRAP" ] && OPT_TAG+="-ex${XDC_CODEC_LINK_EXTRAP}"   # brief L12: kappa 0.5 -> -ex0.5
+    (( XDC_CODEC_LINK_EXTRAP_GAP == 2 )) && OPT_TAG+="g2"   # brief L14: 0.5:2 -> -ex0.5g2
+    [ -n "$XDC_CODEC_LINK_MEXTRAP" ] && OPT_TAG+="-mx${XDC_CODEC_LINK_MEXTRAP}"   # brief L14: kappa_m 1 -> -mx1
+fi
+if [ -n "$XDC_ADAM" ]; then OPT_TAG+="-xa${XDC_ADAM//:/}"; [ "$XDC_ADAM_EF" = 1 ] && OPT_TAG+="ef"; fi   # Q:4:g128 -> -xaQ4g128
+if [ -n "$XDC_ADAM_LINK" ]; then OPT_TAG+="-xl${XDC_ADAM_LINK//:/}"; fi   # brief L11: own:2 -> -xlown2
+if [ "$XDC_ADAM_BENCH" = 1 ]; then OPT_TAG+="-xabench"; fi
 PTAG=""   # optional patch sets in the run name, except those the OPTIMIZER implies
 for set in ${PATCHES//,/ }; do
     [[ " $IMPLIED_SETS " == *" $set "* ]] && continue
@@ -843,6 +1074,68 @@ if [ -n "${SRC_SNAPSHOT:-}" ]; then   # reuse an older snapshot (and its job bod
         grep -qs bin_entropies "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
             || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_BINS_EVERY / RC_EVERY / LEAN (xdc-codec of 2026-12-24, B3, or later)"; exit 1; }
     fi
+    if [ -n "$XDC_CODEC_LINK" ]; then
+        grep -qs parse_link "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_LINK (xdc-codec of 2026-12-25, brief L1, or later)"; exit 1; }
+    fi
+    if [[ $XDC_CODEC_LINK == *+lag:* ]]; then
+        grep -qs "Slow-link mode" "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_LINK per:k+lag:d (xdc-codec of 2026-12-25, brief L4, or later)"; exit 1; }
+    fi
+    if [[ $XDC_CODEC_LINK == *:lag:* ]]; then
+        grep -qs lag_bulk "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_LINK lag:<d> (xdc-codec of 2026-12-25, brief L2, or later)"; exit 1; }
+    fi
+    if [ -n "$XDC_CODEC_LINK_DARK" ]; then
+        grep -qs "def hold_step" "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_LINK_DARK (xdc-codec of 2026-12-25, brief L2, or later)"; exit 1; }
+    fi
+    if [ -n "$XDC_CODEC_LINK_GAP" ]; then
+        grep -qs "def gap_now" "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_LINK_GAP (xdc-codec of 2026-12-25, brief L3, or later)"; exit 1; }
+    fi
+    if [ -n "$XDC_CODEC_LINK_CATCHUP" ]; then
+        grep -qs "def catchup_now" "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_LINK_CATCHUP (xdc-codec of 2026-12-25, brief L5, or later)"; exit 1; }
+    fi
+    if [[ $XDC_CODEC_LINK == *:own:* ]]; then
+        grep -qs "Own gradient now, the other datacenter's part late" "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_LINK own:<d> (xdc-codec of 2026-12-25, brief L7, or later)"; exit 1; }
+    fi
+    if [[ $XDC_CODEC_LINK == *:own2:* ]]; then
+        grep -qs "Two weight sets (2026-12-25, brief L8)" "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+            && grep -qs -- "--xdc-codec-link-avg" "$SRC"/train/pretrain.py \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_LINK own2:<d> / XDC_CODEC_LINK_AVG (xdc-codec of 2026-12-25, brief L8, or later)"; exit 1; }
+    fi
+    if [ -n "$XDC_CODEC_LINK_MEXTRAP" ] || (( XDC_CODEC_LINK_EXTRAP_GAP == 2 )); then
+        { grep -qs "Momentum-slope extrapolation (2026-12-26, brief L14" "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+          && grep -qs -e --xdc-codec-link-mextrap "$SRC/train/pretrain.py"; } \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_LINK_MEXTRAP / XDC_CODEC_LINK_EXTRAP=<kappa>:2 (xdc-codec of 2026-12-26, brief L14, or later)"; exit 1; }
+    fi
+    if [ -n "$XDC_CODEC_LINK_HEXTRAP" ] || [[ $XDC_CODEC_LINK =~ :headlag:[0-9]+\+lag: ]]; then
+        { grep -qs "Head and bulk late by different amounts (2026-12-26, brief L13" "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+          && grep -qs -e --xdc-codec-link-hextrap "$SRC/train/pretrain.py"; } \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_LINK headlag:<dh>+lag:<db> / XDC_CODEC_LINK_HEXTRAP (xdc-codec of 2026-12-26, brief L13, or later)"; exit 1; }
+    fi
+    if [ -n "$XDC_CODEC_LINK_EXTRAP" ]; then
+        { grep -qs "Extrapolated late piece (2026-12-26, brief L12" "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+          && grep -qs -e --xdc-codec-link-extrap "$SRC/train/pretrain.py"; } \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_LINK_EXTRAP (xdc-codec of 2026-12-26, brief L12, or later)"; exit 1; }
+    fi
+    if [[ $XDC_CODEC_LINK == *+tail:* ]]; then
+        grep -qs "Later tail by rank (2026-12-26, brief L10" "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_LINK ownhead[2]:d1+tail:t:d2 (xdc-codec of 2026-12-26, brief L10, or later)"; exit 1; }
+    fi
+    if [[ $XDC_CODEC_LINK =~ :ownhead2?: ]]; then
+        grep -qs "Own head now, the mean for the rest late (2026-12-26, brief L9" "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+            && grep -qs ":ownhead2:" "$SRC"/train/pretrain.py \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_LINK ownhead:<d> / ownhead2:<d> (xdc-codec of 2026-12-26, brief L9, or later)"; exit 1; }
+    fi
+    if [[ $XDC_CODEC_LINK =~ :(all|head)lag: ]] || { [ -n "$XDC_CODEC_LINK_CATCHUP" ] && [ "$XDC_CODEC_LINK_GAP" != head ]; } \
+        || { [[ $XDC_CODEC_LINK_CATCHUP =~ ^[0-9]*\.?[0-9]+$ ]] && awk -v c="$XDC_CODEC_LINK_CATCHUP" 'BEGIN { exit !(c + 0 < 1) }'; }; then
+        grep -qs "Delay tests (2026-12-25, brief L6)" "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+            || { echo "SRC_SNAPSHOT: $SRC has no alllag / headlag / catch-up below 1 or without gap head (xdc-codec of 2026-12-25, brief L6, or later)"; exit 1; }
+    fi
     if [[ $XDC_CODEC == [SKR]* ]]; then
         grep -qs encode_k "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
             || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC=S / K / R (xdc-codec of 2026-12-24, stage 2, or later)"; exit 1; }
@@ -850,6 +1143,15 @@ if [ -n "${SRC_SNAPSHOT:-}" ]; then   # reuse an older snapshot (and its job bod
     if [[ $XDC_CODEC == N:* ]] || { [ -n "$XDC_CODEC_CLOCK" ] && [[ ! $XDC_CODEC_CLOCK =~ ^[0-9]+:(1|5): ]]; }; then
         grep -qs NOISE_GROUPS "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
             || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC=N and no clock heads but 1 and 5 (xdc-codec of 2026-12-24 or later)"; exit 1; }
+    fi
+    if [ -n "$XDC_ADAM" ] || [ "$XDC_ADAM_BENCH" = 1 ]; then
+        { grep -qs xdc_adam.py "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch && grep -qs -e --xdc-adam "$SRC/train/pretrain.py"; } \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_ADAM (xdc-codec with 0002-xdc-adam.patch, 2026-12-25, brief A1, or later)"; exit 1; }
+    fi
+    if [ -n "$XDC_ADAM_LINK" ] || [ "$XDC_ADAM" = X ]; then
+        { grep -qs "Timing of the Adam part (2026-12-26, brief L11" "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+          && grep -qs -e --xdc-adam-link "$SRC/train/pretrain.py"; } \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_ADAM_LINK / XDC_ADAM=X (xdc-codec of 2026-12-26, brief L11, or later)"; exit 1; }
     fi
     if [ -n "$ADAMSTAT_TRACE" ]; then
         grep -qs adamstat-trace "$SRC/train/pretrain.py" \
@@ -895,9 +1197,25 @@ if [ -n "$XDC_CODEC" ]; then
                  --xdc-codec-diag-every "$XDC_CODEC_DIAG_EVERY" --xdc-codec-gain-every "$XDC_CODEC_GAIN_EVERY")
     [ "$XDC_CODEC_EF" = 1 ] && TRAIN_ARGS+=(--xdc-codec-ef)
     [ -n "$XDC_CODEC_CLOCK" ] && TRAIN_ARGS+=(--xdc-codec-clock "$XDC_CODEC_CLOCK")
+    [ -n "$XDC_CODEC_LINK" ] && TRAIN_ARGS+=(--xdc-codec-link "$XDC_CODEC_LINK")
+    [ -n "$XDC_CODEC_LINK_DARK" ] && TRAIN_ARGS+=(--xdc-codec-link-dark "$XDC_CODEC_LINK_DARK")
+    [ -n "$XDC_CODEC_LINK_GAP" ] && TRAIN_ARGS+=(--xdc-codec-link-gap "$XDC_CODEC_LINK_GAP")
+    [ -n "$XDC_CODEC_LINK_CATCHUP" ] && TRAIN_ARGS+=(--xdc-codec-link-catchup "$XDC_CODEC_LINK_CATCHUP")
+    (( XDC_CODEC_LINK_AVG > 0 )) && TRAIN_ARGS+=(--xdc-codec-link-avg "$XDC_CODEC_LINK_AVG")
+    [ -n "$XDC_CODEC_LINK_EXTRAP" ] && TRAIN_ARGS+=(--xdc-codec-link-extrap "$XDC_CODEC_LINK_EXTRAP")
+    (( XDC_CODEC_LINK_EXTRAP_GAP == 2 )) && TRAIN_ARGS+=(--xdc-codec-link-extrap-gap 2)
+    [ -n "$XDC_CODEC_LINK_MEXTRAP" ] && TRAIN_ARGS+=(--xdc-codec-link-mextrap "$XDC_CODEC_LINK_MEXTRAP")
+    [ -n "$XDC_CODEC_LINK_HEXTRAP" ] && TRAIN_ARGS+=(--xdc-codec-link-hextrap "$XDC_CODEC_LINK_HEXTRAP")
     [ "$XDC_CODEC_BINS_EVERY" = 0 ] || TRAIN_ARGS+=(--xdc-codec-bins-every "$XDC_CODEC_BINS_EVERY")
     [ "$XDC_CODEC_RC_EVERY" = 0 ] || TRAIN_ARGS+=(--xdc-codec-rc-every "$XDC_CODEC_RC_EVERY")
     [ "$XDC_CODEC_LEAN" = 0 ] || TRAIN_ARGS+=(--xdc-codec-lean)
+fi
+if [ -n "$XDC_ADAM" ] || [ "$XDC_ADAM_BENCH" = 1 ]; then
+    TRAIN_ARGS+=(--xdc-adam-dir "$RUN_DIR/logs/xdc_codec" --xdc-adam-diag-every "$XDC_ADAM_DIAG_EVERY")
+    [ -n "$XDC_ADAM" ] && TRAIN_ARGS+=(--xdc-adam "$XDC_ADAM")
+    [ "$XDC_ADAM_EF" = 1 ] && TRAIN_ARGS+=(--xdc-adam-ef)
+    [ "$XDC_ADAM_BENCH" = 1 ] && TRAIN_ARGS+=(--xdc-adam-bench)
+    [ -n "$XDC_ADAM_LINK" ] && TRAIN_ARGS+=(--xdc-adam-link "$XDC_ADAM_LINK")
 fi
 
 if [ "${DRYRUN:-0}" = 1 ]; then

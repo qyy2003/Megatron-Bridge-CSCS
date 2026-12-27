@@ -1,0 +1,41 @@
+# Patch: dark-step hold for the Adam-trained part (set xdc-codec, third patch; apply after 0002-xdc-adam.patch)
+#
+# Problem:   with the link emulation's dark-step reaction hold (xdc_codec, XDC_CODEC_LINK_DARK=hold; brief L2,
+#            analysis/2026-12-25-adaptive-link-codec) a step in which nothing arrives must change no parameter and
+#            no optimizer state. 0001 skips the Muon side (LayerWiseDistributedOptimizer); the Adam-trained part is
+#            a sibling DistributedOptimizer in the outer ChainedOptimizer and would still step. Megatron's own skip
+#            path (update_successful False) is not used: Megatron-Bridge's train_step then neither steps the
+#            learning-rate scheduler nor counts the iteration as successful.
+# What:      DistributedOptimizer.step_with_ready_grads skips super().step_with_ready_grads() (Adam step, m / v /
+#            step-count update, weight decay, main -> model param copy) when xdc_codec.hold_step() is true and
+#            returns True; the param all-gather after it then moves unchanged values. xdc_adam's hooks run as
+#            before. With the codec off or dark != hold, hold_step() is False and nothing changes.
+# Porting:   the line next to 0002's xdc_adam hooks around super().step_with_ready_grads() in
+#            DistributedOptimizer.step_with_ready_grads; drop with the hold option.
+#
+# Applied to: Megatron-LM a0f793d + patches/optional/muon-zero1 (+ muon-spectral) + xdc-codec/0001 + xdc-codec/0002
+diff --git a/megatron/core/optimizer/distrib_optimizer.py b/megatron/core/optimizer/distrib_optimizer.py
+index 6f94b50..0754e1d 100644
+--- a/megatron/core/optimizer/distrib_optimizer.py
++++ b/megatron/core/optimizer/distrib_optimizer.py
+@@ -62,7 +62,7 @@ from ..fp8_utils import (
+ )
+ from ..transformer.fsdp_dtensor_checkpoint import handle_experts_in_state_dict
+ from ..transformer.module import MegatronModule
+-from . import xdc_adam
++from . import xdc_adam, xdc_codec
+ from .grad_scaler import MegatronGradScaler
+ from .optimizer import (
+     MixedPrecisionOptimizer,
+@@ -3166,7 +3166,10 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
+         # xdc_adam.configure was called).
+         xdc_adam.before_step(self)
+ 
+-        update_successful = super().step_with_ready_grads()
++        # Link emulation, dark-step reaction hold (xdc_codec, XDC_CODEC_LINK_DARK=hold): in a step in which nothing
++        # arrives the Adam-trained part does not step either (no Adam step, no m / v / step-count update, no weight
++        # decay); counted as successful, so the learning-rate schedule counts the step.
++        update_successful = True if xdc_codec.hold_step() else super().step_with_ready_grads()
+ 
+         xdc_adam.after_step(self)
+ 

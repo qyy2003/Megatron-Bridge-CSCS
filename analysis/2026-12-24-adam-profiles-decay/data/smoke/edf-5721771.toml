@@ -1,0 +1,11 @@
+image = "/capstor/scratch/cscs/yqin/mbcscs/images/nemo-26.08.01-alps-mbcscs.sqsh"
+mounts = ["/capstor", "/iopsstor", "/users", "/iopsstor/scratch/cscs/yqin/mbcscs/code/mb-c0e164ed2a_mlm-a0f793dfa4_p-5c7575d7ac3c:/opt/Megatron-Bridge"]
+workdir = "/iopsstor/scratch/cscs/yqin/Megatron-Bridge-CSCS"
+writable = true
+entrypoint = true
+
+[env]
+PMIX_MCA_psec = "native"
+
+[annotations]
+com.hooks.cxi.enabled = "false"

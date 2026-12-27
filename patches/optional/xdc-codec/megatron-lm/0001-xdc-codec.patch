@@ -50,6 +50,74 @@
 #            pinned host memory and allocates the previous gradient, the symbols and the shard copies per step;
 #            brief C trim: bits and per-bin entropies counted from row chunks (same numbers), symbols freed after encode,
 #            then, previous gradient in pinned host memory, own / exact copies freed after before_step.
+#            Link impairments (2026-12-25, brief L1, analysis/2026-12-25-adaptive-link-codec; configure(...,
+#            link="h:mode:pattern"), --xdc-codec-link; B + EF only, not with clock / lean / rc_every): the two
+#            clocks' burst path with the bulk (or everything, +h) delivered according to per:k (acc = clock
+#            k:h:burst bitwise), rand:p, out:P:L or pkt:p (packets of LINK_PACKET coefficients lost per
+#            datacenter; message = inv(C_hat S), undelivered = inv(C ~S)); mode acc keeps what was not delivered
+#            for a later message, drop discards it (CSV column drop2). Masks seeded like the dither
+#            ("xdclink"), so both datacenters know them. Bulk caps kept per accumulated step and rescaled to
+#            the steps a message holds; pkt's noise estimate only from coefficients both delivered. Bits: what
+#            is delivered + 1 bit per packet (pkt). Link off: nothing changes but the new zero column drop2.
+#            Late bulk and dark steps (2026-12-25, brief L2): link pattern lag:<d> (head on time, the bulk of
+#            a step applied d coded steps later; the sender codes as per:1 = plain B + EF, the noise estimate
+#            from the pure messages via one more all-reduce, as hold) and lag:<d>+pkt:<p>; configure(...,
+#            dark="hold") / --xdc-codec-link-dark hold: hold_step() is true in a step that delivers nothing, and
+#            LayerWiseDistributedOptimizer.step_with_ready_grads then skips its inner step (Muon) and returns
+#            success (0003 does the same for the Adam DistributedOptimizer). CSV column held. With lag / dark
+#            off every number is the L1 module's (unit test).
+#            Gap steps (2026-12-25, brief L3): configure(..., gap="head") / --xdc-codec-link-gap head: in a coded
+#            step without bulk (kind head; lag: n <= d) the Muon update of every coded matrix is P_U O P_V in the
+#            encode basis (head directions, top h%), by a wrapper the codec puts on the Muon optimizer's
+#            orthogonalize at registration; momentum and weight decay unchanged. CSV gapn, gapO2, gapP2.
+#            With gap full (default) every number is the L2 module's (unit test).
+#            Slow-link mode (2026-12-25, brief L4): link pattern per:k+lag:d (the sender of per:k, the bulk of a
+#            send step applied d coded steps later, head-only steps queue none); with gap head a step is
+#            restricted iff no bulk is applied at it. per:k without lag unchanged (unit test).
+#            Catch-up (2026-12-25, brief L5): configure(..., catchup=c) / --xdc-codec-link-catchup, with gap head
+#            only: on a step with an applied bulk the Muon update of the coded matrices is H + c (O - H), H the
+#            head projection of the gap step (float64); c a number >= 1, auto (coded steps since the previous bulk
+#            step, 1 for the first) or auto:<max>. CSV column catchup. Without the knob or c = 1: O (unit test).
+#            Delay tests (2026-12-25, brief L6): link patterns alllag:<d> (the whole message applied d coded steps
+#            late; nothing for the coded matrices on steps 1..d) and headlag:<d> (the head d steps late, the bulk on
+#            time); the catch-up factor accepts any c > 0 and needs only a link pattern (not gap head), acting on
+#            every step with an applied bulk. Without these options every number is the L5 module's (unit test).
+#            Own gradient (2026-12-25, brief L7): link pattern own:<d> / own:inf, one weight set (instance 0's
+#            view): the applied gradient is A's own uncoded gradient a_n plus (b_hat_(n-d) - a_(n-d)) / 2, formed by
+#            the all-reduce from A's a_n - a_(n-d)/2 and B's b_hat_(n-d)/2; never corrected with inf. Senders as
+#            per:1. Without it every number is the L6 module's (unit test).
+#            Two weight sets (2026-12-25, brief L8): link pattern own2:<d>, configure(..., avg=R) /
+#            --xdc-codec-link-avg R: the exchange is per:1's; each instance replaces Muon's input of every coded
+#            matrix by c_n (x_n - x_(n-d) + g_hat_(n-d)) (x = its own uncoded gradient, g_hat = the decoded mean;
+#            x_n for n <= d), so the two instances' Muon weights and momenta differ; the codec's basis, caps and
+#            gains come from a shared proxy momentum built from the clipped g_hat (identical on both); after
+#            the step one all-reduce of the coded main params across the instances gives wdist / wmove
+#            (xdc_w_r<rank>.csv) and, every R-th coded step, the averaging of the weights (not the momenta).
+#            Main CSV unchanged. Without it every number is the L7 module's (unit test).
+#            Own head now (2026-12-26, brief L9): link patterns ownhead:<d> (one weight set, A's view as own:d)
+#            and ownhead2:<d> (two weight sets as own2:d): applied H_n(x_n) - H_(n-d)(x_(n-d)) + g_hat_(n-d)
+#            (H_n(x_n) for n <= d), H = the head piece (rank bins 0..h%) of the own uncoded gradient in the
+#            codec's basis of its step; ownhead forms it in the all-reduce from A's H_n(a_n) + (a_hat/2 -
+#            H(a))_(n-d) and B's b_hat_(n-d)/2, ownhead2 in Muon's input as own2 with x replaced by H(x).
+#            CSV xdc_h_r<rank>.csv: |H(a) - H(b)| / |H(g_hat)|. Without them every number is the L8 module's.
+#            Later tail (2026-12-26, brief L10): ownhead[2]:<d1>+tail:<t>:<d2>: the decoded mean's tail piece
+#            (rank bins below t%, cut in the basis of its step) arrives d2 steps late, the middle band d1 steps
+#            late, the head from the own gradient (ownhead: each instance cuts its own message's tail; ownhead2:
+#            a second ring of T(g_hat)). Without +tail every number is the L9 module's (unit test).
+#            Extrapolated late piece (2026-12-26, brief L12): configure(..., extrap=kappa) /
+#            --xdc-codec-link-extrap: the late bulk of lag:<d> and the late tail of ownhead[2]:..+tail:..
+#            applied as x_(n-d) + kappa (x_(n-d) - x_(n-d-1)) (one more ring slot; kappa as 0 while x_(n-d-1)
+#            does not exist). Without the knob every number is the L10 module's (unit test).
+#            Head and bulk late by different amounts (2026-12-26, brief L13): link pattern headlag:<dh>+lag:<db>
+#            (one weight set: H_(n-dh) + B_(n-db) of the decoded mean, from each instance's own pieces; dh = db
+#            without extrapolation = alllag:d bitwise) and configure(..., hextrap=kappa_h) /
+#            --xdc-codec-link-hextrap: the late head as H_(n-dh) + kappa_h (H_(n-dh) - H_(n-dh-2)) (also for
+#            headlag:d); extrap applies to the bulk. Without them every number is the L12 module's (unit test).
+#            Momentum-slope extrapolation (2026-12-26, brief L14): configure(..., mextrap=kappa_m) /
+#            --xdc-codec-link-mextrap: the late piece of lag / +tail / headlag+lag applied as P + kappa_m (S_n -
+#            S_(n-1)), S the EMA (Muon's mu) of the raw late pieces, started at the piece of the momentum at the
+#            first coded step; extrap_gap=2 / --xdc-codec-link-extrap-gap 2: the raw difference over two steps.
+#            Without them every number is the L13 module's (unit test).
 # Porting:   the hook goes between the intra-instance reduce-scatter and the inter-instance
 #            all-reduce in start_grad_sync (where xdc-gradstat records its copy: the two sets
 #            touch the same lines, use one); the optimizer hooks around super().step_with_ready_grads()
@@ -61,10 +129,10 @@
 #
 # Applied to: Megatron-LM a0f793d + patches/optional/muon-zero1 (+ patches/optional/muon-spectral)
 diff --git a/megatron/core/distributed/param_and_grad_buffer.py b/megatron/core/distributed/param_and_grad_buffer.py
-index 50fa566..55c0414 100644
+index 5e2994a..c3da300 100644
 --- a/megatron/core/distributed/param_and_grad_buffer.py
 +++ b/megatron/core/distributed/param_and_grad_buffer.py
-@@ -731,6 +731,14 @@ class _ParamAndGradBucketGroup:
+@@ -742,6 +742,14 @@ class _ParamAndGradBucketGroup:
              and self.ddp_config.num_distributed_optimizer_instances > 1
          ):
              assert self.inter_distributed_optimizer_instance_group is not None
@@ -80,7 +148,7 @@ index 50fa566..55c0414 100644
              with (
                  stream_context,
 diff --git a/megatron/core/optimizer/layer_wise_optimizer.py b/megatron/core/optimizer/layer_wise_optimizer.py
-index 1053ac1..9a20d2d 100644
+index 1053ac1..355a59a 100644
 --- a/megatron/core/optimizer/layer_wise_optimizer.py
 +++ b/megatron/core/optimizer/layer_wise_optimizer.py
 @@ -14,6 +14,7 @@ from megatron.core.distributed.param_and_grad_buffer import group_params_for_buf
@@ -91,28 +159,31 @@ index 1053ac1..9a20d2d 100644
  from .clip_grads import count_zeros_fp32, get_grad_norm_fp32
  from .optimizer import (
      ChainedOptimizer,
-@@ -905,8 +906,15 @@ class LayerWiseDistributedOptimizer(ChainedOptimizer):
+@@ -905,7 +906,17 @@ class LayerWiseDistributedOptimizer(ChainedOptimizer):
          which calls ``step_with_ready_grads`` directly on each child and bypasses
          ``step``.
          """
+-        success = super().step_with_ready_grads()
 +        # Emulated compressed cross-instance exchange: diagnostics against an exact shadow
 +        # before the step, the codec's shared state for the next exchange after it (no-ops
 +        # unless xdc_codec.configure was called).
 +        xdc_codec.before_step(self)
 +
-         success = super().step_with_ready_grads()
- 
-+        xdc_codec.after_step(self)
++        # Link emulation, dark-step reaction hold (XDC_CODEC_LINK_DARK=hold): in a step in which nothing arrives
++        # no parameter or optimizer state changes (no inner step; the step still counts as successful, so the
++        # learning-rate schedule counts it); the param all-gather below then copies unchanged values.
++        success = True if xdc_codec.hold_step() else super().step_with_ready_grads()
 +
++        xdc_codec.after_step(self)
+ 
          # All-gather updated params. If overlap_param_gather is True, the all-gather
          # is deferred to the forward pre-hooks via DDP bucket infrastructure.
-         if not self.overlap_param_gather:
 diff --git a/megatron/core/optimizer/xdc_codec.py b/megatron/core/optimizer/xdc_codec.py
 new file mode 100644
-index 0000000..6c4d0ee
+index 0000000..ee6c55e
 --- /dev/null
 +++ b/megatron/core/optimizer/xdc_codec.py
-@@ -0,0 +1,1942 @@
+@@ -0,0 +1,3453 @@
 +# Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
 +
 +"""Emulated compressed exchange of Muon gradients between optimizer instances ("datacenters").
@@ -204,6 +275,269 @@ index 0000000..6c4d0ee
 +before it), times k / n (n = 1 until the first send, from the warm-up D; then k). Bits: all bins on send
 +steps, the head bins (entropy terms + SIDE) on the others. k = 1 with burst is B + EF bitwise.
 +
++Link impairments (2026-12-25, analysis/2026-12-25-adaptive-link-codec, brief L1; ``configure(..., link="h:mode:pattern")``,
++scheme B with error feedback only, not with the two clocks, lean or rc_every): the two clocks' burst path with the bulk
++(or everything) delivered or not according to a pattern of the coded-step index n (1 = first coded step). Head = rank
++bins 0..CLOCK_HEAD_BINS[h] as for the clock. Mode ``acc``: what was not delivered stays with the sender (acc) and goes out
++with a later message; ``drop``: it is discarded (neither in acc nor in eps) and its energy logged (``drop2``). Patterns
++(all masks are seeded like the dither, make_gen("cpu", "xdclink", ...), so both datacenters can compute every mask):
++
++- ``per:k``: bulk delivered on the coded steps with n % k == 0 (the clock's (n_coded + 1) % k == 0; the brief's
++  "(n + 1) % k" counts n from 0). With ``acc`` this is the clock ``k:h:burst`` bitwise (same code, same numbers).
++- ``rand:p``: the bulk of coded step n is lost with probability p (one draw per step, key ("xdclink", n): the same for
++  both datacenters and all parts).
++- ``out:P:L``: in every window of P coded steps the last L deliver no bulk ((n - 1) % P >= P - L).
++- ``pkt:p``: packet loss. Every step is a send step; the coefficient matrix of a part (wide, row-major) is cut into
++  packets of LINK_PACKET consecutive coefficients, each lost independently with probability p per sending datacenter
++  (key ("xdclink", n, matrix, part, datacenter)); head coefficients are never lost. With delivered set S (head in S):
++  Y = X + acc, C = fwd(Y), C_hat quantized as B; message = inv(C_hat * S), undelivered = inv(C * ~S); acc <- undelivered
++  (acc) or 0 (drop); eps <- Y - undelivered - message (as sent). p = 0 is B + EF bitwise (a part whose packets all
++  arrive takes the clock's send path with acc = None while acc is empty).
++- suffix ``+h`` (rand, out, pkt): the head is hit too. pkt: head packets are lost like the others. rand / out: a lost
++  step delivers nothing: message 0, X goes to acc (acc) or is discarded (drop), eps = 0; both datacenters lose the
++  step, so the decoded sum of every Muon matrix is 0 and Muon steps on its momentum alone.
++
++Step kinds per part: ``send`` (head and bulk; the clock's send step, Y = X + acc), ``head`` (the clock's non-send step:
++X quantized, head sent, the bulk of X to acc / dropped), ``lost`` (nothing; the symbols are still computed for the
++per-bin CSV) and ``pkt`` (as above). Steps / caps (side information, so this only moves rate against error): the bulk
++bins' noise is kept per accumulated step and scaled to the steps a message holds. The state after a step that delivered
++the bulk records n_dsend = j, the steps of bulk in that message (step patterns: j = steps held in acc + 1 with acc,
++1 with drop; pkt: jbar), and stores the bulk bins' nu^2 scaled by fac = jbar / n_dsend, jbar = the pattern's mean steps
++per delivered bulk (acc: per k, rand 1 / (1 - p), out P / (P - L), pkt 1 / (1 - p); drop: 1), so the gains are measured
++at the typical message noise; at encode time a ``send`` step scales the bulk bins' nu^2 (cap^2) by j / jbar. per:k with
++acc has j = jbar = k on every send, fac = k / n_dsend as the clock, and no rescaling. pkt: D = own message - mean is
++restricted to the coefficients both datacenters delivered (old basis, inv(fwd(D) * S_A * S_B)) and each bin's mean
++square in the new basis divided by that bin's share of such coefficients (old basis; a bin without any keeps its
++previous nu^2). A ``lost`` step leaves the noise state (caps, nu^2, D_send, n_dsend) as it was, updates the basis (and
++the gains on their steps) and counts its steps as 0 in the next dither-variance correction (eps = 0 after it). Head
++bins after a total outage (+h) are coded from Y = X + acc with caps from one step's head noise (not rescaled). Bits:
++only what is delivered: ``send`` all bins, ``head`` the head bins, ``lost`` 0, ``pkt`` per bin (entropy term + TABLE per
++used symbol + SIDE) x the delivered share of the bin's coefficients (all bins as B when every packet arrived) + 1 bit
++per packet (the loss mask, pkt only; per / rand / out need none). Per row, ``send`` = delivered share of the bulk
++coefficients of the kind (this datacenter), ``acc2`` = |acc|^2 after the exchange, ``drop2`` = energy discarded in this
++step (0 with acc and without the link).
++
++Late bulk and dark-step hold (2026-12-25, analysis/2026-12-25-adaptive-link-codec, brief L2):
++
++- ``lag:d`` (``h:mode:lag:d``, d >= 1): every coded step is a send step and the sender codes exactly as ``per:1``
++  (same message, residual, accumulator and bits; ``per:1`` itself is plain B + EF bitwise: head and bulk of one step
++  together are the whole message, so the reference without the link is the exact control). Only the application
++  changes: the message is split into its head piece (inv(C_hat * H), rounded to the buffer dtype as sent) and its bulk
++  piece (message - head piece, fp32), the head piece of coded step n is applied at n and the bulk piece of n at n + d,
++  so the view of step n is head_n + bulk_(n-d) (head alone for n <= d). The last d bulks of a run are never applied.
++  Mode acc / drop makes no difference for a pure lag. The noise estimate for the next step's caps takes D = own
++  message - mean of both messages from one more inter-instance all-reduce of the pure messages (as the clocks' hold), so
++  the sender's caps evolve as without lag; a real receiver would know the other's bulk_n only at n + d (caps are side
++  information: rate against error only). The shared basis comes from the momentum and the gradient actually applied,
++  so after the first coded step the messages differ from those of a run without lag.
++- ``lag:d+pkt:p`` (optionally ``+h``): packet loss as ``pkt:p`` (the lost coefficients stay in acc / are dropped) and
++  the delivered bulk applied d steps later: head piece = inv(C_hat * S * H), bulk piece = message - head piece.
++- dark-step reaction ``dark="hold"`` (``XDC_CODEC_LINK_DARK=hold``, patterns rand / out with +h only; default ``step``
++  = the behaviour above): in a step that delivers nothing, hold_step() is True and the optimizer hooks
++  (LayerWiseDistributedOptimizer and DistributedOptimizer .step_with_ready_grads) skip the inner step on both
++  datacenters: no Muon or Adam step, no momentum / second-moment / step-count update, no weight decay; the step still
++  counts as successful, so the learning-rate schedule counts it and it is not a skipped iteration. In mode acc the Muon
++  gradient of a held step stays in the sender's acc (as with ``step``) and goes out with the next delivered message;
++  the Adam part's gradient of a held step is discarded. The codec's diagnostics still run (the exact shadow momentum
++  takes the step, so the shadow errors include the held progress). One line per held step in the job log, CSV column
++  ``held`` (1 on a held step).
++
++Gap steps restricted to the head (2026-12-25, brief L3; ``configure(..., gap="head")``, ``XDC_CODEC_LINK_GAP=head``;
++default ``full`` = the behaviour above, bitwise): in a coded step in which no bulk is delivered (kind ``head``: the
++non-send steps of per:k, the lost-bulk steps of rand / out without +h; with lag:d the coded steps n <= d, before the
++first late bulk) the Muon update of every coded matrix is restricted to the head directions of the shared basis the
++codec used for that step (the basis of the encode, built after the previous step):
++
++    applied update = P_U O P_V,  P_U = U_h U_h^T, P_V = V_h V_h^T,
++
++O = Muon's update exactly as computed (TensorParallelMuon.orthogonalize, i.e. Newton-Schulz of the Nesterov input with
++its scale; per separately orthogonalized part, wide orientation), U_h = the first c_h columns of U and V_h = the first
++c_h columns of V_full, c_h = cuts_of(m)[hb + 1] (the rank bins 0..hb = the top h% of the directions). In the basis this
++keeps the c_h x c_h block of the coefficients fwd(O) and zeroes everything else, computed as inv(fwd(O) * block) in
++float64 (Muon's step runs orthogonalize inside its own, lower fp32 matmul precision), so it is the projection exactly
++(both factors orthogonal); the codec's head coefficient set (min(i, j) < c_h) is wider (its
++off-diagonal strips are dropped too; they are ~0 when the basis is O's own singular basis). It is applied by wrapping
++the Muon optimizer instance's ``orthogonalize`` (installed at registration, only with gap="head"): the momentum buffer,
++the Nesterov input and the weight decay are as with full, only the update added to the weights changes. Matrices the
++codec does not code and the Adam part are untouched; steps that deliver a bulk (send, pkt, lag after step d) are
++today's code path. Both datacenters apply the same update (same basis, same delivery pattern). CSV columns ``gapn``
++(restricted parts of the kind in this step), ``gapO2`` = |O|^2 and ``gapP2`` = |P_U O P_V|^2 summed over them (kept
++energy share gapP2 / gapO2); one log line per restricted step with the totals of the datacenter's ranks.
++
++Slow-link mode (2026-12-25, brief L4): ``per:k+lag:d`` (``h:mode:per:k+lag:d``, k, d >= 1). The sender is per:k's
++(head every coded step; the bulk accumulated in acc and sent on the coded steps with n % k == 0: same messages,
++residuals, accumulator, steps and bits given the same state); the application is lag's: the head piece of every step is
++applied at once, the bulk piece of a send step n (message - head piece) at n + d, and a head-only step queues no bulk.
++So the view of coded step n is head_n + bulk_(n-d) if n - d >= 1 was a send step, else head_n (per:2+lag:1: bulk applied
++on the odd steps from n = 3 on, the even steps head-only). The noise estimate takes the pure messages' mean (extra
++all-reduce), as lag. With gap="head" a step is restricted iff no bulk is applied at it: n <= d or step n - d sent no bulk
++(this is the rule of every pattern: without lag it is kind head, with lag:d alone n <= d). per:k without lag is
++unchanged (bitwise; unit test against the L3 module). The last bulks sent within d steps of the end are never applied.
++
++Catch-up on bulk steps (2026-12-25, brief L5; ``configure(..., catchup=c)``, ``XDC_CODEC_LINK_CATCHUP``, only with
++gap="head"): on a coded step at which a bulk is applied (not a gap step) the Muon update of every coded matrix becomes,
++per separately orthogonalized part,
++
++    applied update = H + c (O - H),  H = P_U O P_V,
++
++with O, P_U, P_V exactly as in the gap step (the encode basis of that step, the c_h x c_h head block, float64; the
++result rounded to O's dtype), so the head part is stepped as today and the part outside the head c times larger. Gap
++steps stay H, steps of runs without the knob and steps with c = 1 return O itself (bitwise the old path). c: a number
++>= 1 for every bulk step; ``auto`` = the number of coded steps since the previous step with an applied bulk (1 if the
++previous step had one; per:k and per:k+lag:d: k; rand / out: the run of gap steps + 1), ``auto:<max>`` the same capped
++at max; the first bulk step of a run (no earlier bulk step since the codec started) gets 1. Momentum, Nesterov input,
++weight decay, non-coded matrices and the Adam part unchanged. CSV column ``catchup`` = the c of a bulk step (0 on gap
++steps and without the knob). Cost: with c != 1 every bulk step projects every coded matrix (two float64 transforms per
++part, as a gap step), so every coded step of such a run pays the projection.
++
++Delay tests (2026-12-25, brief L6): ``alllag:d`` (the whole message late) and ``headlag:d`` (the head late, the bulk on
++time), d >= 1, both with lag's sender (per:1: the full message every coded step, split into head piece and bulk piece
++as for lag:d; noise estimate from the pure messages' mean). alllag:d applies the whole message of coded step n (head +
++bulk pieces, i.e. the message as sent) at n + d; the steps n <= d apply nothing for the coded matrices (their decoded
++sum is 0, so Muon steps on its momentum alone, as a lost +h step with dark step). headlag:d applies the bulk piece of
++step n at n and the head piece at n + d: view_n = head_(n-d) + bulk_n, and bulk_n alone for n <= d. A bulk is applied
++at n > d with alllag (the gap rule of lag) and at every step with headlag (gap head refused for headlag: no step
++without bulk). The last d messages / heads of a run are never applied. The catch-up factor (brief L5) since brief L6:
++any c > 0 (0 < c < 1 damps the part outside the head), and it no longer needs gap="head", only a link pattern; it acts
++on every coded step with an applied bulk (with per:1: every coded step; with lag:d: n > d), while steps without a bulk
++take Muon's full update without gap head and H with it. The wrapper on orthogonalize is installed with gap head or
++with the catch-up knob. Everything without these options is unchanged (unit test against the L5 module).
++
++Own gradient now, the other datacenter's part late (2026-12-25, brief L7; ``own:d`` with d >= 1, ``own:inf``): a
++single-weight-set emulation of datacenter A's view (instance 0 = A, instance 1 = B; both emulated datacenters apply
++the same sum, the divergence of two weight sets is not emulated). Applied gradient of every coded matrix at coded step n:
++
++    G_n = a_n + (b_hat_(n-d) - a_(n-d)) / 2   for n > d,    G_n = a_n   for n <= d (and always with own:inf),
++
++a_n = A's own gradient as it sits in A's gradient buffer at the exchange (the uncoded local gradient in units of the
++global mean, the A of the codec: never quantised, never crosses the link), b_hat_n = B's message as the codec decodes it
++today (B:1.4 + EF, the whole message; the same sender, residual, accumulator and bits as per:1 = plain B + EF, for both
++instances). The sum is formed by the existing inter-instance all-reduce from two contributions each instance computes
++from its own data: A puts a_n - a_(n-d) / 2 (a_n alone for n <= d), B puts b_hat_(n-d) / 2 (0 for n <= d and with
++own:inf), both rounded to the buffer dtype, so G is exact up to that rounding; over the run the applied total is
++sum_s (a_s + b_hat_s) / 2 up to the last d steps in flight. The late tensors (A's a_s, B's b_hat_s) wait in a ring of d
++slots in the buffer dtype (lossless: both are values of that dtype; 2 B per value and delay step with bf16). Shared state
++is causal and identical on both: the basis from the momentum and the gradient actually applied (as today), the noise
++estimate from the pure messages' mean (one more all-reduce, as lag; it uses b_hat_n at n, which a real A would have at
++n + d: side information only). Full Muon step every step; gap head, catch-up and dark hold are refused with own.
++
++Two weight sets (2026-12-25, brief L8; ``own2:d`` with d >= 1, ``configure(..., avg=R)``, ``XDC_CODEC_LINK_AVG=R``): each
++instance X (= emulated datacenter A or B) keeps its own Muon weights and Muon momenta of the coded matrices (Muon state is
++per rank already; nothing forces the two instances' copies equal except the averaging below) and steps on
++
++    G^X_n = x_n - x_(n-d) + g_hat_(n-d)   for n > d,    G^X_n = x_n   for n <= d,
++
++x_n = X's own uncoded gradient at its own weights (the codec's A: the gradient buffer's shard at the exchange in units of
++the global mean, before encoding), g_hat_n = the decoded mean of today's plain codec (per:1 = B:1.4 + EF: the exchange,
++the senders, residuals and bits are exactly per:1's, and main_grad holds g_hat_n after the all-reduce on both). Each
++instance replaces Muon's input main_param.grad (fp32, after gradient clipping) of every coded matrix by c_n * G^X_n,
++c_n = this step's clip factor (the run's global norm of the decoded mean and the Adam part's exact gradients, on time,
++common to both); g_hat_n - x_n waits in a ring of d slots (fp32, entry space; 4 B per value and delay step). Over a run
++both instances apply sum_s g_hat_s except for their own last d gradients. Common to both instances: the exchanged views
++(so main_grad, gradient clipping, the uncoded and Adam-trained parameters, which DDP exchanges exactly as without the
++codec), the codec's basis, bins, caps and gains: they come from a shared shadow of the plain codec's proxy, a momentum
++M~ <- lerp(M~, c_n g_hat_n, 1 - mu) (Muon's own momentum op on the plain run's Muon input; starts as Muon's momentum
++after the exact warm-up step) with the clipped g_hat as the previous gradient and D = own message - g_hat; a real
++datacenter would know g_hat_n only at n + d (on time is an emulation shortcut that affects the quantiser only). The
++codec's shadow diagnostics (e_O, |dM|, ...) and the mom_mismatch check use M~ in place of Muon's momentum. After the
++optimizer step every coded step: one all-reduce of the coded fp32 main params across the instances (S = W^A + W^B), per
++part kind |W|^2, |W - W_other|^2 (= |2 W - S|^2, exactly 0 for equal weights) and |W_n - W_(n-1)|^2 (W_(n-1) = the weights
++after the previous step's averaging, an fp32 copy), rows of ``<out_dir>/xdc_w_r<rank>.csv`` (W_FIELDS; wdist = |W^A -
++W^B| / |W|, wmove = |W_n - W_(n-1)| / |W_n|, before an averaging) and one line per step on rank 0 (totals over its
++instance's ranks). Averaging (R > 0, coded steps n with n % R == 0): after those statistics the coded matrices' main
++params on both instances become S / 2 (bitwise equal) and the model params their copy (before the parameter all-gather,
++which runs over the instance's own ranks only); Muon momenta are not averaged. The main CSV is unchanged (columns and
++values as per:1's in the same state). Full Muon step every step; gap head, catch-up and dark hold are refused; a run
++that saves a checkpoint is refused by train/pretrain.py (the two instances' Muon weights differ).
++
++Own head now, the mean for the rest late (2026-12-26, brief L9; ``ownhead:d`` one weight set, ``ownhead2:d`` two weight
++sets, d >= 1): as own:d / own2:d, but only the head piece of the own uncoded gradient is applied at once,
++
++    G_n = H_n(x_n) - H_(n-d)(x_(n-d)) + g_hat_(n-d)   for n > d,    G_n = H_n(x_n)   for n <= d,
++
++H_n(X) = inv(fwd(X) * [bin <= hb]) = the coefficients of X in the codec's basis of coded step n (the encode basis of
++step n, built after step n - 1, identical on both instances) with min(i, j) below the head cut of h (the L-shaped set of
++lag's head piece; h = 1, 2, 5, 10, 25, 50 % of the rank), x_n = the instance's own uncoded gradient (the codec's A, units
++of the global mean), g_hat_n = the decoded mean of the plain codec (per:1 = B:1.4 + EF senders, residuals, bits). So the
++applied gradient is the whole decoded mean of step n - d plus the own head of step n minus the own head of step n - d
++that the mean now replaces; over a run sum g_hat_s except for the last d own heads; for n <= d only the own head (the
++other directions on momentum alone).
++- ``ownhead:d`` (A's view, as own:d): the existing inter-instance all-reduce forms G_n from two contributions: A puts
++  H_n(a_n) + (a_hat_(n-d) / 2 - H_(n-d)(a_(n-d))) (H_n(a_n) for n <= d; the bracket waits in a ring of d fp32 slots, cut
++  with the basis of its own step), B puts b_hat_(n-d) / 2 (0; ring in the buffer dtype, as own:d), a_hat / b_hat = the
++  instances' messages as sent; G is exact up to the bf16 rounding of the two contributions and of their sum. State as
++  own:d: basis from Muon's momentum and the gradient applied (G), noise estimate from the pure messages' mean (the extra
++  all-reduce).
++- ``ownhead2:d`` (two weight sets): own2:d with x replaced by H(x): Muon's input becomes c_n (H_n(x_n) + (g_hat - H(x))
++  _(n-d)), computed before the step (the basis is still step n's then), the ring holds g_hat - H(x) (fp32); exchange,
++  shared proxy, xdc_w rows, averaging (avg) and the refusal of saving as own2:d.
++- Both: per coded step one row per part kind in ``<out_dir>/xdc_h_r<rank>.csv`` (H_FIELDS): head coefficients, |x|^2,
++  |H(x)|^2, |H(a) - H(b)|^2 (one all-reduce of the head coefficients across the instances; the basis is orthonormal, so
++  norms are taken on coefficients), |H(g_hat)|^2 (g_hat = the pure messages' mean with ownhead, main_grad with ownhead2),
++  hdiff = |H(a) - H(b)| / |H(g_hat)|; a line on rank 0 with the totals over its instance's ranks. Full Muon step every
++  step; gap head, catch-up and dark hold are refused.
++
++Later tail by rank (2026-12-26, brief L10; ``ownhead:d1+tail:t:d2``, ``ownhead2:d1+tail:t:d2``, t in 2, 5, 10, 25, 50 with
++t > h, d2 > d1): the decoded mean's tail piece arrives d2 steps late instead of d1,
++
++    G_n = H_n(x_n) - H_(n-d1)(x_(n-d1)) + [g_hat_(n-d1) - T_(n-d1)(g_hat_(n-d1))] + T_(n-d2)(g_hat_(n-d2)),
++
++T_s(X) = inv(fwd(X) * [bin > tb]) in the codec's basis of coded step s (min(i, j) >= the cut of t, the head's cut function;
++tb = the last rank bin of t), cut at step s. A piece that cannot have arrived yet contributes nothing (n <= d1: H_n(x_n)
++alone; d1 < n <= d2: no tail). Over a run sum g_hat_s except for the pieces in flight.
++- ownhead (one weight set): each instance cuts the tail of its own message at its step: A puts H_n(a_n) + [a_hat / 2 -
++  T(a_hat) / 2 - H(a)]_(n-d1) + [T(a_hat) / 2]_(n-d2), B puts [b_hat / 2 - T(b_hat) / 2]_(n-d1) + [T(b_hat) / 2]_(n-d2)
++  (T is linear and both use the same basis, so the sum is the formula); both rings fp32 (d1 and d2 slots).
++- ownhead2: Muon's input c_n (H_n(x_n) + [g_hat - T(g_hat) - H(x)]_(n-d1) + [T(g_hat)]_(n-d2)), T cut before the step
++  (the basis is still step n's then); a second fp32 ring of d2 slots.
++Without +tail every number is the L9 module's.
++
++Extrapolated late piece (2026-12-26, brief L12; ``configure(..., extrap=kappa)``, ``XDC_CODEC_LINK_EXTRAP``, kappa >= 0, 0 =
++off): the late piece of the decoded mean is applied as its linear extrapolation by its lateness,
++
++    x_(n-d) + kappa (x_(n-d) - x_(n-d-1)),
++
++x = the bulk piece of plain lag:d (B_s, cut in the basis of its own step as lag applies it; head on time as before) or the
++tail piece of ownhead:d1+tail:t:d2 / ownhead2:d1+tail:t:d2 (d = d2; the head and the middle band as before). Each instance
++extrapolates its own pieces (ownhead's halves of its own message, lag's bulk of its own message, ownhead2's T(g_hat)); the
++extrapolation is linear, so the all-reduce / the common g_hat give the extrapolation of the decoded mean. The ring keeps
++one slot more (d + 1; this step's slot holds x_(n-d-1) and is read before it is overwritten). While x_(n-d-1) does not
++exist (n = d + 1) kappa acts as 0; before x_(n-d) exists nothing is applied for the piece, as without the knob. Over a run
++the applied total is the total without the knob plus kappa (x_last - x_first) of the pieces applied (telescoping).
++Senders, residuals, bits, basis and noise estimates unchanged. Not with gap head or catch-up. Without the knob every
++number is the L10 module's.
++
++Head and bulk late by different amounts (2026-12-26, brief L13; ``headlag:dh+lag:db``, dh, db >= 1; one weight set, no own
++gradient; ``configure(..., hextrap=kappa_h)``, ``XDC_CODEC_LINK_HEXTRAP``): each instance splits its message into the head
++and the bulk piece as lag does (head = inv(C_hat H) in the encode basis of its step, bulk = message - head) and puts
++
++    H_(n-dh) + kappa_h (H_(n-dh) - H_(n-dh-2))  +  B_(n-db) + kappa (B_(n-db) - B_(n-db-1))
++
++into the buffer (kappa = extrap of brief L12, 0 / kappa_h 0 = no extrapolation), so the decoded sum is the same pieces of
++the decoded mean. A piece that has not arrived contributes nothing; an extrapolation whose older piece does not exist yet
++acts as kappa 0. The head extrapolation spans two steps, so it keeps the phase of a period-2 signal. Rings of fp32 pieces:
++head dh slots (+ 2 with kappa_h), bulk db slots (+ 1 with kappa). With dh = db and no extrapolation the pattern takes
++alllag:d's path (the whole message of step n - d; bitwise alllag). hextrap also applies to headlag:d (head dh = d late, bulk
++on time) through the same path; headlag:d, lag:d and alllag:d without the knobs are unchanged. Basis and noise estimate as
++lag (the pure messages' mean from the extra all-reduce). Not with gap head or catch-up.
++
++Momentum-slope extrapolation (2026-12-26, brief L14; ``configure(..., mextrap=kappa_m)``, ``XDC_CODEC_LINK_MEXTRAP``; and the
++raw difference over two steps, ``configure(..., extrap_gap=2)``, ``XDC_CODEC_LINK_EXTRAP=<kappa>:2``): for the late pieces of
++brief L12 / L13 (the bulk of lag:d, the tail of ownhead[2]:d1+tail:t:d2, the bulk of headlag:dh+lag:db) the applied piece is
++
++    P_n + kappa_m (S_n - S_(n-1)),   S_n = mu S_(n-1) + (1 - mu) P_n   (torch.lerp(S, P, 1 - mu); mu = Muon's momentum)
++
++with P_n the raw late piece applied at step n without extrapolation (each instance its own: lag's and headlag+lag's bulk of
++its own message, ownhead's half tail of its own message, ownhead2's common T(g_hat); linear, so the sum is that of the
++decoded mean). S is a shadow per coded matrix in matrix space (fp32, 4 B per value), updated only with raw pieces (no
++feedback) and only on steps with a piece. S starts at the codec's first coded step at the matching piece of the momentum,
++cut in that step's encode basis: lag / headlag+lag: the bulk of Muon's momentum (M - H(M)); ownhead: half the tail of
++Muon's momentum (each instance puts half the tail); ownhead2: the tail of the shared proxy momentum. Muon's momentum there is
++the one after the exact warm-up step (common to both instances with one weight set). The raw difference over two steps,
++x_(n-d) + kappa (x_(n-d) - x_(n-d-2)), keeps a period-2 part unamplified; its rings keep d + 2 slots (kappa acts as 0
++while x_(n-d-2) does not exist). mextrap is not combined with extrap, gap head or catch-up. Without the knobs every number
++is the L13 module's.
++
 +The first step after ``configure`` (no shared history yet) is exchanged exactly ("warm-up"): its
 +own gradients and the exact average initialize the state; the codec runs from the second step on.
 +The state is not checkpointed: a restart begins with a warm-up step again.
@@ -229,7 +563,8 @@ index 0000000..6c4d0ee
 +  either instance's own exact gradient against O1); ``b1_2`` / ``n1``: running sum of the one-step
 +  errors (O_hat - O1) and its count;
 +- ``acc2``: |acc|^2 after the exchange (two clocks; 0 without), ``send``: 1 if the step sent the bulk
-+  (always 1 without the two clocks; per row, not additive).
++  (always 1 without the two clocks; per row, not additive; link: the delivered share of the bulk coefficients);
++  ``drop2`` (2026-12-25): energy discarded in this step (link mode drop; 0 otherwise).
 +
 +Accounting additions (2026-12-24, brief B3; all off by default, so nothing above changes when they are off):
 +
@@ -267,7 +602,8 @@ index 0000000..6c4d0ee
 +shadow momentum and two bias sums fp32 16 B, basis (U, Householder reflectors) ~4.5 B for B:
 +~30 B per value (~3.9 GB per GPU for 0.8B on 4 GPUs per instance); error feedback adds the fp32
 +residual, 4 B per value. The two clocks add acc and the last send's D (fp32, 8 B per value); hold
-+also the held bulk (fp32, 4 B) and one more copy of the gradient shard (the pure messages' sum, 2 B).
++also the held bulk (fp32, 4 B) and one more copy of the gradient shard (the pure messages' sum, 2 B). The link
++impairments add acc and D_send as the clock (8 B); pkt builds a bool mask per part only within a step.
 +"""
 +
 +import csv
@@ -299,17 +635,23 @@ index 0000000..6c4d0ee
 +FLUSH_EVERY = 10  # steps between two appends to the CSV (a planned exit may skip on_train_end)
 +CLOCK_HEAD_BINS = {1: 1, 2: 2, 5: 3, 10: 4, 25: 5, 50: 6}  # two clocks: h (% of the rank) -> last head bin (h = 1: bins 0, 1; ...)
 +CLOCK_MODES = ("burst", "hold")
++LINK_MODES = ("acc", "drop")
++LINK_KINDS = ("per", "rand", "out", "pkt", "lag")
++LINK_PACKET = 32768  # link pkt: coefficients per packet (row-major in the part's wide coefficient matrix); read at configure
 +NOISE_GROUPS = {"T": (0, 1), "U": (2, 4), "M": (5, 6), "L": (7, 7), "W": (0, NB - 1)}  # scheme N: first, last rank bin
 +
 +DITHER_BUCKETS = 16  # B3: phases of the shared dither for the conditional entropy
 +BIN_FIELDS = ("step", "instance", "kind", "bin", "values", "bits", "ent", "used", "entc", "usedc", "sig2", "nu2n", "capped",
 +              "gain_n", "step2_n", "sent")
 +RC_FIELDS = ("step", "instance", "kind", "values", "rc_bits", "ent_bits", "table_bits", "side_bits", "sec")
++W_FIELDS = ("step", "instance", "kind", "parts", "values", "w2", "wd2", "wm2", "wdist", "wmove", "avg")  # brief L8: own2
++H_FIELDS = ("step", "instance", "kind", "parts", "values", "head_values", "x2", "hx2", "hd2", "hg2", "hdiff")  # brief L9
 +
 +LOG_FIELDS = (
 +    "step", "instance", "kind", "parts", "values", "bits", "eA2", "A2", "eG2", "G2",
 +    "eO2", "O2", "dM2", "M2", "bS2", "nS", "eO1_2", "O1_2", "dn2", "b1_2", "n1",
-+    "mom_mismatch", "basis_mismatch", "sec_hook", "sec_opt", "eps2", "acc2", "send",
++    "mom_mismatch", "basis_mismatch", "sec_hook", "sec_opt", "eps2", "acc2", "send", "drop2", "held", "gapn", "gapO2", "gapP2",
++    "catchup",
 +)
 +
 +
@@ -794,12 +1136,18 @@ index 0000000..6c4d0ee
 +    return sums / cnt
 +
 +
-+def noise_caps(D, basis: Basis, bmap, nvals, dither_var):
++def noise_caps(D, basis: Basis, bmap, nvals, dither_var, share=None, prev=None):
 +    """Noise level per bin from D = (A_hat - B_hat) / 2 of the previous step, in the new basis,
 +    minus the dither variance of D (float64, NB), floored at CAP_FLOOR of the mean square.
++    share (link pkt, float64 NB): D holds only this share of each bin's coefficients (the rest is 0), so the mean
++    square is divided by it; a bin with share 0 keeps prev (its previous nu^2).
 +    Returns (cap = sqrt(12) nu (float32), nu^2 (float64))."""
 +    ms = bin_mean_squares(basis.fwd(D), bmap, nvals)
++    if share is not None:
++        ms = torch.where(share > 0, ms / share.clamp_min(1e-300), torch.zeros_like(ms))
 +    nu2 = torch.maximum(ms - dither_var, CAP_FLOOR * ms)
++    if share is not None:
++        nu2 = torch.where(share > 0, nu2, prev)
 +    return (12.0 * nu2).sqrt().float(), nu2
 +
 +
@@ -891,14 +1239,17 @@ index 0000000..6c4d0ee
 +    return dict(msg=_as_sent(pre, dtype), pre=pre, head=None, bulkm=None, bulk=None, inp=Y, q=q, st=st)
 +
 +
-+def two_clock_state(p, Nb, D, dvar, D_send, dvar_send, fac: float, hbm, Nprev, k: float, gen, measure: bool) -> None:
++def two_clock_state(p, Nb, D, dvar, D_send, dvar_send, fac: float, hbm, Nprev, k: float, gen, measure: bool,
++                    share=None) -> None:
 +    """Two clocks: scheme B's shared state of part p (twoclock.update_two). Basis of Nb; head bins (hbm) nu^2
 +    from D (dither variance dvar), bulk bins' from D_send (dvar_send) in the new basis times fac = k / n_dsend;
 +    D_send None (send and warm-up steps): all bins from D (the bulk bins scaled by fac all the same). cap =
-+    sqrt(12 nu^2); with ``measure`` the gains around Nprev with the combined nu^2."""
++    sqrt(12 nu^2); with ``measure`` the gains around Nprev with the combined nu^2. share (link pkt): D is
++    restricted to the coefficients both datacenters delivered, this share per bin (noise_caps)."""
++    prev = p.nu2.clone() if share is not None else None
 +    p.basis.copy_(Basis.build(Nb))
 +    bmap = p.bmap()
-+    _, nu2_t = noise_caps(D.contiguous(), p.basis, bmap, p.nvals, dvar)
++    _, nu2_t = noise_caps(D.contiguous(), p.basis, bmap, p.nvals, dvar, share, prev)
 +    if D_send is None:
 +        nu2_b = nu2_t
 +    else:
@@ -919,6 +1270,243 @@ index 0000000..6c4d0ee
 +        return entropy_bits(q, bmap, NB) + SIDE * NB
 +    ent = entropy_per_bin(q, bmap)
 +    return sum([ent[b] + SIDE if b <= hb else 0.0 for b in range(NB)])
++
++
++def parse_link(spec) -> Optional[dict]:
++    """Link impairments: 'h:mode:pattern' -> dict(spec, h, hb, mode, kind, k, p, P, L, head); None or '' -> None (off).
++    pattern: per:k | rand:p | out:P:L | pkt:p, with '+h' after rand / out / pkt (the head is hit too); lag:d (bulk
++    applied d coded steps late), lag:d+pkt:p[+h] (kind pkt with lag d). d["lag"] = d (0 without). own2:d (brief L8): kind
++    per with k 1 (the exchange), late "own2", d["own2"] = d (lag 0). Brief L13: headlag:dh+lag:db = kind lag, late "split",
++    hlag dh, blag db, lag max(dh, db). Brief L9: ownhead:d = kind lag (lag d, as own:d),
++    late "ownhead"; ownhead2:d = kind per with k 1, own2 = d (as own2:d), late "ownhead2"; both d["ownhead"] = d. Brief L10:
++    ownhead[2]:d1+tail:t:d2 adds d["tail"] = (t, d2) (t a head size above h, d2 > d1)."""
++    if spec is None or spec == "":
++        return None
++    err = ValueError(f"xdc_codec: link must be h:mode:pattern (h 1, 2, 5, 10, 25 or 50; mode acc or drop; pattern per:k, "
++                     f"rand:p, out:P:L, pkt:p, lag:d, lag:d+pkt:p, per:k+lag:d, alllag:d, headlag:d, own:d, own:inf, own2:d, "
++                     f"ownhead:d or ownhead2:d (optionally +tail:t:d2, t > h, d2 > d), headlag:dh+lag:db with "
++                     f"0 <= p < 1, k >= 1, "
++                     f"d >= 1, 0 <= L < P, "
++                     f"'+h' after rand / out / pkt), got {spec!r}")
++    if not isinstance(spec, str):
++        raise err
++    head = spec.endswith("+h")
++    parts = (spec[:-2] if head else spec).split(":")
++    if len(parts) < 4:
++        raise err
++    try:
++        h, mode, kind, rest = int(parts[0]), parts[1], parts[2], parts[3:]
++        d = dict(spec=spec, h=h, mode=mode, kind=kind, k=1, p=0.0, P=1, L=0, head=head, lag=0)
++        if kind == "lag":
++            m = re.fullmatch(r"lag:([0-9]+)(?:\+pkt:([0-9]*\.?[0-9]+))?", ":".join(parts[2:]))
++            ok = m is not None and int(m.group(1)) >= 1
++            if ok:
++                d["lag"] = int(m.group(1))
++                if m.group(2) is not None:
++                    d["kind"], d["p"] = "pkt", float(m.group(2))
++                    ok = 0.0 <= d["p"] < 1.0
++                else:
++                    ok = not head
++        elif kind == "own" and len(rest) == 1 and not head:  # brief L7: own gradient now, the other's message d late
++            d["kind"], d["late"] = "lag", "own"
++            d["own"] = "inf" if rest[0] == "inf" else int(rest[0])
++            d["lag"] = 0 if d["own"] == "inf" else d["own"]
++            ok = d["own"] == "inf" or d["own"] >= 1
++        elif kind == "own2" and len(rest) == 1 and not head:  # brief L8: two weight sets; the exchange is per:1's
++            d["late"], d["own2"] = "own2", int(rest[0])
++            d["kind"] = "per"
++            ok = d["own2"] >= 1
++        elif kind in ("ownhead", "ownhead2") and not head:  # brief L9: own head now (L10: optional +tail:t:d2)
++            m = re.fullmatch(rf"{kind}:([0-9]+)(?:\+tail:([0-9]+):([0-9]+))?", ":".join(parts[2:]))
++            ok = m is not None
++            if ok:
++                d["late"], d["ownhead"] = kind, int(m.group(1))
++                if kind == "ownhead":  # one weight set (as own:d)
++                    d["kind"], d["lag"] = "lag", d["ownhead"]
++                else:  # two weight sets (as own2:d)
++                    d["kind"], d["own2"] = "per", d["ownhead"]
++                ok = d["ownhead"] >= 1
++                if m.group(2) is not None:  # brief L10: the tail from t% of the ranks d2 steps late
++                    d["tail"] = (int(m.group(2)), int(m.group(3)))
++                    ok = ok and d["tail"][0] in CLOCK_HEAD_BINS and d["tail"][0] > h and d["tail"][1] > d["ownhead"]
++        elif kind in ("alllag", "headlag") and len(rest) == 1 and not head:  # brief L6: whole message / head late
++            d["lag"], d["kind"] = int(rest[0]), "lag"
++            d["late"] = "all" if kind == "alllag" else "head"
++            ok = d["lag"] >= 1
++        elif kind == "headlag" and len(rest) == 2 and not head:  # brief L13: headlag:dh+lag:db, head dh late, bulk db late
++            m = re.fullmatch(r"headlag:([0-9]+)\+lag:([0-9]+)", ":".join(parts[2:]))
++            ok = m is not None and int(m.group(1)) >= 1 and int(m.group(2)) >= 1
++            if ok:
++                d["kind"], d["late"], d["hlag"], d["blag"] = "lag", "split", int(m.group(1)), int(m.group(2))
++                d["lag"] = max(d["hlag"], d["blag"])
++        elif kind == "per" and not head:  # per:k, or per:k+lag:d (brief L4)
++            m = re.fullmatch(r"per:([0-9]+)(?:\+lag:([0-9]+))?", ":".join(parts[2:]))
++            ok = m is not None and int(m.group(1)) >= 1
++            if ok:
++                d["k"] = int(m.group(1))
++                if m.group(2) is not None:
++                    d["lag"] = int(m.group(2))
++                    ok = d["lag"] >= 1
++        elif kind in ("rand", "pkt") and len(rest) == 1:
++            d["p"] = float(rest[0])
++            ok = 0.0 <= d["p"] < 1.0
++        elif kind == "out" and len(rest) == 2:
++            d["P"], d["L"] = int(rest[0]), int(rest[1])
++            ok = d["P"] >= 1 and 0 <= d["L"] < d["P"]
++        else:
++            ok = False
++    except ValueError:
++        ok = False
++    if not ok or h not in CLOCK_HEAD_BINS or mode not in LINK_MODES:
++        raise err
++    d["hb"] = CLOCK_HEAD_BINS[h]
++    return d
++
++
++def link_tag(lk: dict) -> str:
++    """Compact spec for run names (launch.sh's -lk tag): 5:acc:out:50:5+h -> 5aout50x5h, 5:acc:lag:1+pkt:0.1 ->
++    5alag1pkt0.1."""
++    k = lk["kind"]
++    # brief L10: +tail:t:d2 -> tail<t>d<d2> (5:acc:ownhead:1+tail:25:2 -> 5aownhead1tail25d2)
++    tail = f"tail{lk['tail'][0]}d{lk['tail'][1]}" if lk.get("tail") else ""
++    if lk.get("late") == "ownhead":  # brief L9: 5:acc:ownhead:1 -> 5aownhead1
++        return f"{lk['h']}{lk['mode'][0]}ownhead{lk['ownhead']}{tail}"
++    if lk.get("late") == "ownhead2":  # brief L9: 5:acc:ownhead2:1 -> 5aownhead2d1
++        return f"{lk['h']}{lk['mode'][0]}ownhead2d{lk['ownhead']}{tail}"
++    if lk.get("late") == "own2":  # brief L8: 5:acc:own2:2 -> 5aown2d2 (not 5aown22, which would read as own:22)
++        return f"{lk['h']}{lk['mode'][0]}own2d{lk['own2']}"
++    if lk.get("late") == "own":  # brief L7: 5:acc:own:2 -> 5aown2, own:inf -> 5aowninf
++        return f"{lk['h']}{lk['mode'][0]}own{lk['own']}"
++    if lk.get("late") == "split":  # brief L13: 5:acc:headlag:2+lag:1 -> 5aheadlag2lag1
++        return f"{lk['h']}{lk['mode'][0]}headlag{lk['hlag']}lag{lk['blag']}"
++    if lk["lag"] and k == "per":  # brief L4: 5:acc:per:2+lag:1 -> 5aper2lag1
++        return f"{lk['h']}{lk['mode'][0]}per{lk['k']}lag{lk['lag']}"
++    if lk["lag"]:
++        par = {"all": "all", "head": "head"}.get(lk.get("late"), "") + f"lag{lk['lag']}" + ("pkt" + lk["spec"].split("+pkt:")[1].replace("+h", "") if k == "pkt" else "")
++        return f"{lk['h']}{lk['mode'][0]}{par}{'h' if lk['head'] else ''}"
++    par = {"per": str(lk["k"]), "out": f"{lk['P']}x{lk['L']}"}.get(k) or lk["spec"].split(":")[3].replace("+h", "")
++    return f"{lk['h']}{lk['mode'][0]}{k}{par}{'h' if lk['head'] else ''}"
++
++
++def link_jbar(lk: dict) -> float:
++    """Mean number of coded steps whose bulk a delivered bulk message holds (acc: per k, rand / pkt 1 / (1 - p), out
++    P / (P - L); drop: 1)."""
++    if lk["mode"] == "drop" or lk["kind"] == "lag":
++        return 1.0
++    if lk["kind"] == "per":
++        return float(lk["k"])
++    if lk["kind"] == "out":
++        return lk["P"] / (lk["P"] - lk["L"])
++    return 1.0 / (1.0 - lk["p"])
++
++
++def link_step(lk: dict, n: int) -> str:
++    """What coded step n (1 = first) delivers under a step pattern: 'send' (head and bulk), 'head' (head only), 'lost'
++    (nothing: +h). Packet loss: 'pkt' (decided per packet, link_packets)."""
++    kind = lk["kind"]
++    if kind == "pkt":
++        return "pkt"
++    if kind == "lag":  # every step sends head and bulk (the bulk is applied d steps later)
++        return "send"
++    if kind == "per":
++        ok = n % lk["k"] == 0
++    elif kind == "rand":
++        ok = not float(torch.rand(1, generator=make_gen("cpu", "xdclink", n), dtype=torch.float64)) < lk["p"]
++    else:
++        ok = (n - 1) % lk["P"] < lk["P"] - lk["L"]
++    if ok:
++        return "send"
++    return "lost" if lk["head"] else "head"
++
++
++def link_packets(lk: dict, n: int, name: str, idx: int, inst: int, npk: int) -> torch.Tensor:
++    """Packet loss: delivered flags (CPU bool, npk) of the packets of part idx of matrix name sent by datacenter inst on
++    coded step n; every packet lost independently with probability p."""
++    u = torch.rand(npk, generator=make_gen("cpu", "xdclink", n, name, idx, inst), dtype=torch.float64)
++    return u >= lk["p"]
++
++
++def packet_counts(bmap: torch.Tensor, packet: int) -> torch.Tensor:
++    """Coefficients of each rank bin in each packet (row-major packets of ``packet`` coefficients): CPU float64,
++    packets x NB."""
++    npk = -(-bmap.numel() // packet)
++    pk = torch.arange(bmap.numel(), device=bmap.device) // packet
++    cnt = torch.bincount(pk * NB + bmap.flatten(), minlength=npk * NB)
++    return cnt.view(npk, NB).double().cpu()
++
++
++def packet_mask(ok: torch.Tensor, packet: int, m: int, n: int, H: Optional[torch.Tensor]) -> torch.Tensor:
++    """Delivered coefficients (bool m x n, ok's device) from the delivered packets; H (bool m x n): coefficients that
++    are delivered anyway (the head unless +h), else None."""
++    S = ok.repeat_interleave(packet)[: m * n].view(m, n)
++    return S | H if H is not None else S
++
++
++def encode_link(X, basis: Basis, bmap, gains, gbar, cap, alpha: float, gen: torch.Generator, hb: int, kind: str, acc=None,
++                mask=None, dtype=torch.bfloat16, split: bool = False) -> dict:
++    """Link impairments, one part (wide, units of A). kind: 'send' / 'head' = encode_two_clock (burst) send / non-send
++    step; 'lost': nothing delivered (symbols with X's steps for the per-bin statistics only); 'pkt': Y = X + acc
++    (Y = X when acc is None), C = fwd(Y) quantized as the clock's send step, message = inv(C_hat * S), undelivered =
++    inv(C * ~S), S = mask (bool; None: every coefficient delivered, then this is the clock's send step).
++    Returns encode_two_clock's dict plus und = what was not delivered this step (entry space; None: nothing), src = the
++    quantized source (X or Y); inp = the delivered part of the coded input (eps = inp - message as sent).
++    split (lag; kinds send / pkt): the same message, quantities and arithmetic, plus head = the head piece inv(C_hat * H)
++    (pkt: inv(C_hat * S * H); non-finite -> 0) rounded to ``dtype`` as sent and bulkm = msg - head (fp32)."""
++    if split and kind in ("send", "pkt"):
++        stX = b_steps(alpha, s64(X).div(X.numel()).sqrt().float(), gains, gbar, cap)
++        if acc is None:
++            Y, st = X, stX
++        else:
++            Y = X + acc
++            hbm = torch.arange(NB, device=X.device) <= hb
++            st = torch.where(hbm, stX, b_steps(alpha, s64(Y).div(Y.numel()).sqrt().float(), gains, gbar, cap))
++        C = basis.fwd(Y)
++        Ch, q = quantize(C, st[bmap], gen)
++        Hf = (bmap <= hb).to(C.dtype)
++        if mask is None:
++            und, inp = None, Y
++            raw = basis.inv(Ch)
++            pre = torch.where(torch.isfinite(raw), raw, Y)
++            rh = basis.inv(Ch * Hf)
++        else:
++            Sf = mask.to(C.dtype)
++            und = basis.inv(C * (1.0 - Sf))
++            inp = Y - und
++            raw = basis.inv(Ch * Sf)
++            pre = torch.where(torch.isfinite(raw), raw, inp)
++            rh = basis.inv(Ch * (Sf * Hf))
++        msg = _as_sent(pre, dtype)
++        head = _as_sent(torch.where(torch.isfinite(rh), rh, torch.zeros_like(rh)), dtype)
++        return dict(msg=msg, pre=pre, head=head, bulkm=msg - head, bulk=None, inp=inp, q=q, st=st, und=und, src=Y)
++    if kind == "head":
++        o = encode_two_clock(X, basis, bmap, gains, gbar, cap, alpha, gen, hb, False, None, "burst", dtype)
++        o["und"], o["src"] = o["bulk"], X
++        return o
++    if kind == "send" or (kind == "pkt" and mask is None):
++        o = encode_two_clock(X, basis, bmap, gains, gbar, cap, alpha, gen, hb, True, acc, "burst", dtype)
++        o["und"], o["src"] = None, o["inp"]
++        return o
++    stX = b_steps(alpha, s64(X).div(X.numel()).sqrt().float(), gains, gbar, cap)
++    if kind == "lost":
++        _, q = quantize(basis.fwd(X), stX[bmap], gen)
++        z = torch.zeros_like(X)
++        return dict(msg=z, pre=z, head=None, bulkm=None, bulk=None, inp=z, q=q, st=stX, und=X, src=X)
++    if kind != "pkt":
++        raise ValueError(f"encode_link: unknown kind {kind!r}")
++    if acc is None:
++        Y, st = X, stX
++    else:
++        Y = X + acc
++        hbm = torch.arange(NB, device=X.device) <= hb
++        st = torch.where(hbm, stX, b_steps(alpha, s64(Y).div(Y.numel()).sqrt().float(), gains, gbar, cap))
++    C = basis.fwd(Y)
++    Ch, q = quantize(C, st[bmap], gen)
++    Sf = mask.to(C.dtype)
++    und = basis.inv(C * (1.0 - Sf))
++    inp = Y - und
++    raw = basis.inv(Ch * Sf)
++    pre = torch.where(torch.isfinite(raw), raw, inp)
++    return dict(msg=_as_sent(pre, dtype), pre=pre, head=None, bulkm=None, bulk=None, inp=inp, q=q, st=st, und=und, src=Y)
 +
 +
 +def split_parts(x: torch.Tensor, qkv: Optional[List[int]]) -> List[torch.Tensor]:
@@ -983,6 +1571,12 @@ index 0000000..6c4d0ee
 +        self.basis = None
 +        self.Qr = None  # scheme R: warm start of the power iteration (n x r, fp32), set on the first coded step
 +        self.r = 0
++        # link impairments (set by _Codec): this step's kind, delivered share per bin (pkt with losses, else None), mask
++        # bits, delivered packet flags (pkt), packets, coefficients per (packet, bin), dropped energy, delivered / all
++        # bulk coefficients, caps / nu^2 used at encode when rescaled (else None)
++        self.lk_kind, self.lk_share, self.lk_maskbits, self.lk_ok = None, None, 0.0, None
++        self.lk_npk, self.lk_counts, self.lk_drop2, self.lk_dlv, self.lk_nbulk = 0, None, 0.0, 0.0, 0.0
++        self.lk_cap = self.lk_nu2 = None
 +        if scheme == "N":  # band noise: group of rank bins and its number of coefficients
 +            self.g_lo, self.g_hi = NOISE_GROUPS[group]
 +            self.n_g = sum(self.nvals[self.g_lo : self.g_hi + 1])
@@ -1073,6 +1667,31 @@ index 0000000..6c4d0ee
 +        self.err[1] = s64(A)
 +        return o
 +
++    def encode_link(self, X, A, alpha: float, gen, hb: int, kind: str, acc, mask, dtype, cap, split: bool = False) -> dict:
++        """Link impairments: encode_link of X = A + eps (wide) with the caps ``cap``; keeps the steps, the symbols and
++        |A_hat - A|^2, |A|^2 as encode_clock (A_hat = the pure message before the rounding)."""
++        o = encode_link(X, self.basis, self.bmap(), self.gains, self.gbar, cap, alpha, gen, hb, kind, acc, mask, dtype, split)
++        self.steps.copy_(o["st"])
++        self._set_q(torch.nan_to_num(o["q"], nan=0.0, posinf=0.0, neginf=0.0))
++        self.err[0] = s64(o["pre"] - A)
++        self.err[1] = s64(A)
++        return o
++
++    def bits_link(self, hb: int) -> float:
++        """Link impairments: bits of what this step delivered (lk_kind): send all bins (= bits("B")), head the head
++        bins, lost 0, pkt per bin x its delivered share (all bins as B when every packet arrived); + the mask bits."""
++        kind = self.lk_kind
++        if kind == "lost":
++            b = 0.0
++        elif kind == "send" or (kind == "pkt" and self.lk_share is None):
++            b = self.bits("B")
++        elif kind == "head":
++            b = two_clock_bits(self.q, self.bmap(), hb, False)
++        else:
++            ent = entropy_per_bin(self.q, self.bmap())
++            b = sum([s * (ent[i] + SIDE) for i, s in enumerate(self.lk_share)])
++        return b + self.lk_maskbits
++
 +    def bits_lowmem(self, scheme: str) -> float:
 +        """bits(scheme) with entropy_bits_lowmem (lean): the same number, small temporaries."""
 +        if scheme == "N":
@@ -1105,11 +1724,12 @@ index 0000000..6c4d0ee
 +            self.gains.copy_(gains)
 +            self.gbar.copy_(gbar)
 +
-+    def bin_stats(self, Xc: torch.Tensor, u: torch.Tensor, hb: int) -> None:
++    def bin_stats(self, Xc: torch.Tensor, u: torch.Tensor, hb: int, share=None) -> None:
 +        """B3 (scheme B): per rank bin of this step's message, a row of BIN_FIELDS[4:-1] (values, bits as counted,
 +        ent, used, entc, usedc, sig2, nu2n, capped, gain_n, step2_n) and the sent flag, kept in self.bstat. Xc: the
 +        coefficients' source that was quantized (wide; A, A + eps, or the two clocks' X / Y), u: its dither; bins
-+        <= hb are in the message."""
++        <= hb are in the message. Link: share (list, NB) = each bin's delivered share (sent and bits scaled by it;
++        hb ignored); lk_cap / lk_nu2 (when set) = the caps / nu^2 used at encode."""
 +        nv = torch.tensor([max(v, 1) for v in self.nvals], dtype=torch.float64, device=Xc.device)
 +        if self.q is not None and self.bias_s is None:  # lean: row chunks (same entropies; sig2 summed per chunk)
 +            ent, used, entc, usedc = bin_entropies_lowmem(self.q, self.rb, u)
@@ -1126,10 +1746,12 @@ index 0000000..6c4d0ee
 +            ent, used, entc, usedc = bin_entropies(self.q, bm, u)
 +            sig = (bin_mean_squares(self.basis.fwd(Xc), bm, self.nvals) * nv).tolist()
 +        nu2, cap, st, g = self.nu2.tolist(), self.cap.tolist(), self.steps.tolist(), self.gains.tolist()
++        if self.lk_cap is not None:
++            nu2, cap = self.lk_nu2.tolist(), self.lk_cap.tolist()
 +        rows = []
 +        for b in range(NB):
 +            n = float(self.nvals[b])
-+            sent = 1.0 if b <= hb else 0.0
++            sent = (1.0 if b <= hb else 0.0) if share is None else float(share[b])
 +            capped = n if (cap[b] > 0 and st[b] >= cap[b] * (1 - 1e-6)) else 0.0
 +            rows.append([n, sent * (ent[b] + TABLE * used[b] + SIDE), ent[b], used[b], entc[b], usedc[b], sig[b],
 +                         nu2[b] * n, capped, g[b] * n, st[b] * st[b] * n, sent])
@@ -1141,11 +1763,22 @@ index 0000000..6c4d0ee
 +        self.basis.copy_(Basis.build(Nb))
 +
 +    def update_state_two(self, M_next, g, D, dvar, D_send, dvar_send, fac: float, hbm, k: float, mu: float,
-+                         nesterov: bool, gen, measure: bool) -> None:
-+        """Two clocks: update_state with the bulk bins' noise from D_send (two_clock_state)."""
++                         nesterov: bool, gen, measure: bool, share=None) -> None:
++        """Two clocks: update_state with the bulk bins' noise from D_send (two_clock_state). share: link pkt."""
 +        Nb = (mu * mu) * M_next + (1 - mu * mu) * g
 +        Nprev = (torch.lerp(g, M_next, mu) if nesterov else M_next) if measure else None
-+        two_clock_state(self, Nb, D, dvar, D_send, dvar_send, fac, hbm, Nprev, k, gen, measure)
++        two_clock_state(self, Nb, D, dvar, D_send, dvar_send, fac, hbm, Nprev, k, gen, measure, share)
++
++    def update_basis_lost(self, M_next, g, k: float, mu: float, nesterov: bool, gen, measure: bool) -> None:
++        """Link, a step that delivered nothing (+h): the basis of mu^2 M_next + (1 - mu^2) g (g = 0) and, with
++        ``measure``, the gains at the kept nu^2; caps and nu^2 stay."""
++        Nb = (mu * mu) * M_next + (1 - mu * mu) * g
++        self.basis.copy_(Basis.build(Nb))
++        if measure:
++            Nprev = torch.lerp(g, M_next, mu) if nesterov else M_next
++            gains, gbar = measure_gains(Nprev, k, self.basis, self.bmap(), self.nvals, self.nu2, gen)
++            self.gains.copy_(gains)
++            self.gbar.copy_(gbar)
 +
 +    def persistent_bytes(self) -> int:
 +        tensors = [t for t in (self.q, self.bias_s, self.bias_1) if t is not None]
@@ -1199,6 +1832,7 @@ index 0000000..6c4d0ee
 +            if clock[2] == "hold":
 +                self.hold = torch.zeros(self.shape, dtype=torch.float32, device=device)
 +        self.c = 1.0
++        self.lk_acc = False  # link: acc holds something (a step since the last full delivery left a remainder)
 +
 +    def slice(self, flat: torch.Tensor) -> torch.Tensor:
 +        return flat[self.off : self.off + self.numel].view(self.shape)
@@ -1243,10 +1877,69 @@ index 0000000..6c4d0ee
 +        self.rc_part = None  # B3: (entry, part) coded by the arithmetic coder (the smallest part of the rank)
 +        self.prev_st2 = None  # error feedback, B: both instances' steps^2 of the previous exchange
 +        self.clock = cfg.get("clock")  # two clocks: (k, h, mode) or None
++        self.link = cfg.get("link")  # link impairments: parse_link dict or None
 +        if self.clock is not None:
 +            self.ck, self.hb, self.cmode = self.clock[0], CLOCK_HEAD_BINS[self.clock[1]], self.clock[2]
++        elif self.link is not None:
++            self.ck, self.hb, self.cmode = self.link["k"], self.link["hb"], "burst"
 +        else:
 +            self.ck, self.hb, self.cmode = 1, NB - 1, "burst"
++        # link: packet size, mean steps per delivered bulk, coded step of the cached step kind, step kind ('send', 'head',
++        # 'lost', 'pkt'), coded steps whose bulk acc holds (step patterns, acc), steps in this step's bulk, cap rescaling
++        self.packet = int(LINK_PACKET)
++        self.lk_jbar = link_jbar(self.link) if self.link is not None else 1.0
++        self.lk_n, self.lk_kind, self.lk_held, self.lk_j, self.lk_scale = 0, None, 0, 1, 1.0
++        # brief L2: bulk lag d (0: none); dark-step reaction ("step" or "hold"), its per-step decision, held steps
++        self.lag = self.link["lag"] if self.link is not None else 0
++        self.own = self.link is not None and self.link.get("late") == "own"  # brief L7 (own:inf has lag 0)
++        # brief L8: two weight sets (own2:d; 0 = off), weight averaging every R coded steps (0 = never), CSV rows, averages
++        self.own2 = int(self.link.get("own2", 0)) if self.link is not None else 0
++        self.avg = int(cfg.get("avg", 0) or 0)
++        self.w_rows: List[list] = []
++        self.n_avg = 0
++        # brief L9: own head now (ownhead: one weight set, kind lag as own:d; ownhead2: two weight sets, own2 = d), the
++        # head-agreement rows
++        late = self.link.get("late") if self.link is not None else None
++        self.ownhead = late == "ownhead"
++        self.oh2 = late == "ownhead2"
++        self.h_rows: List[list] = []
++        # brief L10: the later tail (t, d2) or None, and the last rank bin of t (the tail = the bins above it)
++        self.tail = self.link.get("tail") if self.link is not None else None
++        self.tb = CLOCK_HEAD_BINS[self.tail[0]] if self.tail is not None else None
++        # brief L12: extrapolation factor kappa of the late piece (0 = off): the bulk of plain lag:d, the tail of +tail
++        self.extrap = float(cfg.get("extrap", 0.0) or 0.0)
++        self.ex_lag = self.extrap > 0 and self.link is not None and self.link["kind"] == "lag" and self.link.get("late") is None
++        self.ex_tail = self.extrap > 0 and self.tail is not None
++        # brief L14: the raw difference over ex_gap steps (1 = brief L12's, 2 = x_(n-d) - x_(n-d-2)); the momentum-slope
++        # extrapolation kappa_m (0 = off) of the same late pieces: x + kappa_m (S_n - S_(n-1)), S = EMA (Muon's mu) of x
++        self.ex_gap = int(cfg.get("extrap_gap", 1) or 1)
++        self.mextrap = float(cfg.get("mextrap", 0.0) or 0.0)
++        self.mx_lag = self.mextrap > 0 and self.link is not None and self.link["kind"] == "lag" and self.link.get("late") is None
++        self.mx_tail = self.mextrap > 0 and self.tail is not None
++        # brief L13: head and bulk late by different amounts (headlag:dh+lag:db), head extrapolation over two steps
++        # (kappa_h, also for headlag:d); split = the path with a head ring and a bulk ring (db 0: bulk on time); dh = db
++        # without extrapolation takes alllag's path (late mode "all", bitwise alllag:d)
++        self.hextrap = float(cfg.get("hextrap", 0.0) or 0.0)
++        late = self.link.get("late") if self.link is not None else None
++        self.late_mode = (self.link.get("late", "bulk") or "bulk") if self.link is not None else "bulk"
++        self.split, self.dh, self.db = False, 0, 0
++        if late == "split":
++            self.dh, self.db = self.link["hlag"], self.link["blag"]
++            if self.dh == self.db and self.extrap == 0 and self.hextrap == 0 and self.mextrap == 0:
++                self.late_mode = "all"
++            else:
++                self.split = True
++        elif late == "head" and self.hextrap > 0:
++            self.split, self.dh, self.db = True, self.link["lag"], 0
++        self.dark = cfg.get("dark") or "step"
++        self.hold_key, self.hold_flag, self.n_held = None, False, 0
++        # brief L3: gap mode ("full" or "head"), its per-step decision, the coded matrices by main param (head), this
++        # step's restriction statistics per part kind ([parts, tensor(|O|^2, |P O|^2)]), restricted matrices, steps
++        self.gap = cfg.get("gap") or "full"
++        self.gap_key, self.gap_flag, self.gap_entries, self.gap_stats, self.gap_mats, self.n_gap = None, False, {}, {}, 0, 0
++        # brief L5: catch-up (None, ("fixed", c) or ("auto", cap)), its per-step value, the coded step of the last bulk step
++        self.catchup = cfg.get("catchup")
++        self.cu_key, self.cu_val, self.cu_last = None, 0.0, None
 +        self.acc_filled = False  # two clocks: acc holds bulk (a non-send step since the last send)
 +        self.hold_left = 0  # hold: coded steps after this one in which the last send's bulk is still applied
 +        self.n_dsend = 1  # the bulk bins' noise is scaled by k / n_dsend (1 until the first send: warm-up D)
@@ -1337,6 +2030,9 @@ index 0000000..6c4d0ee
 +        return self.clock is None or (self.n_coded + 1) % self.ck == 0
 +
 +    def _encode(self, e: _Entry) -> None:
++        if self.link is not None:
++            self._encode_link(e)
++            return
 +        if self.clock is not None:
 +            self._encode_clock(e)
 +            return
@@ -1408,11 +2104,224 @@ index 0000000..6c4d0ee
 +        """B3: this coded step writes the per-bin statistics (scheme B, every bins_every-th coded step)."""
 +        return self.bins_every > 0 and self.scheme == "B" and self.ready and self.n_coded % self.bins_every == 0
 +
-+    def _bin_stats(self, e: _Entry, p: _Part, Xc: torch.Tensor, hb: int) -> None:
++    def _bin_stats(self, e: _Entry, p: _Part, Xc: torch.Tensor, hb: int, share=None) -> None:
 +        # the dither of this part and step, regenerated from its seed (quantize draws it first, with Xc's shape)
 +        gen = make_gen(Xc.device, "xdc", self.step, e.name, p.idx, self.instance)
 +        u = torch.rand(Xc.shape, generator=gen, device=Xc.device, dtype=Xc.dtype) - 0.5
-+        p.bin_stats(Xc, u, hb)
++        p.bin_stats(Xc, u, hb, share)
++
++    def _link_now(self) -> str:
++        """Link: this coded step's kind (cached per coded step; every hook of the step sees the same n) and, for a step
++        pattern, j (steps of bulk a delivered message holds) and the encode-time rescaling j / jbar of the bulk caps."""
++        n = self.n_coded + 1
++        if self.lk_n != n:
++            self.lk_n = n
++            self.lk_kind = link_step(self.link, n)
++            if self.link["kind"] == "pkt":
++                self.lk_j = self.lk_jbar
++            else:
++                self.lk_j = self.lk_held + 1 if self.link["mode"] == "acc" else 1
++            self.lk_scale = self.lk_j / self.lk_jbar if self.lk_kind == "send" else 1.0
++        return self.lk_kind
++
++    def _link_part(self, e: _Entry, p: _Part, kind: str, dev):
++        """Link: this datacenter's delivered mask of part p (pkt: bool m x n on dev, None if every packet arrived;
++        else None), and the part's bookkeeping for bits / logging: lk_kind, lk_share, lk_maskbits, lk_ok, lk_dlv."""
++        p.lk_ok, p.lk_share, p.lk_maskbits = None, None, 0.0
++        mask = None
++        if kind == "pkt":
++            ok = link_packets(self.link, self.lk_n, e.name, p.idx, self.instance, p.lk_npk)
++            p.lk_ok, p.lk_maskbits = ok, float(p.lk_npk)
++            dl = p.lk_counts[ok].sum(0)  # delivered coefficients per bin
++            nv = torch.tensor([max(v, 1) for v in p.nvals], dtype=torch.float64)
++            share = dl / nv
++            if not self.link["head"]:
++                share[: self.hb + 1] = 1.0
++            p.lk_dlv = float(dl[self.hb + 1 :].sum())
++            if not bool(ok.all()):
++                p.lk_share = share.tolist()
++                H = None if self.link["head"] else (p.bmap() <= self.hb)
++                okd = ok.pin_memory().to(dev, non_blocking=True)
++                mask = packet_mask(okd, self.packet, p.m, p.n, H)
++            else:
++                p.lk_dlv = p.lk_nbulk
++        else:
++            p.lk_dlv = p.lk_nbulk if kind == "send" else 0.0
++        p.lk_kind = kind
++        return mask
++
++    def _encode_link(self, e: _Entry) -> None:
++        """Link impairments (encode_link per part, burst): the view gets the message; eps = inp - message as sent;
++        acc: zeroed on a send step, += what was not delivered on head / lost steps, = it on pkt steps (mode acc); mode
++        drop: what was not delivered is discarded (its energy kept for drop2)."""
++        scale = self._own_scale()
++        kind = self._link_now()
++        drop = self.link["mode"] == "drop"
++        A_full = e.slice(e.rec.own).float() * scale
++        resid = self._resid_in(e)
++        X_full = A_full + resid
++        use_acc = e.lk_acc and kind in ("send", "pkt")
++        dtype = e.rec.view.dtype
++        dev = X_full.device
++        hbm = torch.arange(NB, device=dev) <= self.hb
++        bins = self._bins_now()
++        outs = []
++        for p, Xp, Ap, Cp in zip(e.parts, split_parts(X_full, e.qkv), split_parts(A_full, e.qkv), split_parts(e.acc, e.qkv)):
++            T = p.transpose
++            Xw = wide(Xp, T).contiguous()
++            gen = make_gen(Xw.device, "xdc", self.step, e.name, p.idx, self.instance)
++            accw = wide(Cp, T).contiguous() if use_acc else None
++            mask = self._link_part(e, p, kind, dev)
++            cap, p.lk_cap, p.lk_nu2 = p.cap, None, None
++            if self.lk_scale != 1.0:  # bulk bins' noise for the j steps this message holds (j / jbar of the state's)
++                cap = torch.where(hbm, p.cap, p.cap * math.sqrt(self.lk_scale))
++                p.lk_cap, p.lk_nu2 = cap, torch.where(hbm, p.nu2, p.nu2 * self.lk_scale)
++            o = p.encode_link(Xw, wide(Ap, T), self.alpha, gen, self.hb, kind, accw, mask, dtype, cap,
++                              self.lag > 0 and not (self.own or self.ownhead))
++            if bins:
++                if kind == "send":
++                    self._bin_stats(e, p, o["src"], NB - 1)
++                elif kind == "head":
++                    self._bin_stats(e, p, o["src"], self.hb)
++                else:
++                    self._bin_stats(e, p, o["src"], NB - 1, p.lk_share or ([0.0] * NB if kind == "lost" else [1.0] * NB))
++            if kind == "lost":  # nothing was sent: no dither in the next step's D (eps = 0)
++                p.steps.zero_()
++            outs.append(o)
++
++        def full(key):
++            return merge_parts([wide(o[key], p.transpose) for o, p in zip(outs, e.parts)], e.qkv, e.shape)
++
++        msg = full("msg")  # message as sent, units of A
++        sent = e.slice(e.rec.view)
++        head = bulk = late = None
++        if self.own or self.ownhead:  # brief L7: A puts a_n - a_(n-d) / 2, B puts b_hat_(n-d) / 2; the all-reduce forms G_n
++            dl = self.lag  # 0 for own:inf (never corrected)
++            slot = (self.lk_n - 1) % dl if dl else 0
++            late = e.lag_bulk[slot] if dl else None  # a_(n-d) (A) / b_hat_(n-d) (B), in the buffer dtype
++            tl = self.tail is not None and self.ownhead  # brief L10: the own message's tail waits d2 steps (fp32 ring)
++            if tl:
++                slot2 = (self.lk_n - 1) % self.tail[1]
++                late2 = e.tail_ring[slot2]  # T_(n-d2)(own message) / 2, None for n <= d2
++                if self.ex_tail:  # brief L12: d2 + 1 slots; the late tail extrapolated (slot2 holds T_(n-d2-1) / 2)
++                    ring = self.tail[1] + self.ex_gap  # brief L14: d2 + 2 slots for the raw difference over two steps
++                    slot2 = (self.lk_n - 1) % ring
++                    late2 = self._extrap(e.tail_ring[(self.lk_n - 1 - self.tail[1]) % ring], e.tail_ring[slot2])
++                elif self.mx_tail:  # brief L14: the momentum slope of this instance's late half tails
++                    late2 = self._mx(e, late2, lambda: 0.5 * self._tail_piece(e, self._mom_f(e)))
++                Tn = self._tail_piece(e, msg)
++                queued2 = 0.5 * Tn
++            if self.instance == 0 and self.ownhead:  # brief L9: H_n(a_n) + (a_hat_(n-d) / 2 - H_(n-d)(a_(n-d))) (fp32 ring)
++                Hn = self._head_piece(e, A_full)
++                view = Hn + late if late is not None else Hn
++                queued = 0.5 * msg - Hn
++                if tl:  # brief L10: A's d1 piece without its message's tail, the tail d2 late
++                    view = view + late2 if late2 is not None else view
++                    queued = 0.5 * (msg - Tn) - Hn
++                head = Hn
++            elif self.instance == 0:
++                view = A_full - 0.5 * late.float() if late is not None else A_full
++                queued = A_full
++            elif tl:  # brief L10, B: [b_hat / 2 - T(b_hat) / 2]_(n-d1) + [T(b_hat) / 2]_(n-d2) (both fp32)
++                view = late.clone() if late is not None else torch.zeros_like(msg)
++                view = view + late2 if late2 is not None else view
++                queued = 0.5 * (msg - Tn)
++            else:
++                view = 0.5 * late.float() if late is not None else torch.zeros_like(msg)
++                queued = msg
++            e.slice(e.rec.msg).copy_(msg / scale)  # the pure message (noise estimate, extra all-reduce)
++            ref = (msg / scale).to(sent.dtype)  # what the plain codec puts in the buffer
++            f = self.num_instances / scale  # the contributions in the units of the decoded sum
++            sent.copy_(view if f == 1.0 else view * f)
++            resid.copy_(full("inp") - ref.float() * scale)
++            if self.debug is not None and late is not None:
++                late = late.float() if late.dtype != torch.float32 else late.clone()
++            if dl:
++                if e.lag_bulk[slot] is None:  # ownhead's A keeps fp32 (its bracket is no value of the buffer dtype)
++                    e.lag_bulk[slot] = queued if (self.ownhead and (self.instance == 0 or tl)) else queued.to(sent.dtype)
++                else:
++                    e.lag_bulk[slot].copy_(queued)
++            if tl:  # brief L10: this step's tail piece into slot (n - 1) % d2 (after the late one was used)
++                if e.tail_ring[slot2] is None:
++                    e.tail_ring[slot2] = queued2
++                else:
++                    e.tail_ring[slot2].copy_(queued2)
++        elif self.lag:  # head of step n now, bulk of step n - d now (the sender as without lag)
++            if kind == "head":  # per:k+lag:d, a head-only message: all of it is head, no bulk piece to apply later
++                head, bulk = msg, None
++            else:
++                head = full("head")
++                bulk = msg - head
++            late_mode = self.late_mode  # brief L6: which piece waits d steps (L13: headlag:d+lag:d -> "all")
++            if self.split:  # brief L13: own head piece dh late, own bulk piece db late (db 0: on time), each extrapolated
++                view = self._split_view(e, head, bulk, msg)
++                queued = slot = late = None
++            else:
++                queued = {"bulk": bulk, "all": msg, "head": head}[late_mode]
++                slot = (self.lk_n - 1) % self.lag
++                late = e.lag_bulk[slot]  # the queued piece of coded step n - d (None for n <= d)
++            if self.split:
++                pass
++            elif self.ex_lag:  # brief L12: d + 1 slots; this step's slot holds B_(n-d-1) (read before it is overwritten)
++                ring = self.lag + self.ex_gap  # brief L14: d + 2 slots for the raw difference over two steps
++                slot = (self.lk_n - 1) % ring
++                late = e.lag_bulk[(self.lk_n - 1 - self.lag) % ring]  # B_(n-d)
++                xl = self._extrap(late, e.lag_bulk[slot])
++                view = head + xl if xl is not None else head
++            elif self.mx_lag:  # brief L14: B_(n-d) + kappa_m (S_n - S_(n-1)), S the EMA of this instance's late bulks
++                xl = self._mx(e, late, lambda: self._bulk_of(e, self._mom_f(e)))
++                view = head + xl if xl is not None else head
++            elif late_mode == "bulk":
++                view = head + late if late is not None else head
++            elif late_mode == "head":  # headlag: head_(n-d) + bulk_n
++                view = late + bulk if late is not None else bulk
++            else:  # alllag: the message of step n - d, nothing before step 1 + d
++                view = late.clone() if late is not None else torch.zeros_like(msg)
++            e.slice(e.rec.msg).copy_(msg / scale)  # the pure message (noise estimate, extra all-reduce)
++            ref = (msg / scale).to(sent.dtype)  # what the run without lag puts in the buffer
++            sent.copy_(view / scale)
++            resid.copy_(full("inp") - ref.float() * scale)
++            if self.debug is not None and late is not None:
++                late = late.clone()
++            if self.split:  # brief L13: the head and bulk rings were updated in _split_view
++                pass
++            elif queued is None:
++                e.lag_bulk[slot] = None
++            elif e.lag_bulk[slot] is None:
++                e.lag_bulk[slot] = queued.clone()
++            else:
++                e.lag_bulk[slot].copy_(queued)
++        else:
++            view = msg
++            sent.copy_(msg / scale)
++            resid.copy_(full("inp") - sent.float() * scale)
++        und = None
++        if any(o["und"] is not None for o in outs):
++            und = merge_parts([wide(o["und"] if o["und"] is not None else torch.zeros_like(o["inp"]), p.transpose)
++                               for o, p in zip(outs, e.parts)], e.qkv, e.shape)
++        if drop:  # acc stays 0
++            for p, Up in zip(e.parts, split_parts(und, e.qkv) if und is not None else [None] * len(e.parts)):
++                p.lk_drop2 = s64(Up) if Up is not None else 0.0
++        elif kind == "send" or (kind == "pkt" and und is None):
++            e.acc.zero_()
++            e.lk_acc = False
++        elif kind == "pkt":
++            e.acc.copy_(und)
++            e.lk_acc = True
++        elif e.lk_acc:  # head / lost
++            e.acc.add_(und)
++        else:
++            e.acc.copy_(und)
++            e.lk_acc = True
++        for p, Rp, Cp in zip(e.parts, split_parts(resid, e.qkv), split_parts(e.acc, e.qkv)):
++            p.err[2] = s64(Rp)
++            p.err[3] = s64(Cp)
++        self._resid_out(e, resid)
++        if self.debug is not None:
++            self.debug[e.name] = dict(msg=msg, view=view, A=A_full, send=kind == "send", kind=kind,
++                                      drop=und.clone() if (drop and und is not None) else None,
++                                      und=und.clone() if und is not None else None, head=head, bulk=bulk, late=late,
++                                      ms=e.ms_dbg)
 +
 +    def _encode_clock(self, e: _Entry) -> None:
 +        """Two clocks (encode_two_clock per part): the view gets the message (burst) or head + held bulk / k
@@ -1515,8 +2424,15 @@ index 0000000..6c4d0ee
 +                    e = _Entry(
 +                        names.get(model_param, f"param{len(entries)}"), model_param, main_param,
 +                        torch_opt, rec, off, _qkv_shapes(torch_opt, main_param), self.scheme, grad.device,
-+                        self.ef, self.clock, self.group, self.lean,
++                        self.ef, self.clock if self.link is None else (self.ck, self.link["h"], "burst"), self.group,
++                        self.lean,
 +                    )
++                    if self.link is not None:  # bulk coefficients; pkt: packets and coefficients per (packet, bin)
++                        for p in e.parts:
++                            p.lk_nbulk = float(sum(p.nvals[self.hb + 1 :]))
++                            if self.link["kind"] == "pkt":
++                                p.lk_counts = packet_counts(p.bmap(), self.packet)
++                                p.lk_npk = p.lk_counts.shape[0]
 +                    rec.entries.append(e)
 +                    entries.append(e)
 +        # free the shards without Muon matrices; buffers of the others
@@ -1524,8 +2440,27 @@ index 0000000..6c4d0ee
 +        for r in self.recs.values():
 +            r.msg = r.own.clone()  # the warm-up step's message is the exact own gradient
 +            r.exact = torch.empty_like(r.view)
-+            if self.clock is not None and self.cmode == "hold":
++            if (self.clock is not None and self.cmode == "hold") or self.lag or self.own:
 +                r.psum = torch.empty_like(r.view)
++        if self.gap == "head" or self.catchup is not None:  # gap steps (H) and catch-up steps (H + c (O - H))
++            for e in entries:
++                self.gap_entries[id(e.main_param)] = e
++                for p in e.parts:
++                    p.lk_ch = cuts_of(p.m)[self.hb + 1]
++            for opt in {id(e.opt): e.opt for e in entries}.values():
++                self._gap_wrap(opt)
++        for e in entries:  # lag: the bulk pieces in flight (fp32, entry space), slot (n - 1) % d (L12 extrap: d + 1 slots)
++            e.lag_bulk = [None] * (self.lag + (self.ex_gap if self.ex_lag else 0))
++            e.ms, e.ms_dbg = None, None  # brief L14: the EMA of the raw late pieces (fp32, set at the first coded step)
++        for e in entries:  # own2: g_hat - x in flight (fp32, slot (n - 1) % d), the shared proxy momentum, W after the last step
++            e.o2_ring = [None] * self.own2
++            # brief L10: tails in flight (fp32); brief L12 extrap: one slot more
++            e.tail_ring = [None] * ((self.tail[1] + (self.ex_gap if self.ex_tail else 0)) if self.tail is not None else 0)
++            # brief L13: head ring (dh, + 2 with kappa_h) and bulk ring (db, + 1 with kappa) of the split path (fp32)
++            e.hring = [None] * ((self.dh + (2 if self.hextrap > 0 else 0)) if self.split else 0)
++            e.bring = [None] * ((self.db + (self.ex_gap if self.extrap > 0 else 0)) if (self.split and self.db) else 0)
++            e.mprox = torch.zeros(e.shape, dtype=torch.float32, device=e.rec.view.device) if self.own2 else None
++            e.wprev = torch.empty(e.shape, dtype=torch.float32, device=e.rec.view.device) if self.own2 else None
 +        self.entries = entries
 +        if entries:
 +            g = entries[0].group()
@@ -1536,11 +2471,25 @@ index 0000000..6c4d0ee
 +                      for e in entries)
 +        if self.rc_every > 0 and self.scheme == "B" and entries:
 +            self.rc_part = min(((e, p) for e in entries for p in e.parts), key=lambda ep: ep[1].m * ep[1].n)
-+        if self.clock is not None:  # acc, dsend (fp32); hold: held bulk (fp32) and the pure messages' sum (shard)
++        if self.clock is not None or self.link is not None:  # acc, dsend (fp32); hold: held bulk (fp32) and the pure messages' sum (shard)
 +            hold = self.cmode == "hold"
 +            nbytes += sum((12 if hold else 8) * e.numel for e in entries)
 +            if hold:
 +                nbytes += sum(r.view.numel() * r.view.element_size() for r in self.recs.values())
++        if self.lag or self.own:  # pieces in flight (fp32; own: the buffer dtype; ownhead: fp32) and the pure messages' sum
++            es = next(iter(self.recs.values())).view.element_size() if (self.own and self.recs) else 4
++            nbytes += sum(es * self.lag * e.numel for e in entries)
++            nbytes += sum(r.view.numel() * r.view.element_size() for r in self.recs.values())
++        if self.own2:  # g_hat - x in flight, the proxy momentum and the previous weights (fp32)
++            nbytes += sum(4 * (self.own2 + 2) * e.numel for e in entries)
++        if self.tail is not None:  # brief L10: the tails in flight (fp32; ownhead's B keeps its d1 ring in fp32 too)
++            nbytes += sum(4 * self.tail[1] * e.numel for e in entries)
++        if self.ex_lag or self.ex_tail:  # brief L12: the extra slot (fp32)
++            nbytes += sum(4 * e.numel for e in entries)
++        if self.mextrap > 0:  # brief L14: the EMA of the late pieces (fp32)
++            nbytes += sum(4 * e.numel for e in entries)
++        if self.split and entries:  # brief L13: the head and bulk rings instead of the lag ring counted above
++            nbytes += sum(4 * (len(e.hring) + len(e.bring) - self.lag) * e.numel for e in entries)
 +        values = sum(e.numel for e in entries)
 +        stats = torch.tensor([nbytes, values, len(entries)], dtype=torch.float64, device="cuda")
 +        mx = stats.clone()
@@ -1558,6 +2507,42 @@ index 0000000..6c4d0ee
 +                f"; two clocks {self.ck}:{self.clock[1]}:{self.cmode}: head = rank bins 0-{self.hb} every coded step, "
 +                f"bulk every {self.ck}-th coded step" + (" (held: 1/k per step)" if self.cmode == "hold" else "")
 +            )
++        if self.link is not None:
++            lk = self.link
++            pat = {"per": f"bulk on every {lk['k']}-th coded step", "rand": f"bulk of a step lost with probability {lk['p']}",
++                   "out": f"no bulk in the last {lk['L']} of every {lk['P']} coded steps",
++                   "pkt": f"packets of {self.packet} coefficients lost with probability {lk['p']} per datacenter",
++                   "lag": "head and bulk sent every coded step"}[lk["kind"]]
++            msg += (f"; link {lk['spec']}: head = rank bins 0-{self.hb}, {pat}" + (" (head hit too)" if lk["head"] else "")
++                    + f", mode {lk['mode']}, mean steps per delivered bulk {self.lk_jbar:.4g}"
++                    + (f", {dict(bulk='bulk', all='whole message', head='head')[self.link.get('late', 'bulk')]} applied "
++                       f"{self.lag} coded step(s) late" if (self.lag and not (self.own or self.ownhead)
++                                                             and self.link.get('late') != 'split') else "")
++                    + (f", head {self.link['hlag']} and bulk {self.link['blag']} coded step(s) late (pieces of the decoded "
++                       f"mean)" + (" = alllag" if self.late_mode == "all" else "") if self.link.get("late") == "split" else "")
++                    + (f", head extrapolated over two steps: H_(n-{self.dh}) + {self.hextrap:g} (H_(n-{self.dh}) - "
++                       f"H_(n-{self.dh + 2}))" if self.hextrap > 0 else "")
++                    + (f", bulk extrapolated: B_(n-{self.db}) + {self.extrap:g} (B_(n-{self.db}) - B_(n-{self.db + self.ex_gap}))"
++                       if (self.split and self.db and self.extrap > 0) else "")
++                    + (f", own head now (rank bins 0-{self.hb} of the codec's basis; instance 0's view), the decoded mean "
++                       f"{self.lag} coded step(s) late in its place and for everything else" if self.ownhead else "")
++                    + (f", the decoded mean's tail (rank bins above {self.tb}, from {self.tail[0]}% of the rank) "
++                       f"{self.tail[1]} coded step(s) late" if self.tail is not None else "")
++                    + (f", the late {'bulk' if self.ex_lag else 'tail'} extrapolated: x_(n-d) + {self.extrap:g} (x_(n-d) - "
++                       f"x_(n-d-{self.ex_gap}))" if (self.ex_lag or self.ex_tail) else "")
++                    + (f", the late {'tail' if self.mx_tail else 'bulk'} extrapolated with its momentum slope: x + "
++                       f"{self.mextrap:g} (S_n - S_(n-1)), S = EMA (mu {self.mu:g}) of the raw late pieces"
++                       if self.mextrap > 0 else "")
++                    + (f", own gradient now (instance 0's view), the other's message {self.link['own']} coded step(s) late"
++                       if self.own else "")
++                    + (f", two weight sets: each instance steps on its own "
++                       f"{f'head (rank bins 0-{self.hb}) now, the decoded mean late for the rest,' if self.oh2 else 'gradient now'} "
++                       f"and swaps it for the decoded mean {self.own2} coded step(s) later; weights averaged "
++                       + (f"every {self.avg} coded steps" if self.avg else "never") + " (momenta not)" if self.own2 else "")
++                    + (", dark steps held (no optimizer step)" if self.dark == "hold" else "")
++                    + (", Muon update restricted to the head directions in steps without bulk" if self.gap == "head" else "")
++                    + (f", catch-up {self.catchup[0]} {self.catchup[1]:g} on the non-head part of bulk steps"
++                       if self.catchup is not None else ""))
 +        if self.bins_every or self.rc_every or self.lean:
 +            msg += (f"; accounting: per-bin CSV every {self.bins_every or '-'} coded steps, arithmetic coder every "
 +                    f"{self.rc_every or '-'} (part {self.rc_part[1].kind if self.rc_part else '-'}), lean {self.lean}")
@@ -1582,6 +2567,7 @@ index 0000000..6c4d0ee
 +            self.register(optimizer)
 +        self.coded = self.ready
 +        self.checked_now = False
++        self.gap_stats, self.gap_mats = {}, 0  # gap head: this step's restriction statistics (filled during Muon's step)
 +        if not self.coded:
 +            self.hook_events = []
 +        diag = self.coded and (self.n_coded % self.diag_every == 0)
@@ -1601,7 +2587,7 @@ index 0000000..6c4d0ee
 +            if not self.coded:  # warm-up: the shadow momentum is copied after the step
 +                self._keep_ghat(e, ghat)
 +                continue
-+            M = e.momentum()
++            M = self._mom(e)
 +            if M is None:
 +                M = torch.zeros(e.shape, dtype=torch.float32, device=dev)
 +            G = e.slice(e.rec.exact).float()  # exact sum of the instances (units of S)
@@ -1629,7 +2615,7 @@ index 0000000..6c4d0ee
 +                if not lean or diag:  # lean: only the diagnostics use N_hat
 +                    Mnew = torch.lerp(Mp, gp, 1 - mu)
 +                    Nhat = torch.lerp(gp, Mnew, mu) if self.nesterov else Mnew
-+                r = torch.full((15,), float("nan"), dtype=torch.float64, device=dev)
++                r = torch.full((15 if self.link is None else 16,), float("nan"), dtype=torch.float64, device=dev)
 +                r[0] = s64(Sp - Gp)
 +                r[1] = s64(Gp)
 +                if not lean:
@@ -1647,6 +2633,8 @@ index 0000000..6c4d0ee
 +                r[8] = p.err[1]
 +                r[13] = p.err[2]
 +                r[14] = p.err[3]
++                if self.link is not None:
++                    r[15] = p.lk_drop2
 +                if diag:
 +                    M1 = torch.lerp(Mp, gsp, 1 - mu)
 +                    O1 = ns(torch.lerp(gsp, M1, mu) if self.nesterov else M1)
@@ -1664,13 +2652,19 @@ index 0000000..6c4d0ee
 +                    if not lean:
 +                        p.bias_1.add_(Oh - O1)
 +                        r[12] = p.s2 * s64(p.bias_1)
-+                bits = p.bits_now if self.lean else (p.bits(self.scheme) if send_all else p.bits_clock(self.hb, False))
-+                a = acc.setdefault(p.kind, [0.0] * 18)
++                if self.link is not None:  # link: what was delivered (+ mask bits); a[18] drop2, a[19] / a[20] delivered / all bulk
++                    bits = p.bits_link(self.hb)
++                else:
++                    bits = p.bits_now if self.lean else (p.bits(self.scheme) if send_all else p.bits_clock(self.hb, False))
++                a = acc.setdefault(p.kind, [0.0] * (18 if self.link is None else 21))
 +                a[0] += 1
 +                a[1] += p.m * p.n
 +                a[2] += bits
 +                for i, v in enumerate(r.tolist()):
 +                    a[3 + i] += v
++                if self.link is not None:
++                    a[19] += p.lk_dlv
++                    a[20] += p.lk_nbulk
 +                if p.bstat is not None:  # B3: per-bin statistics of this step's message
 +                    for b, row in enumerate(p.bstat):
 +                        s = bins.setdefault((p.kind, b), [0.0] * (len(row) - 1) + [0.0])
@@ -1681,6 +2675,13 @@ index 0000000..6c4d0ee
 +            if not lean:
 +                e.mstar.copy_(mstar_new)
 +            self._keep_ghat(e, ghat)
++        heads = None
++        if (self.ownhead or self.oh2) and self.coded:  # brief L9: own heads (ownhead2: for the Muon input), agreement rows
++            heads = self._own_heads(dev)
++            if not self.oh2:
++                heads = None
++        if self.own2 and self.coded:  # brief L8: each instance's own Muon input (after the codec kept the common g_hat)
++            self._own2_grads(heads)
 +        if self.lean:  # after the diagnostics only the message copy (state update) is needed
 +            for r in self.recs.values():
 +                r.own = r.exact = None
@@ -1707,8 +2708,13 @@ index 0000000..6c4d0ee
 +                Mn = e.momentum()
 +                if Mn is not None and e.mstar is not None:
 +                    e.mstar.copy_(Mn)
++                if Mn is not None and e.mprox is not None:  # own2: the shared proxy starts as Muon's momentum (common)
++                    e.mprox.copy_(Mn)
++        elif self.own2 and self.coded:  # own2: the shared proxy takes the plain run's momentum step (clipped g_hat)
++            for e in self.entries:
++                e.mprox.lerp_(self._ghat_gpu(e), 1 - mu)
 +        if check:
-+            moms = [e.momentum() for e in self.entries if e.momentum() is not None]
++            moms = [self._mom(e) for e in self.entries if self._mom(e) is not None]
 +            self.mom_mismatch = self._mismatch(int_checksum(moms, dev) if moms else torch.zeros((), dtype=torch.int64, device=dev))
 +        if self.scheme == "B":
 +            # both instances' steps of this exchange (side information): dither variance of D
@@ -1724,7 +2730,9 @@ index 0000000..6c4d0ee
 +                self.prev_st2 = st2.clone()
 +            gain_step = (self.n_coded % self.gain_every) == 0
 +            scale = self._own_scale()
-+            if self.clock is not None:
++            if self.link is not None:
++                self._state_link(dev, st2, dvar, gain_step or not self.ready)
++            elif self.clock is not None:
 +                self._state_two(dev, st2, dvar, gain_step or not self.ready)
 +            else:
 +                pi = 0
@@ -1760,6 +2768,31 @@ index 0000000..6c4d0ee
 +                self.hold_left = self.ck
 +            self.hold_left = max(self.hold_left - 1, 0)
 +            self.acc_filled = not send
++        if self.coded and self.gap_now():  # gap step: totals of the restriction over the datacenter's ranks
++            self.n_gap += 1
++            tot = torch.zeros(4, dtype=torch.float64, device=dev)
++            tot[0] = float(self.gap_mats)
++            for n, s in self.gap_stats.values():
++                tot[1] += float(n)
++                tot[2:] += s
++            if torch.distributed.is_initialized() and self.intra_group is not None:
++                torch.distributed.all_reduce(tot, group=self.intra_group)
++            if self.rank == 0:
++                t = tot.tolist()
++                print(f"xdc_codec step {self.step}: gap step ({self.n_gap} so far): no bulk, Muon update restricted to the "
++                      f"head directions in {int(t[0])} matrices ({int(t[1])} parts) of this datacenter, kept energy share "
++                      f"{t[3] / t[2] if t[2] > 0 else float('nan'):.4f}", flush=True)
++        if self.coded and self.catchup is not None and self.catchup_now() > 0.0:  # brief L5: this was a bulk step
++            self.cu_last = self.lk_n
++        if self.coded and self.hold_now():  # dark step held (the optimizer hooks skipped the inner steps)
++            self.n_held += 1
++            if self.rank == 0:
++                print(f"xdc_codec step {self.step}: dark step held ({self.n_held} so far): nothing arrived, no optimizer "
++                      "step on either datacenter (parameters, Muon momentum, Adam state and step counts unchanged)", flush=True)
++        if self.coded and self.link is not None and self.link["kind"] != "pkt" and self.link["mode"] == "acc":
++            self.lk_held = 0 if self._link_now() == "send" else self.lk_held + 1  # steps whose bulk acc holds
++        if self.own2:  # brief L8: distance / movement of the two weight sets, averaging, W_(n-1) for the next step
++            self._own2_weights(dev)
 +        if self.coded:
 +            self.n_coded += 1
 +        self.ready = True
@@ -1794,6 +2827,243 @@ index 0000000..6c4d0ee
 +        g = e.ghat.to(e.rec.view.device)
 +        self.t_host += time.perf_counter() - t0
 +        return g
++
++    def _mom(self, e: _Entry) -> Optional[torch.Tensor]:
++        """The momentum the codec's shared state and diagnostics use: Muon's, or with own2 the shared proxy (brief L8)."""
++        return e.mprox if self.own2 else e.momentum()
++
++    def _head_piece(self, e: _Entry, X_full: torch.Tensor) -> torch.Tensor:
++        """Brief L9: H(X) = inv(fwd(X) * [bin <= hb]) per part in the codec's current basis (entry space, fp32)."""
++        out = []
++        for p, Xp in zip(e.parts, split_parts(X_full, e.qkv)):
++            T = p.transpose
++            C = p.basis.fwd(wide(Xp, T).contiguous())
++            out.append(wide(p.basis.inv(C * (p.bmap() <= self.hb).to(C.dtype)), T))
++        return merge_parts(out, e.qkv, e.shape)
++
++    def _mx(self, e: _Entry, P: Optional[torch.Tensor], init) -> Optional[torch.Tensor]:
++        """Brief L14: the raw late piece P extrapolated with the slope of its own EMA, P + kappa_m (S_n - S_(n-1)),
++        S_n = lerp(S_(n-1), P, 1 - mu) (Muon's mu); S (fp32, per matrix) is started by init() at the codec's first coded
++        step and updated only with raw pieces (None while P does not exist: S unchanged, nothing applied)."""
++        if e.ms is None:
++            e.ms = init().float().clone()
++        if P is None:
++            e.ms_dbg = (e.ms.clone(), None) if self.debug is not None else None
++            return None
++        S_new = torch.lerp(e.ms, P, 1 - self.mu)
++        x = P + self.mextrap * (S_new - e.ms)
++        e.ms_dbg = (e.ms.clone(), S_new.clone()) if self.debug is not None else None
++        e.ms.copy_(S_new)
++        return x
++
++    def _mom_f(self, e: _Entry) -> torch.Tensor:
++        """Muon's momentum of the matrix in fp32 (zeros before Muon's first step)."""
++        M = e.momentum()
++        return M.float() if M is not None else torch.zeros(e.shape, dtype=torch.float32, device=e.rec.view.device)
++
++    def _bulk_of(self, e: _Entry, X_full: torch.Tensor) -> torch.Tensor:
++        """Brief L14: the bulk piece of X in the current basis, X - H(X) (as lag's bulk = message - head piece)."""
++        return X_full - self._head_piece(e, X_full)
++
++    def _extrap(self, late: Optional[torch.Tensor], prev: Optional[torch.Tensor]) -> Optional[torch.Tensor]:
++        """Brief L12: the late piece extrapolated by its lateness, late + kappa (late - prev); late alone while prev (the
++        piece of the step before) does not exist yet; None while late does not."""
++        if late is None or prev is None:
++            return late
++        return late + self.extrap * (late - prev)
++
++    def _split_view(self, e: _Entry, head: torch.Tensor, bulk: torch.Tensor, msg: torch.Tensor) -> torch.Tensor:
++        """Brief L13: this instance's view (units of A) at coded step n: H_(n-dh) + kappa_h (H_(n-dh) - H_(n-dh-2)) plus
++        B_(n-db) + kappa (B_(n-db) - B_(n-db-1)) (db 0: B_n on time) from its own head / bulk pieces; a piece not yet
++        arrived contributes nothing, an extrapolation without its older piece acts as kappa 0. Then this step's pieces go
++        into the rings (after they were read: with d slots the slot read is the one written)."""
++        n = self.lk_n
++        hx = self._ring_late(e.hring, n, self.dh, 2, self.hextrap)
++        bx = self._ring_late(e.bring, n, self.db, self.ex_gap, self.extrap) if self.db else bulk
++        if self.db and self.mextrap > 0:  # brief L14: the momentum slope of this instance's late bulks
++            bx = self._mx(e, bx, lambda: self._bulk_of(e, self._mom_f(e)))
++        if hx is not None and bx is not None:
++            view = hx + bx
++        elif hx is not None:
++            view = hx.clone()
++        elif bx is not None:
++            view = bx.clone()
++        else:
++            view = torch.zeros_like(msg)
++        self._ring_put(e.hring, n, head)
++        if self.db:
++            self._ring_put(e.bring, n, bulk)
++        return view
++
++    def _ring_late(self, ring: list, n: int, d: int, gap: int, kappa: float) -> Optional[torch.Tensor]:
++        """Brief L13: the piece of step n - d from a ring written at slot (s - 1) % len (None before it exists),
++        extrapolated with the piece of step n - d - gap when kappa > 0 (late + kappa (late - older); late alone before
++        the older one exists)."""
++        late = ring[(n - 1 - d) % len(ring)]
++        if kappa > 0 and late is not None:
++            older = ring[(n - 1 - d - gap) % len(ring)]
++            if older is not None:
++                return late + kappa * (late - older)
++        return late
++
++    @staticmethod
++    def _ring_put(ring: list, n: int, x: torch.Tensor) -> None:
++        s = (n - 1) % len(ring)
++        if ring[s] is None:
++            ring[s] = x.clone()
++        else:
++            ring[s].copy_(x)
++
++    def _tail_piece(self, e: _Entry, X_full: torch.Tensor) -> torch.Tensor:
++        """Brief L10: T(X) = inv(fwd(X) * [bin > tb]) per part in the codec's current basis (entry space, fp32)."""
++        out = []
++        for p, Xp in zip(e.parts, split_parts(X_full, e.qkv)):
++            T = p.transpose
++            C = p.basis.fwd(wide(Xp, T).contiguous())
++            out.append(wide(p.basis.inv(C * (p.bmap() > self.tb).to(C.dtype)), T))
++        return merge_parts(out, e.qkv, e.shape)
++
++    def _own_heads(self, dev) -> Dict[int, torch.Tensor]:
++        """Brief L9, before the optimizer step of a coded step n (the basis is still step n's): per matrix the own head
++        H_n(x_n) (ownhead2: returned by id(entry) for _own2_grads) and the head-agreement statistics: one all-reduce of the
++        head coefficients across the instances (H(a) - H(b) = 2 H(x) - sum), g_hat = the pure messages' mean (ownhead) or
++        main_grad (ownhead2); rows of xdc_h_r<rank>.csv per part kind, a line on rank 0 (totals over its instance)."""
++        scale = self._own_scale()
++        heads: Dict[int, torch.Tensor] = {}
++        vecs, meta = [], []
++        for e in self.entries:
++            x = e.slice(e.rec.own).float() * scale
++            gm = (e.slice(e.rec.psum) if e.rec.psum is not None else e.model_param.main_grad).float()
++            hx = []
++            for p, Xp, Gp in zip(e.parts, split_parts(x, e.qkv), split_parts(gm, e.qkv)):
++                T = p.transpose
++                Hm = p.bmap() <= self.hb
++                Cx = p.basis.fwd(wide(Xp, T).contiguous())
++                if self.oh2:
++                    hx.append(wide(p.basis.inv(Cx * Hm.to(Cx.dtype)), T))
++                Cg = p.basis.fwd(wide(Gp, T).contiguous())
++                vecs.append(Cx[Hm])
++                meta.append((p, s64(Xp), s64(Cg[Hm])))
++            if self.oh2:
++                heads[id(e)] = merge_parts(hx, e.qkv, e.shape)
++        flat = torch.cat(vecs) if vecs else torch.zeros(0, dtype=torch.float32, device=dev)
++        both = flat.clone()
++        if torch.distributed.is_initialized():
++            torch.distributed.all_reduce(both, group=self.inter_group)
++        else:
++            both.add_(flat)
++        diff = 2.0 * flat - both
++        stats: Dict[str, list] = {}
++        off = 0
++        for (p, x2, hg2), v in zip(meta, vecs):
++            k = v.numel()
++            st = stats.setdefault(p.kind, [0, 0, 0, torch.zeros(4, dtype=torch.float64, device=dev)])
++            st[0] += 1
++            st[1] += p.m * p.n
++            st[2] += k
++            st[3] += torch.stack([x2, s64(v), s64(diff[off : off + k]), hg2])
++            off += k
++        nan = float("nan")
++        tot = torch.zeros(6, dtype=torch.float64, device=dev)
++        for kind, (nparts, values, nhead, s) in sorted(stats.items()):
++            x2, hx2, hd2, hg2 = s.tolist()
++            self.h_rows.append([self.step, self.instance, kind, nparts, values, nhead, x2, hx2, hd2, hg2,
++                                math.sqrt(hd2 / hg2) if hg2 > 0 else nan])
++            tot[:4] += s
++            tot[4] += float(nhead)
++            tot[5] += float(values)
++        if torch.distributed.is_initialized() and self.intra_group is not None:
++            torch.distributed.all_reduce(tot, group=self.intra_group)
++        if self.rank == 0:
++            x2, hx2, hd2, hg2, nh, nv = tot.tolist()
++            print(f"xdc_codec step {self.step}: own heads: |H(a) - H(b)| / |H(g_hat)| "
++                  f"{math.sqrt(hd2 / hg2) if hg2 > 0 else nan:.4f}, |H(x)|^2 / |x|^2 {hx2 / x2 if x2 > 0 else nan:.4f}, "
++                  f"head coefficients {nh / nv if nv > 0 else nan:.4f} of the values", flush=True)
++        return heads
++
++    def _own2_grads(self, heads: Optional[Dict[int, torch.Tensor]] = None) -> None:
++        """Brief L8, before the optimizer step of a coded step n: Muon's input (main_param.grad, after clipping) of every
++        coded matrix becomes c_n * G^X_n, G^X_n = x_n + (g_hat - x)_(n-d) (x_n alone for n <= d), x_n = this instance's own
++        uncoded gradient (units of the global mean), g_hat_n = the decoded mean (main_grad); g_hat_n - x_n waits in slot
++        (n - 1) % d (fp32). Brief L9 (ownhead2, heads given): x_n replaced by its head H_n(x_n) throughout. Brief L10 (+tail):
++        T_n(g_hat_n) waits d2 steps in a second ring (slot (n - 1) % d2) and is taken out of the d1 ring's piece."""
++        scale = self._own_scale()
++        slot = self.n_coded % self.own2  # coded step n = n_coded + 1
++        tl = self.tail is not None and self.oh2
++        ring = (self.tail[1] + (self.ex_gap if self.ex_tail else 0)) if tl else 1  # brief L12: one more slot with extrap
++        slot2 = self.n_coded % ring if tl else 0
++        for e in self.entries:
++            g = e.main_param.grad
++            if g is None:
++                continue
++            x = heads[id(e)] if heads is not None else e.slice(e.rec.own).float() * scale
++            corr = e.o2_ring[slot]  # g_hat_(n-d) - x_(n-d), None for n <= d
++            G = x + corr if corr is not None else x
++            if tl:  # brief L10: T_(n-d2)(g_hat_(n-d2)), None for n <= d2
++                corr2 = e.tail_ring[slot2]  # (brief L12 extrap: T_(n-d2-1), the slot this step overwrites)
++                app2 = self._extrap(e.tail_ring[(self.n_coded - self.tail[1]) % ring], corr2) if self.ex_tail else corr2
++                if self.mx_tail:  # brief L14: the momentum slope of T(g_hat), started at the shared proxy's tail
++                    app2 = self._mx(e, corr2, lambda: self._tail_piece(e, e.mprox))
++                G = G + app2 if app2 is not None else G
++            g.copy_(G if e.c == 1.0 else G * e.c)
++            new = e.model_param.main_grad.float() - x
++            if tl:  # the tail of this step's decoded mean (basis of step n) waits d2 steps, the rest d1
++                Tg = self._tail_piece(e, e.model_param.main_grad.float())
++                new = new - Tg
++                if corr2 is None:
++                    e.tail_ring[slot2] = Tg
++                else:
++                    corr2.copy_(Tg)
++            if corr is None:
++                e.o2_ring[slot] = new
++            else:
++                corr.copy_(new)
++
++    def _own2_weights(self, dev) -> None:
++        """Brief L8, after the optimizer step: per part kind |W|^2, |W - W_other|^2 (one all-reduce of the fp32 main params
++        across the instances: W - W_other = 2 W - S, exactly 0 for equal weights) and |W_n - W_(n-1)|^2 of this instance's
++        coded matrices (rows of xdc_w_r<rank>.csv; a line on rank 0 with the totals over its instance's ranks); then on
++        every avg-th coded step the averaging (main and model params of both instances = S / 2; momenta untouched). Keeps
++        the weights for the next step's movement (after the averaging; on the warm-up step only that)."""
++        if not self.coded:
++            for e in self.entries:
++                e.wprev.copy_(e.main_param.data)
++            return
++        avg = self.avg > 0 and (self.n_coded + 1) % self.avg == 0
++        stats: Dict[str, list] = {}
++        for e in self.entries:
++            W = e.main_param.data
++            S = W.clone()
++            if torch.distributed.is_initialized():
++                torch.distributed.all_reduce(S, group=self.inter_group)
++            else:
++                S.add_(W)
++            D = 2.0 * W - S
++            for p, Wp, Dp, Mp in zip(e.parts, split_parts(W, e.qkv), split_parts(D, e.qkv), split_parts(W - e.wprev, e.qkv)):
++                st = stats.setdefault(p.kind, [0, 0, torch.zeros(3, dtype=torch.float64, device=dev)])
++                st[0] += 1
++                st[1] += p.m * p.n
++                st[2] += torch.stack([s64(Wp), s64(Dp), s64(Mp)])
++            if avg:  # the same S on both instances, so the halves are bitwise equal
++                W.copy_(S.mul_(0.5))
++                e.model_param.data.copy_(W)
++            e.wprev.copy_(W)
++        self.n_avg += int(avg)
++        nan = float("nan")
++        tot = torch.zeros(3, dtype=torch.float64, device=dev)
++        for kind, (nparts, values, s) in sorted(stats.items()):
++            w2, wd2, wm2 = s.tolist()
++            self.w_rows.append([self.step, self.instance, kind, nparts, values, w2, wd2, wm2,
++                                math.sqrt(wd2 / w2) if w2 > 0 else nan, math.sqrt(wm2 / w2) if w2 > 0 else nan, float(avg)])
++            tot += s
++        if torch.distributed.is_initialized() and self.intra_group is not None:
++            torch.distributed.all_reduce(tot, group=self.intra_group)
++        if self.rank == 0:
++            w2, wd2, wm2 = tot.tolist()
++            wd, wm = (math.sqrt(wd2 / w2), math.sqrt(wm2 / w2)) if w2 > 0 else (nan, nan)
++            print(f"xdc_codec step {self.step}: two weight sets: wdist {wd:.4e} (|W^A - W^B| / |W|, before averaging), "
++                  f"wmove {wm:.4e} (|W_n - W_(n-1)| / |W_n|), wdist / wmove {wd / wm if wm > 0 else nan:.2f}"
++                  + (f"; weights averaged ({self.n_avg} so far, momenta not)" if avg else ""), flush=True)
 +
 +    def _mem_report(self, where: str) -> None:
 +        """Lean mode: allocated / reserved / peak memory on rank 0 and the last rank (warm-up, the first 4 coded steps,
@@ -1853,6 +3123,195 @@ index 0000000..6c4d0ee
 +            if send:
 +                e.dsend.copy_(D_full)
 +
++    def _state_link(self, dev, st2, dvar, measure: bool) -> None:
++        """Link impairments: shared state after the step (as _state_two, burst). A step that delivered the bulk (send,
++        pkt) records n_dsend = j (steps of bulk in its message) and its dither variance as the clock's send; head steps
++        keep D_send; the bulk bins' noise is stored times fac = jbar / n_dsend. pkt: D restricted to the coefficients
++        both datacenters delivered, each bin's mean square divided by its share of them. A lost step (+h) keeps the
++        noise state and updates the basis (and gains) only."""
++        mu, scale = self.mu, self._own_scale()
++        hbm = torch.arange(NB, device=dev) <= self.hb
++        kind = self._link_now() if self.ready else None
++        if not self.ready:  # warm-up (exact)
++            send = True
++            self.n_dsend, self.dvar_send = 1, torch.zeros_like(st2)
++            dv = dvar
++        elif kind == "lost":
++            for e in self.entries:
++                Mn = self._mom(e)
++                if Mn is None:
++                    Mn = torch.zeros(e.shape, dtype=torch.float32, device=dev)
++                for p, Mp, gp in zip(e.parts, split_parts(Mn, e.qkv), split_parts(self._ghat_gpu(e), e.qkv)):
++                    T = p.transpose
++                    gen = make_gen(dev, "gain", self.step, e.name, p.idx)
++                    p.update_basis_lost(wide(Mp, T), wide(gp, T), (1 - mu * mu) * e.c, mu, self.nesterov, gen, measure)
++            return
++        elif kind in ("send", "pkt"):
++            send = True
++            dvs = st2 / 48.0
++            if self.prev_send_st2 is not None:
++                dvs = dvs + self.prev_send_st2 / 48.0
++            self.prev_send_st2 = st2.clone()
++            self.n_dsend, self.dvar_send = self.lk_j, dvs
++            dv = torch.where(hbm, dvar, dvs)
++        else:
++            send = False
++            dv = dvar
++        fac = self.lk_jbar / self.n_dsend
++        pkt = kind == "pkt"
++        pi = 0
++        for e in self.entries:
++            Mn = self._mom(e)
++            if Mn is None:
++                Mn = torch.zeros(e.shape, dtype=torch.float32, device=dev)
++            if e.rec.psum is not None and self.ready:  # lag: mean of the pure messages, not of the applied views
++                mean = e.slice(e.rec.psum).float()
++            else:
++                mean = e.model_param.main_grad.float()
++            D_full = e.slice(e.rec.msg).float() * scale - mean
++            for p, Mp, gp, Dp, Sp in zip(e.parts, split_parts(Mn, e.qkv), split_parts(self._ghat_gpu(e), e.qkv),
++                                         split_parts(D_full, e.qkv), split_parts(e.dsend, e.qkv)):
++                T = p.transpose
++                gen = make_gen(dev, "gain", self.step, e.name, p.idx)
++                Dw, share = wide(Dp, T), None
++                if pkt:  # only the coefficients both datacenters delivered carry noise (old basis)
++                    ok_o = link_packets(self.link, self.lk_n, e.name, p.idx, 1 - self.instance, p.lk_npk)
++                    ok2 = p.lk_ok & ok_o
++                    if not bool(ok2.all()):
++                        nv = torch.tensor([max(v, 1) for v in p.nvals], dtype=torch.float64)
++                        sh = p.lk_counts[ok2].sum(0) / nv
++                        if not self.link["head"]:
++                            sh[: self.hb + 1] = 1.0
++                        H = None if self.link["head"] else (p.bmap() <= self.hb)
++                        S2 = packet_mask(ok2.pin_memory().to(dev, non_blocking=True), self.packet, p.m, p.n, H)
++                        Dw = p.basis.inv(p.basis.fwd(Dw.contiguous()) * S2.to(Dw.dtype))
++                        share = sh.to(dev)
++                p.update_state_two(
++                    wide(Mp, T), wide(gp, T), Dw, dv[pi], None if send else wide(Sp, T), self.dvar_send[pi],
++                    fac, hbm, (1 - mu * mu) * e.c, mu, self.nesterov, gen, measure, share,
++                )
++                pi += 1
++            if send:
++                e.dsend.copy_(D_full)
++
++    def gap_now(self) -> bool:
++        """Gap mode head: this coded step delivers no bulk (kind head; lag: n <= d), so Muon's update of the coded
++        matrices is restricted to the head directions. Decided once per training step."""
++        if self.gap != "head" or self.link is None or not self.ready:
++            return False
++        return self._no_bulk_now()
++
++    def _no_bulk_now(self) -> bool:
++        """No bulk is applied at this coded step (link set, ready): n <= d or step n - d sent none with lag / per:k+lag:d
++        / alllag; kind head otherwise (headlag: the bulk is on time, never). Decided once per training step."""
++        if self.gap_key != self.step:
++            self.gap_key = self.step
++            kind = self._link_now()
++            if self.lag and self.link.get("late", "bulk") != "head":  # no bulk now: n <= d, or step n - d sent none
++                n, d = self.lk_n, self.lag
++                self.gap_flag = not (n > d and link_step(self.link, n - d) in ("send", "pkt"))
++            else:
++                self.gap_flag = kind == "head"
++        return self.gap_flag
++
++    def _gap_wrap(self, opt) -> None:
++        """Gap mode head: wrap the Muon optimizer instance's orthogonalize (OrthogonalizedOptimizer.step calls
++        self.orthogonalize(p, grad, **group) and adds the result times -lr to p) so that in a gap step the update of a
++        coded matrix becomes P_U O P_V (_gap_project); other parameters and other steps get O unchanged."""
++        if getattr(opt, "_xdc_gap_orig", None) is not None:
++            return
++        orig = opt.orthogonalize
++        opt._xdc_gap_orig = orig
++        codec = self
++
++        def orthogonalize(p, grad, **kw):
++            out = orig(p, grad, **kw)
++            e = codec.gap_entries.get(id(p))
++            if e is None:
++                return out
++            if codec.gap_now():
++                return codec._gap_project(e, out)
++            c = codec.catchup_now()  # 0 without the knob, else >= 1 (brief L5)
++            if c == 0.0 or c == 1.0:
++                return out
++            return codec._gap_catchup(e, out, c)
++
++        opt.orthogonalize = orthogonalize
++
++    @torch.no_grad()
++    def _gap_project(self, e: "_Entry", O: torch.Tensor) -> torch.Tensor:
++        """P_U O P_V per separately orthogonalized part (wide): the c_h x c_h block of fwd(O) in the encode basis, back
++        through inv; |O|^2 and |P O|^2 into gap_stats (GPU sums, no host sync). Computed in float64 (Basis.fwd / inv's
++        arithmetic on float64 copies of U, the Householder factors and the signs): OrthogonalizedOptimizer.step calls
++        orthogonalize inside its own fp32 matmul precision context (Muon's default "medium"), whose rounding left ~1e-4
++        of the update outside the head subspace in the first unit test; float64 matmuls ignore that setting."""
++        out = []
++        for p, Op in zip(e.parts, split_parts(O.contiguous(), e.qkv)):
++            T = p.transpose
++            Ow = wide(Op, T).float().contiguous()
++            Pw = self._head64(p, Ow).float()
++            Pw = torch.where(torch.isfinite(Pw), Pw, torch.zeros_like(Pw))
++            s = self.gap_stats.setdefault(p.kind, [0, torch.zeros(2, dtype=torch.float64, device=O.device)])
++            s[0] += 1
++            s[1] += torch.stack([s64(Ow), s64(Pw)])
++            out.append(wide(Pw, T).to(O.dtype))
++        self.gap_mats += 1
++        return merge_parts(out, e.qkv, e.shape)
++
++    @staticmethod
++    def _head64(p, Ow: torch.Tensor) -> torch.Tensor:
++        """P_U O P_V of one wide part in float64 (Basis.fwd / inv's arithmetic on float64 copies of the factors)."""
++        b = p.basis
++        U, hh, tau, d = b.U.double(), b.hh.double(), b.tau.double(), b.d.double()
++        m = U.shape[0]
++        C = torch.ormqr(hh, tau, U.T @ Ow.double(), left=False, transpose=False)
++        C[:, :m] *= d
++        C[p.lk_ch :, :] = 0.0
++        C[:, p.lk_ch :] = 0.0
++        C[:, :m] *= d
++        return U @ torch.ormqr(hh, tau, C, left=False, transpose=True)
++
++    @torch.no_grad()
++    def _gap_catchup(self, e: "_Entry", O: torch.Tensor, c: float) -> torch.Tensor:
++        """Brief L5, a bulk step with catch-up c: H + c (O - H) per part (wide; H = P_U O P_V in float64, the sum in
++        float64, rounded to O's dtype; a non-finite value falls back to O's)."""
++        out = []
++        for p, Op in zip(e.parts, split_parts(O.contiguous(), e.qkv)):
++            T = p.transpose
++            Ow = wide(Op, T).float().contiguous()
++            H = self._head64(p, Ow)
++            Uw = (H + c * (Ow.double() - H)).float()
++            Uw = torch.where(torch.isfinite(Uw), Uw, Ow)
++            out.append(wide(Uw, T).to(O.dtype))
++        return merge_parts(out, e.qkv, e.shape)
++
++    def catchup_now(self) -> float:
++        """Brief L5: the catch-up factor of this training step: 0 without the knob, before the first coded step and on gap
++        steps; on a step with an applied bulk the fixed c, or with auto the coded steps since the previous bulk step (1 for
++        the first bulk step), capped. Decided once per training step."""
++        if self.catchup is None or self.link is None or not self.ready:
++            return 0.0
++        if self.cu_key != self.step:
++            self.cu_key = self.step
++            if self._no_bulk_now():
++                self.cu_val = 0.0
++            elif self.catchup[0] == "fixed":
++                self.cu_val = float(self.catchup[1])
++            else:
++                gap = 1 if self.cu_last is None else self.lk_n - self.cu_last
++                self.cu_val = float(min(gap, self.catchup[1]))
++        return self.cu_val
++
++    def hold_now(self) -> bool:
++        """Dark-step reaction hold: this training step delivers nothing (link kind lost) and is held. Decided once per
++        training step (the first call; both optimizer hooks and the log see the same answer, whatever their order)."""
++        if self.dark != "hold" or self.link is None or not self.ready:
++            return False
++        if self.hold_key != self.step:
++            self.hold_key = self.step
++            self.hold_flag = self._link_now() == "lost"
++        return self.hold_flag
++
 +    def _mismatch(self, checksum: torch.Tensor) -> float:
 +        if not torch.distributed.is_initialized():
 +            return 0.0
@@ -1873,18 +3332,24 @@ index 0000000..6c4d0ee
 +        T = self.n_coded + 1
 +        n1 = self.n_coded // self.diag_every + 1
 +        send = self._send()
++        held = 1.0 if self.hold_now() else 0.0
 +        for kind, a in sorted(acc.items()):
 +            parts, values, bits = a[0], a[1], a[2]
 +            eG2, G2, eO2, O2, dM2, M2, bS2, eA2, A2, eO1, O1, dn2, b1, eps2 = a[3:17]
 +            self.rows.append([
 +                self.step, self.instance, kind, int(parts), int(values), bits, eA2, A2, eG2, G2,
 +                eO2, O2, dM2, M2, bS2, T, eO1 if diag else nan, O1 if diag else nan, dn2 if diag else nan,
-+                b1 if diag else nan, n1 if diag else nan, nan, nan, sec_hook, nan, eps2, a[17], 1.0 if send else 0.0,
++                b1 if diag else nan, n1 if diag else nan, nan, nan, sec_hook, nan, eps2, a[17],
++                (a[19] / a[20] if a[20] > 0 else 1.0) if self.link is not None else (1.0 if send else 0.0),
++                a[18] if self.link is not None else 0.0, held, 0.0, 0.0, 0.0, self.catchup_now(),
 +            ])
 +        # totals over the instance's ranks: one line per step from rank 0
 +        keys = ("values", "bits", "eA2", "A2", "eG2", "G2", "eO2", "O2", "dM2", "M2", "bS2", "eO1_2", "O1_2", "dn2", "b1_2",
 +                "eps2", "acc2")
 +        idx = [1, 2, 10, 11, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16, 17]
++        if self.link is not None:  # link: dropped energy, delivered / all bulk coefficients
++            keys += ("drop2", "dlv", "blk")
++            idx += [18, 19, 20]
 +        tot = torch.zeros(len(keys) + 2, dtype=torch.float64, device="cuda")
 +        for a in acc.values():
 +            for j, i in enumerate(idx):
@@ -1912,6 +3377,9 @@ index 0000000..6c4d0ee
 +                line += f", injected lambda {v['eA2'] / v['A2'] if v['A2'] > 0 else nan:.4f}"
 +            if self.clock is not None:
 +                line += f", send {int(send)}, |acc|/|A| {rel('acc2', 'A2'):.4f}"
++            if self.link is not None:
++                line += (f", link {self._link_now()}{' held' if held else ''} send {v['dlv'] / v['blk'] if v['blk'] > 0 else nan:.3f}, "
++                         f"|acc|/|A| {rel('acc2', 'A2'):.4f}, |drop|/|A| {rel('drop2', 'A2'):.4f}")
 +            if diag:
 +                line += (
 +                    f", e_O(1-step) {rel('eO1_2', 'O1_2'):.4f}, d_noise {rel('dn2', 'O1_2'):.4f}, "
@@ -1932,6 +3400,11 @@ index 0000000..6c4d0ee
 +                    row[21] = self.mom_mismatch
 +                    row[22] = self.basis_mismatch
 +                row[24] = self.t_opt
++                st = self.gap_stats.get(row[2])
++                if st is not None:  # gap head: restricted parts of this kind, |O|^2, |P O|^2 (columns gapn, gapO2, gapP2)
++                    o2, p2 = st[1].tolist()
++                    g = LOG_FIELDS.index("gapn")
++                    row[g : g + 3] = [float(st[0]), o2, p2]
 +        if self.step % FLUSH_EVERY == 0:
 +            self.flush()
 +
@@ -1951,8 +3424,10 @@ index 0000000..6c4d0ee
 +                             TABLE * sum(used[: hb + 1]), float(SIDE * (hb + 1)), time.perf_counter() - t0])
 +
 +    def _flush_extra(self) -> None:
-+        """B3: the per-bin and the arithmetic-coder rows."""
-+        for rows, name, fields in ((self.bin_rows, "xdc_bins", BIN_FIELDS), (self.rc_rows, "xdc_rc", RC_FIELDS)):
++        """B3: the per-bin and the arithmetic-coder rows; brief L8: the two weight sets' rows (own2, ownhead2); brief L9: the
++        own heads' rows (ownhead, ownhead2)."""
++        for rows, name, fields in ((self.bin_rows, "xdc_bins", BIN_FIELDS), (self.rc_rows, "xdc_rc", RC_FIELDS),
++                                   (self.w_rows, "xdc_w", W_FIELDS), (self.h_rows, "xdc_h", H_FIELDS)):
 +            if rows and self.out_dir:
 +                os.makedirs(self.out_dir, exist_ok=True)
 +                path = os.path.join(self.out_dir, f"{name}_r{self.rank:03d}.csv")
@@ -1989,13 +3464,23 @@ index 0000000..6c4d0ee
 +
 +
 +def configure(scheme: str, alpha: float, out_dir: Optional[str] = None, diag_every: int = 5, gain_every: int = 10,
-+              ef: bool = False, clock=None, group=None, bins_every: int = 0, rc_every: int = 0, lean: bool = False) -> None:
++              ef: bool = False, clock=None, group=None, bins_every: int = 0, rc_every: int = 0, lean: bool = False,
++              link=None, dark=None, gap=None, catchup=None, avg: int = 0, extrap: float = 0.0, hextrap: float = 0.0,
++              extrap_gap: int = 1, mextrap: float = 0.0) -> None:
 +    """Switch the emulated codec on for this process (before training starts). clock: two clocks 'k:h:mode'
 +    (k >= 1, h 1, 2, 5, 10, 25 or 50, mode burst or hold; scheme B with error feedback only); None or '' = off.
 +    Scheme N (band noise): alpha = lambda >= 0 (noise energy / |A|^2 per part), group one of NOISE_GROUPS,
 +    no error feedback, no clock. Baselines: S (alpha unused, > 0), K and R (alpha = fraction in (0, 1]).
 +    Accounting (B3, off by default): bins_every / rc_every = K > 0 (scheme B): per-bin CSV / arithmetic coder every
-+    K-th coded step; lean: no shadow momentum and bias sums."""
++    K-th coded step; lean: no shadow momentum and bias sums. link: link impairments 'h:mode:pattern' (parse_link; scheme
++    B with error feedback, not with clock, lean or rc_every); None or '' = off. avg (brief L8, link own2:d only): average
++    the two instances' coded weights every avg-th coded step (0 = never); brief L9: also with ownhead2:d. extrap (brief L12,
++    kappa >= 0; 0 = off): the late bulk of lag:d / the late tail of ownhead[2]:d1+tail:t:d2 applied as x_(n-d) + kappa
++    (x_(n-d) - x_(n-d-1)); not with gap head or catch-up. Brief L13: extrap also on the bulk of headlag:dh+lag:db; hextrap
++    (kappa_h >= 0, 0 = off; headlag:d or headlag:dh+lag:db): the late head applied as H_(n-dh) + kappa_h (H_(n-dh) -
++    H_(n-dh-2)); not with gap head or catch-up. Brief L14: extrap_gap 2 = extrap over two steps, x_(n-d) + kappa (x_(n-d) -
++    x_(n-d-2)); mextrap (kappa_m >= 0, 0 = off; the same late pieces as extrap, not together with extrap): x_(n-d) + kappa_m
++    (S_n - S_(n-1)), S the EMA with Muon's mu of the raw late pieces."""
 +    global _cfg, _codec
 +    if scheme not in ("B", "E", "N", "S", "K", "R"):
 +        raise ValueError(f"xdc_codec: scheme must be B, E, N, S, K or R, got {scheme!r}")
@@ -2019,9 +3504,106 @@ index 0000000..6c4d0ee
 +        raise ValueError(f"xdc_codec: bins_every / rc_every apply to scheme B only, got {scheme!r}")
 +    if bins_every < 0 or rc_every < 0:
 +        raise ValueError("xdc_codec: bins_every and rc_every must be >= 0")
++    if dark not in (None, "", "step", "hold"):
++        raise ValueError(f"xdc_codec: dark must be step or hold, got {dark!r}")
++    lk = parse_link(link)
++    if dark == "hold" and (lk is None or not lk["head"] or lk["kind"] not in ("rand", "out")):
++        raise ValueError(f"xdc_codec: dark='hold' needs a link pattern with lost steps (rand or out with +h), got {link!r}")
++    if gap not in (None, "", "full", "head"):
++        raise ValueError(f"xdc_codec: gap must be full or head, got {gap!r}")
++    if gap == "head" and (lk is None or lk["head"] or (lk["kind"] == "pkt" and not lk["lag"])
++                          or (lk["kind"] == "per" and lk["k"] == 1 and not lk["lag"])
++                          or lk.get("late") in ("head", "own", "own2", "ownhead", "ownhead2", "split")):
++        raise ValueError(f"xdc_codec: gap='head' needs a link pattern with steps without bulk (per:k with k >= 2, rand or "
++                         f"out without +h, lag:d), got {link!r}")
++    if lk is not None:
++        if scheme != "B" or not ef:
++            raise ValueError(f"xdc_codec: the link impairments ({link!r}) need scheme B and error feedback")
++        if ck is not None or lean or rc_every:
++            raise ValueError(f"xdc_codec: the link impairments ({link!r}) take neither a clock nor lean nor rc_every")
++    if isinstance(avg, bool) or not isinstance(avg, int) or avg < 0:
++        raise ValueError(f"xdc_codec: avg must be an integer >= 0, got {avg!r}")
++    if avg and (lk is None or lk.get("late") not in ("own2", "ownhead2")):
++        raise ValueError(f"xdc_codec: avg ({avg}) needs the link pattern own2:d or ownhead2:d (two weight sets), got {link!r}")
 +    _cfg = dict(scheme=scheme, alpha=float(alpha), out_dir=out_dir, diag_every=diag_every, gain_every=gain_every,
-+                ef=bool(ef), clock=ck, group=group, bins_every=int(bins_every), rc_every=int(rc_every), lean=bool(lean))
++                ef=bool(ef), clock=ck, group=group, bins_every=int(bins_every), rc_every=int(rc_every), lean=bool(lean),
++                link=lk, dark=dark or "step", gap=gap or "full", catchup=parse_catchup(catchup, lk, own_ok=False))
++    if avg:  # brief L8 (only when set: the dict of every other run is as before)
++        _cfg["avg"] = int(avg)
++    if isinstance(extrap, bool) or not isinstance(extrap, (int, float)) or not (math.isfinite(extrap) and extrap >= 0):
++        raise ValueError(f"xdc_codec: extrap must be a number >= 0, got {extrap!r}")
++    if extrap:  # brief L12 (only when set)
++        plain_lag = lk is not None and lk["kind"] == "lag" and lk.get("late") in (None, "split")  # L13: + headlag:dh+lag:db
++        if not (plain_lag or (lk is not None and lk.get("tail"))):
++            raise ValueError(f"xdc_codec: extrap ({extrap:g}) needs the link pattern lag:d, headlag:dh+lag:db or "
++                             f"ownhead[2]:d1+tail:t:d2, got {link!r}")
++        if gap == "head" or catchup not in (None, ""):
++            raise ValueError("xdc_codec: extrap does not go with gap head or catch-up")
++        _cfg["extrap"] = float(extrap)
++    if extrap_gap not in (1, 2) or isinstance(extrap_gap, bool):  # brief L14
++        raise ValueError(f"xdc_codec: extrap_gap must be 1 or 2, got {extrap_gap!r}")
++    if extrap_gap == 2:
++        if not extrap:
++            raise ValueError("xdc_codec: extrap_gap 2 needs extrap > 0")
++        _cfg["extrap_gap"] = 2
++    if isinstance(mextrap, bool) or not isinstance(mextrap, (int, float)) or not (math.isfinite(mextrap) and mextrap >= 0):
++        raise ValueError(f"xdc_codec: mextrap must be a number >= 0, got {mextrap!r}")
++    if mextrap:  # brief L14 (only when set)
++        plain_lag = lk is not None and lk["kind"] == "lag" and lk.get("late") in (None, "split")
++        if not (plain_lag or (lk is not None and lk.get("tail"))):
++            raise ValueError(f"xdc_codec: mextrap ({mextrap:g}) needs the link pattern lag:d, headlag:dh+lag:db or "
++                             f"ownhead[2]:d1+tail:t:d2, got {link!r}")
++        if extrap:
++            raise ValueError("xdc_codec: mextrap and extrap do not go together (one extrapolation of the late piece)")
++        if gap == "head" or catchup not in (None, ""):
++            raise ValueError("xdc_codec: mextrap does not go with gap head or catch-up")
++        _cfg["mextrap"] = float(mextrap)
++    if lk is not None and lk.get("late") == "split" and catchup not in (None, ""):  # brief L13
++        raise ValueError(f"xdc_codec: catchup does not go with headlag:dh+lag:db, got {link!r}")
++    if isinstance(hextrap, bool) or not isinstance(hextrap, (int, float)) or not (math.isfinite(hextrap) and hextrap >= 0):
++        raise ValueError(f"xdc_codec: hextrap must be a number >= 0, got {hextrap!r}")
++    if hextrap:  # brief L13 (only when set)
++        if lk is None or lk.get("late") not in ("head", "split"):
++            raise ValueError(f"xdc_codec: hextrap ({hextrap:g}) needs the link pattern headlag:d or headlag:dh+lag:db, "
++                             f"got {link!r}")
++        if gap == "head" or catchup not in (None, ""):
++            raise ValueError("xdc_codec: hextrap does not go with gap head or catch-up")
++        _cfg["hextrap"] = float(hextrap)
 +    _codec = _Codec(_cfg)
++
++
++def parse_catchup(spec, link, own_ok: bool = True) -> Optional[tuple]:
++    """Catch-up spec -> None (off), ("fixed", c) with c > 0 (brief L5: c >= 1; brief L6: any c > 0), or ("auto", cap)
++    (cap = inf without ':<max>', max >= 1). Needs a link pattern (the parsed link, not None); since brief L6 not gap head."""
++    if spec is None or spec == "":
++        return None
++    if link is None:
++        raise ValueError(f"xdc_codec: catchup ({spec!r}) needs a link pattern")
++    if not own_ok and link.get("late") in ("own", "own2", "ownhead", "ownhead2"):
++        raise ValueError(f"xdc_codec: catchup ({spec!r}) does not apply to own:d, own2:d, ownhead:d or ownhead2:d (full Muon "
++                         f"step every step)")
++    err = ValueError(f"xdc_codec: catchup must be a number > 0, auto or auto:<max> (max >= 1), got {spec!r}")
++    s = str(spec)
++    try:
++        if s == "auto":
++            return ("auto", float("inf"))
++        if s.startswith("auto:"):
++            cap = float(s[5:])
++            if not (cap >= 1 and math.isfinite(cap)):
++                raise err
++            return ("auto", cap)
++        c = float(s)
++    except ValueError:
++        raise err
++    if not (c > 0 and math.isfinite(c)):
++        raise err
++    return ("fixed", c)
++
++
++def hold_step() -> bool:
++    """Link emulation, dark-step reaction hold: True iff this training step delivers nothing and the optimizer must not
++    step (LayerWiseDistributedOptimizer / DistributedOptimizer.step_with_ready_grads skip their inner step)."""
++    return _codec is not None and _codec.hold_now()
 +
 +
 +def enabled() -> bool:

@@ -97,6 +97,41 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
     parser.add_argument("--xdc-codec-clock", default="",
                         help="k:h:mode (scheme B with --xdc-codec-ef only): two clocks, the head (rank bins to h%%, "
                              "h 1, 2, 5, 10, 25 or 50) every coded step, the bulk every k-th (mode burst or hold).")
+    parser.add_argument("--xdc-codec-link", default="",
+                        help="h:mode:pattern (scheme B with --xdc-codec-ef, not with --xdc-codec-clock): link "
+                             "impairments on the two-clock burst path; mode acc (undelivered data sent later) or drop; "
+                             "pattern per:k, rand:p, out:P:L, pkt:p, lag:d (bulk applied d steps late), lag:d+pkt:p, "
+                             "per:k+lag:d, alllag:d, headlag:d, headlag:dh+lag:db (brief L13) or own:d / own:inf (own gradient now, the other's late), "
+                             "own2:d (as own:d with two weight sets: each instance steps on its own gradient now and on "
+                             "the decoded mean d steps later), ownhead:d / ownhead2:d (as own:d / own2:d with only the head "
+                             "piece of the own gradient now, the decoded mean d steps late for everything else; brief L10: "
+                             "+tail:t:d2 = the mean's ranks below t% d2 steps late), '+h' after "
+                             "rand / out / pkt hits the head too.")
+    parser.add_argument("--xdc-codec-link-dark", default="", choices=["", "step", "hold"],
+                        help="With --xdc-codec-link: a step in which nothing arrives (rand / out with +h) is stepped on "
+                             "momentum alone (step, default) or held: no optimizer step at all (hold).")
+    parser.add_argument("--xdc-codec-link-gap", default="", choices=["", "full", "head"],
+                        help="With --xdc-codec-link: in a coded step without bulk the Muon update of the coded matrices is "
+                             "full (default) or restricted to the head directions of the codec's basis (head).")
+    parser.add_argument("--xdc-codec-link-catchup", default="",
+                        help="With --xdc-codec-link: on a step with an applied bulk the Muon update becomes "
+                             "H + c (O - H) (H = its head part); c a number > 0, auto (coded steps since the previous "
+                             "bulk step) or auto:<max>.")
+    parser.add_argument("--xdc-codec-link-avg", type=int, default=0,
+                        help="With --xdc-codec-link own2:d or ownhead2:d: average the two instances' coded Muon weights "
+                             "after every N-th coded step (momenta not; 0: never). own2 / ownhead2 refuse checkpoint.save.")
+    parser.add_argument("--xdc-codec-link-extrap", type=float, default=0.0,
+                        help="With --xdc-codec-link lag:d or ownhead[2]:d1+tail:t:d2 (brief L12): the late bulk / tail is "
+                             "applied as x_(n-d) + kappa (x_(n-d) - x_(n-d-1)); 0 = off.")
+    parser.add_argument("--xdc-codec-link-hextrap", type=float, default=0.0,
+                        help="With --xdc-codec-link headlag:d or headlag:dh+lag:db (brief L13): the late head is applied as "
+                             "H_(n-dh) + kappa_h (H_(n-dh) - H_(n-dh-2)); 0 = off.")
+    parser.add_argument("--xdc-codec-link-extrap-gap", type=int, default=1, choices=[1, 2],
+                        help="With --xdc-codec-link-extrap (brief L14): 2 = the raw difference over two steps, "
+                             "x_(n-d) + kappa (x_(n-d) - x_(n-d-2)).")
+    parser.add_argument("--xdc-codec-link-mextrap", type=float, default=0.0,
+                        help="Brief L14: the late piece of lag:d / headlag:dh+lag:db / +tail applied as P + kappa_m (S_n - "
+                             "S_(n-1)), S the EMA (Muon's mu) of the raw late pieces; 0 = off; not with --xdc-codec-link-extrap.")
     parser.add_argument("--xdc-codec-bins-every", type=int, default=0,
                         help="Scheme B: per rank bin CSV (bits, conditional entropy, noise / cap share, gains) every N "
                              "coded steps (0: off).")
@@ -104,6 +139,22 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
                         help="Scheme B: arithmetic coder on the rank's smallest part every N coded steps (0: off).")
     parser.add_argument("--xdc-codec-lean", action="store_true",
                         help="Codec without shadow momentum and bias sums (12 B per value less).")
+    parser.add_argument("--xdc-adam", default="",
+                        help="Q:B[:max|g128|g128h|sig], QS:B, E:ALPHA, S, K:FRAC, KR:FRAC or V:ALPHA: emulate a compressed "
+                             "exchange of the Adam-trained part (embedding / output matrix; tensors under 65,536 values stay "
+                             "exact) between the two optimizer instances (patch set xdc-codec, module xdc_adam).")
+    parser.add_argument("--xdc-adam-dir", default="", help="Per-step diagnostics of --xdc-adam (xdc_adam_r<rank>.csv).")
+    parser.add_argument("--xdc-adam-ef", action="store_true",
+                        help="--xdc-adam with error feedback (a residual per datacenter and coded tensor).")
+    parser.add_argument("--xdc-adam-bench", action="store_true",
+                        help="Bench mode of xdc_adam: nothing is coded; every N-th step the candidates are evaluated "
+                             "one-step on the real gradients and Adam state (xdc_adam_bench_r<rank>.csv).")
+    parser.add_argument("--xdc-adam-link", default="",
+                        help="With --xdc-adam (brief L11): the Adam part's decoded mean applied late (lag:<d>; nothing "
+                             "for the first d coded steps) or the own gradient now and the other's message d steps late "
+                             "(own:<d>; own:inf = never corrected), instance 0's view. X as the scheme = the exact exchange.")
+    parser.add_argument("--xdc-adam-diag-every", type=int, default=5,
+                        help="xdc_adam: one-step update error, d_noise, state check and bench every N coded steps.")
     parser.add_argument("--exit-deadline", type=float, default=0.0,
                         help="UNIX time (job_body.sh: Slurm end time - EXIT_MARGIN_MINS): save and exit at the first "
                              "step end after it. Lowers train.exit_duration_in_mins, which counts from Megatron's "
@@ -884,7 +935,10 @@ class XdcCodecCallback:
     """
 
     def __init__(self, spec: str, out_dir: str, diag_every: int, gain_every: int, ef: bool = False,
-                 clock: str = "", bins_every: int = 0, rc_every: int = 0, lean: bool = False) -> None:
+                 clock: str = "", bins_every: int = 0, rc_every: int = 0, lean: bool = False, link: str = "",
+                 link_dark: str = "", link_gap: str = "", link_catchup: str = "", link_avg: int = 0,
+                 link_extrap: float = 0.0, link_hextrap: float = 0.0, link_extrap_gap: int = 1,
+                 link_mextrap: float = 0.0) -> None:
         from megatron.core.optimizer import xdc_codec
 
         scheme, _, alpha = spec.partition(":")
@@ -906,6 +960,24 @@ class XdcCodecCallback:
             extra["rc_every"] = rc_every
         if lean:
             extra["lean"] = True
+        if link:  # link impairments (2026-12-25); older snapshots' configure has no such argument
+            extra["link"] = link
+        if link_dark:  # dark-step reaction (brief L2, 2026-12-25), only when set
+            extra["dark"] = link_dark
+        if link_gap:  # gap steps (brief L3, 2026-12-25), only when set
+            extra["gap"] = link_gap
+        if link_catchup:  # catch-up on bulk steps (brief L5, 2026-12-25), only when set
+            extra["catchup"] = link_catchup
+        if link_avg:  # weight averaging of own2's two weight sets (brief L8, 2026-12-25), only when set
+            extra["avg"] = link_avg
+        if link_extrap:  # extrapolated late piece (brief L12, 2026-12-26), only when set
+            extra["extrap"] = link_extrap
+        if link_hextrap:  # head extrapolated over two steps (brief L13, 2026-12-26), only when set
+            extra["hextrap"] = link_hextrap
+        if link_extrap_gap != 1:  # the raw difference over two steps (brief L14), only when set
+            extra["extrap_gap"] = link_extrap_gap
+        if link_mextrap:  # momentum-slope extrapolation (brief L14), only when set
+            extra["mextrap"] = link_mextrap
         xdc_codec.configure(scheme, alpha_f, out_dir or None, diag_every, gain_every, ef=ef, **extra)
         self.mod = xdc_codec
         # Planned stops (exit timer, exit signal, batch-size step) leave train() through sys.exit
@@ -914,6 +986,35 @@ class XdcCodecCallback:
         import atexit
 
         atexit.register(xdc_codec.finish)
+
+    def on_train_step_start(self, context) -> None:
+        self.mod.set_step(context.state.train_state.step + 1)
+
+    def on_train_end(self, context) -> None:
+        self.mod.finish()
+
+
+class XdcAdamCallback:
+    """Emulated compressed exchange of the Adam-trained part (patch set xdc-codec, megatron.core.optimizer.xdc_adam).
+
+    ``spec`` is the scheme (``Q:4``, ``QS:2``, ``E:1.3``, ``S``, ``K:0.05``, ``KR:0.15``, ``V:1.2``) or empty with
+    ``bench`` (nothing coded, candidates evaluated one-step). Switched on before training (the first step is exchanged
+    exactly); every rank tells the module the iteration about to run (dither seeds, log rows).
+    """
+
+    def __init__(self, spec: str, out_dir: str, diag_every: int, ef: bool = False, bench: bool = False,
+                 link: str = "") -> None:
+        from megatron.core.optimizer import xdc_adam
+
+        extra = {"link": link} if link else {}  # brief L11, only when set (older snapshots have no such argument)
+        try:
+            xdc_adam.configure(spec or None, out_dir or None, diag_every=diag_every, ef=ef, bench=bench, **extra)
+        except ValueError as e:
+            raise SystemExit(f"--xdc-adam: {e}")
+        self.mod = xdc_adam
+        import atexit  # planned stops leave train() through sys.exit without on_train_end (as XdcCodecCallback)
+
+        atexit.register(xdc_adam.finish)
 
     def on_train_step_start(self, context) -> None:
         self.mod.set_step(context.state.train_state.step + 1)
@@ -1326,9 +1427,22 @@ def main(argv: list[str] | None = None) -> None:
     if args.xdc_codec:  # before the batch-size step callback, which may exit
         codec = XdcCodecCallback(args.xdc_codec, args.xdc_codec_dir, args.xdc_codec_diag_every,
                                  args.xdc_codec_gain_every, args.xdc_codec_ef, args.xdc_codec_clock,
-                                 args.xdc_codec_bins_every, args.xdc_codec_rc_every, args.xdc_codec_lean)
+                                 args.xdc_codec_bins_every, args.xdc_codec_rc_every, args.xdc_codec_lean,
+                                 args.xdc_codec_link, args.xdc_codec_link_dark, args.xdc_codec_link_gap,
+                                 args.xdc_codec_link_catchup, args.xdc_codec_link_avg, args.xdc_codec_link_extrap,
+                                 args.xdc_codec_link_hextrap, args.xdc_codec_link_extrap_gap, args.xdc_codec_link_mextrap)
         callbacks.register("on_train_step_start", codec.on_train_step_start)
+        if (":own2:" in args.xdc_codec_link or ":ownhead2:" in args.xdc_codec_link) and cfg.checkpoint.save:
+            # brief L8 (own2), L9 (ownhead2): the two instances' coded Muon weights differ; which instance's copy a
+            # checkpoint would hold is not defined by this emulation, so saving is refused (the screens set
+            # checkpoint.save=null)
+            raise SystemExit("--xdc-codec-link own2:<d> / ownhead2:<d> (two weight sets) refuses saving: set checkpoint.save=null")
         callbacks.register("on_train_end", codec.on_train_end)
+    if args.xdc_adam or args.xdc_adam_bench:  # the Adam-trained part (with or without --xdc-codec)
+        acodec = XdcAdamCallback(args.xdc_adam, args.xdc_adam_dir, args.xdc_adam_diag_every, args.xdc_adam_ef,
+                                 args.xdc_adam_bench, args.xdc_adam_link)
+        callbacks.register("on_train_step_start", acodec.on_train_step_start)
+        callbacks.register("on_train_end", acodec.on_train_end)
     if args.batch_step_marker and cfg.train.step_batch_size_schedule:
         # Without save/load (e.g. a no-save smoke test) the run may start but must not reach a step.
         restart = bool(cfg.checkpoint.save and cfg.checkpoint.load)

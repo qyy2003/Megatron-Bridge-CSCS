@@ -919,11 +919,23 @@ worker's session hit its 5-hour limit after submitting the jobs and before writi
 | **S3 run step 2: both 120-step runs COMPLETED** | `nesthead:0.05` **5709224** (submitted 22:16:49, 22:08, 0.74 node-h), `nesthead:0` **5709274** (submitted 22:52:04, 21:04, 0.70 node-h); debug, 2 nodes each | Both **COMPLETED**, exit 0, first submission; 120 iteration lines each (501–620), last at 22:51:07 / 23:13:20, 0 `Traceback`, no skipped / nan iteration; `muon_spectral_nesthead: 0.05` / `0` and `exit_interval: 620` in the printed config. Loss at 501 = control exactly in both. Step time 7.9 s / 7.5 s. Their steps 501–515 repeat the smokes to ≤ 8e-5 (0.05) / ≤ 4e-5 (0): the run-to-run level |
 | **S3 result** (README "S3: way 3, Nesterov's fresh term in the head only"; new `analysis/2026-12-22-wan-link-model/scripts/nesthead_gaps.py`, standard library, login node < 1 s → `data/nesthead/gaps.md`, `gaps.csv`; replaces the scratch `tmp-work/s3/gaps.py`, same means) | 5709224, 5709274 against control 5566130 | Paired lm-loss gap, run − control, ± s.e. with lag-1 correction. **`nesthead:0.05`: 561–620 +0.0043 ± 0.0003**, above the control on 60 / 60 steps (516–560 +0.0042 ± 0.0005, 43 / 45; halves of 561–620 +0.0047 / +0.0040; 502–515 −0.0007). **`nesthead:0`: 561–620 +0.0064 ± 0.0004**, 60 / 60 (516–560 +0.0078; halves +0.0067 / +0.0060; 502–515 +0.0020). `nesthead:0` − `nesthead:0.05` over 561–620: +0.0020 ± 0.0003 (54 / 60). In control steps (gap / control slope −0.00155 per step): 2.8 and 4.1 steps behind. Gradient norm 561–620: control 0.196, 0.05 → 0.171, 0 → 0.120. **Reading**: the gap of `nesthead:0.05` is not zero (14 s.e., 50 × the run-to-run level) but small (0.16% of the loss) and level from step ~520: a constant lag of ~3 steps. Nesterov is worth ~4 steps here and the top 5% of the directions carry a third of it. Same order as I3's +0.0040 and above B:1.4 + EF's +0.0023 (both over 901–1,000, §31; other steps). By the brief's rule the result is in between (not ≈ 0, not a growing gap); 120 steps do not show whether the lag stays to step 1,000 |
 | **S3 cost** (`sacct -j 5709005,5709012,5709056,5709224,5709274 -X -o jobid,nnodes,elapsedraw`) | all of S3 | **2.01 node-h** (unit 99 s × 1 node; 498 + 478 + 1328 + 1264 s × 2 nodes), against the brief's worst case 2.8; every job passed on its first submission. **Stopped here as the brief says**: the 500-step runs of each (2 × 3.5 node-h, normal partition) are not submitted and wait for the user's decision. No commit |
-| **S3 step 3: 500-step runs submitted** (user 2026-12-25 00:0x, asked "submit the two 500-step runs on the normal partition?": "Yes, do all") | `nesthead:0.05` **5709457**, `nesthead:0` **5709458**; normal, 2 nodes, 2:00 each; helper `/iopsstor/scratch/cscs/yqin/mbcscs/tmp-work/s3/launch500.sh <frac>` | **submitted** 00:05, PENDING (Resources). The shape of `launch_b.sh`'s band runs: `SRC_SNAPSHOT=src-25f60b53a613 SBATCH_NO_REQUEUE=1 MODEL=0.8b MBS=2 EVAL_INTERVAL=500 SAVE_INTERVAL=500 MAX_STEPS=1000 OPTIMIZER=muon-zero1 GLOBAL_DP=2 MAX_RESUBMITS=0 MUON_SPECTRAL=nesthead:<frac> EXP_SUFFIX=from500 WALLTIME=02:00:00 EXTRA="dist.distributed_timeout_minutes=90 checkpoint.load=$CTL/checkpoints checkpoint.ckpt_step=500 checkpoint.exit_on_missing_checkpoint=true" ./launch.sh train 2 1T` (steps 501–1,000, validation and save at 1,000). 2:00 instead of the band runs' 2:30 to fit backfill holes: need 6 min start + 500 × 7.9 s = 72 min + validation 4 min; `exit_duration_in_mins=105`. `SUBMIT=0` scripts checked before submitting: d135, normal, 2 nodes, `train_iters=1000`, `ckpt_step=500`, `muon_spectral_nesthead=0.05` / `0`, MAX_RESUBMITS 0, key count 0 (also 0 in `scontrol write batch_script`), Requeue=0; the only differences to the 120-step script that ran are partition, time, exit margin and the run name. Queue: 37 of this user's jobs pending on normal since 2026-12-24 12:52, none started yet, so the start may take a day or more. Worst case 2 × 4.0 node-h (brief: 2 × 3.5) |
+| **S3 step 3: 500-step runs submitted** (user 2026-12-25 00:0x, asked "submit the two 500-step runs on the normal partition?": "Yes, do all") | `nesthead:0.05` **5709457**, `nesthead:0` **5709458**; normal, 2 nodes, 2:00 each; helper `/iopsstor/scratch/cscs/yqin/mbcscs/tmp-work/s3/launch500.sh <frac>` | **submitted** 2026-12-25 00:05, **started** 2026-12-27 01:26 / 01:31 after 49 h in the queue, **finished** 02:42 / 02:44 (rows at the end of this section). The shape of `launch_b.sh`'s band runs: `SRC_SNAPSHOT=src-25f60b53a613 SBATCH_NO_REQUEUE=1 MODEL=0.8b MBS=2 EVAL_INTERVAL=500 SAVE_INTERVAL=500 MAX_STEPS=1000 OPTIMIZER=muon-zero1 GLOBAL_DP=2 MAX_RESUBMITS=0 MUON_SPECTRAL=nesthead:<frac> EXP_SUFFIX=from500 WALLTIME=02:00:00 EXTRA="dist.distributed_timeout_minutes=90 checkpoint.load=$CTL/checkpoints checkpoint.ckpt_step=500 checkpoint.exit_on_missing_checkpoint=true" ./launch.sh train 2 1T` (steps 501–1,000, validation and save at 1,000). 2:00 instead of the band runs' 2:30 to fit backfill holes: need 6 min start + 500 × 7.9 s = 72 min + validation 4 min; `exit_duration_in_mins=105`. `SUBMIT=0` scripts checked before submitting: d135, normal, 2 nodes, `train_iters=1000`, `ckpt_step=500`, `muon_spectral_nesthead=0.05` / `0`, MAX_RESUBMITS 0, key count 0 (also 0 in `scontrol write batch_script`), Requeue=0; the only differences to the 120-step script that ran are partition, time, exit margin and the run name. Queue: 37 of this user's jobs pending on normal since 2026-12-24 12:52, none started yet, so the start may take a day or more. Worst case 2 × 4.0 node-h (brief: 2 × 3.5) |
 | **Reading of the split tests (local machine, 2026-12-25; user: "the pre results are back, please update everything according to your plan, or maybe change plans accordingly")** | – | Checks: `summarize_probe.py` and `summarize_split.py` re-run on the committed raw CSVs give the cluster's tables exactly (only the output path in one header differs); probe, bench and summarizers ran on the cluster as committed in ff11cd8. Nesthead gaps not recomputed (job logs are not in the repository). Status per way: **1 open** (pays from 25 Gbit/s), **2 open** (strongest on a slow link), **3 not pursued as a transport** (its control alone costs +0.0043; 5709457 / 5709458 still queued), **4 closed** (saving 0.00002–0.0009 bits), **5 closed for the codec** (the symmetry only shows in N's own basis, which contains the fresh gradient). Why the desk estimates of 4 and 5 missed: README "Reading of the split tests" |
 | Way 1 without a bulk index, plain decoder (the decoded snapshot as it is, no shrink factor): `scripts/split_link.py` → `data/split_link.md` L.1 | – | Bulk error / today's error = 2 (K / k − 1) + r², measured within 1% in all three runs: **0.53–0.54** at k = 28, r = 0.5; **0.91–0.92** at k = 24, r = 0.5; 1.28–3.00 for the other four pairs. The probe's 0.44 / 0.66 use the best factor per bin (0.79 at k = 28), which biases the bulk towards zero. Meaning: both datacenters' bulk comes from the first k microbatches; bulk noise +27% at k = 28 against +50% in every bin with today's codec (one step, before error feedback) |
 | Ways 1 and 2 on a link (35B volumes of `link_model.py`, bits of the run from step 1,000, plain coder; `data/split_link.md` L.2, L.3) | – | Way 2: head 0.086 bits before the step, bulk 1.203 during the next; e_O / d_noise = 0.116 f / 0.089 f / 0.083 f at steps 500 / 1,000 / 1,500 (linear within 6–13%). Seconds added per step, one message / way 1 / way 2 (f): 5 Gbit/s 12.81 / 16.97 / 4.38 (0.83); **10 Gbit/s 6.40 / 7.40 / 2.19 (0.42, update error 0.037 d_noise)**; 25: 2.56 / 1.66 / 0.88 (0.17); 40: 1.60 / 0.52 / 0.55; 100: 0.64 / 0.21 / 0.22. Way 2 leaves a third of today's time down to 4.2 Gbit/s; way 1 loses at 10 Gbit/s and below (dictionary 2.04–2.14 bits in a window of 0.9–2.2 s). **The exact Adam part (2.36 GB) is 86% of what way 2 leaves**; without it 3.0 Gbit = 0.30 s at 10 Gbit/s. Not modelled: latency, way 2's second orthogonalization per step and its weight change inside a step |
 | **Plan changed** (README "Further steps") | not submitted | (1) Brief **S4** added to `BRIEF_split_tests.md`: head-size control for way 2 with the existing probe, `SPLITPROBE_HEAD_BINS` = 0, 2, 6 with `SPLITPROBE_KS=28` from 5566130's step 1,000 (index cost 0 / 0.019 / 0.390 bits against 0.086 for S2's top 5%); worst case 2.7 node-h on debug, expected 1.2. Prediction written before the result: with nothing shared dG is several times larger. (2) Way 2 in the loop: code not written, waits for the user. (3) The Adam part: desk look first; not in the paper programme. (4) Way 1 in the loop only after way 2 (needs the partial batch in `xdc-codec`). `launch.sh`: the probe's four settings (`SPLITPROBE_HEAD_BINS` validated 0..7, `SPLITPROBE_KS`, `_RATIOS`, `_FS`) are written into the job script as `export` lines when `SPLITPROBE` is set. Checked here: `bash -n`, the new lines in isolation (5 cases), `tests/test_splitprobe.py` ALL PASSED with head sizes 0, 2, 6 and the default. **Not run on the cluster; `SUBMIT=0` not possible here** |
+| **S4 start** (cluster, 2026-12-25 01:2x; user: "pull and do brief S4 … check the h = 0 job with `SUBMIT=0` first, then submit h = 0 on debug … h = 2 and h = 6 only after the h = 0 log shows the setup line") | – | Pull: fast-forward `9679408` → `f304d99` (tree clean; brief S4, `split_link.py`, the launcher's `SPLITPROBE_*` export lines). `bash -n launch.sh` OK. Code snapshot: the S2 runs' **`src-0af0dc7e7473`**, whose `train/splitprobe.py`, `perbin.py`, `pretrain.py`, `job_body.sh`, `rank_wrapper.sh` are still identical to the tree (`cmp`); its probe reads the four settings from the environment and 5709009's log prints them (`KS (16, 24, 28) … head = bins 0-3`), so only the launcher change is new. Helper `/iopsstor/scratch/cscs/yqin/mbcscs/tmp-work/s4/launch_head.sh <h>` = the S2 driver's command for step 1,000 plus `SPLITPROBE_HEAD_BINS=<h> SPLITPROBE_KS=28 EXP_SUFFIX=splitprobe-from1000-head<h>` |
+| **S4 h = 0: `SUBMIT=0` check, then submitted** (`SRC_SNAPSHOT=src-0af0dc7e7473 SBATCH_NO_REQUEUE=1 MODEL=0.8b MBS=2 GLOBAL_DP=2 OPTIMIZER=muon-zero1 MUON_SPECTRAL=adapt:0:1 MUON_ADAPT_STEP0=1000 GRADSTAT=1 SPLITPROBE=1001:8 MAX_STEPS=1009 NETLOG=0 EVAL_INTERVAL=2000 FINAL_EVAL=0 SAVE_INTERVAL=100000 MAX_RESUBMITS=0 CRASH_RETRIES=0 PARTITION=debug WALLTIME=00:27:00 EXIT_MARGIN_MINS=2 EXIT_SIGNAL_SECS=90 WANDB_MODE=offline SPLITPROBE_HEAD_BINS=0 SPLITPROBE_KS=28 EXP_SUFFIX=splitprobe-from1000-head0 EXTRA="dist.distributed_timeout_minutes=60 checkpoint.load=<5566130's checkpoints> checkpoint.ckpt_step=1000 checkpoint.exit_on_missing_checkpoint=true checkpoint.save=null train.exit_duration_in_mins=0" ./launch.sh train 2 1T`) | **5709590** (debug, 2 nodes, 0:27; worst case 0.9 node-h) | Generated script `logs/…-gradstat-gdp2-max1009-splitprobe-from1000-head0.sbatch`: `bash -n` OK; **lines 53–54 `export SPLITPROBE_KS=28`, `export SPLITPROBE_HEAD_BINS=0`** (before `TRAIN_ARGS`, as `NCCL_DEBUG`); key count 0; d135, debug, 2 nodes, 0:27. Token diff against 5709009's script: only the two export lines, the run name / paths (`…-head0`) and the timestamp. **Submitted** 01:33, **ran** 01:41–01:52 (row below); `scontrol`: Requeue=0, the stored script has the two export lines and key count 0. Log `logs/mbcscs-train-q35-0.8b-gbs512to2560-sl4096-muon-zero1-spec-adapt0x1-gradstat-gdp2-max1009-splitprobe-from1000-head0-5709590.log`; CSVs in `<run>/logs/splitprobe`. To check in the log: `[splitprobe] setup: …` with `KS (28,)` and `head = bins 0--1`; P.4 "against one instance alone" = 1.000. **h = 2 and h = 6 are not submitted** (only after that setup line). 5709457 / 5709458 still pending on normal |
+| **S4 h = 0 PASSED** (checked 2026-12-26 08:05) | **5709590** | **COMPLETED** 10:33 (0.35 node-h), exit 0, 0 tracebacks, 8 `[splitprobe] step` lines. The three criteria of the brief: (1) setup line `KS (28,), RATIOS (0.5, 1.0), FS (0.05, 0.1, 0.25, 1.0), head = bins 0--1` → the export lines reach the training processes; (2) `\|O_prov − O\|/\|O\|` = "one instance alone" on every step (0.5670 / 0.5589 / 0.5701 at 1006–1008), P.4 "against one instance alone" **1.000**; (3) control = training on all 8 steps (loss diff ≤ 1e-6, cos 0.99999), fit residual max 0.0313 (< 0.05). 33 CSVs copied to `analysis/2026-12-22-wan-link-model/data/probe_raw/head0/` (sha256 of the concatenation equal to the run's). First numbers (scratch summary `tmp-work/s4/sum_h0`, `summarize_probe.py <out> h0=… h4=data/probe_raw/1000`; the final table comes with h = 2 and 6): \|dG\|² / noise all / head / bulk **0.252 / 0.397 / 0.020** against 0.037 / 0.057 / 0.006 with the top 5% shared (6.8 ×, 7.0 ×, 3.2 ×); \|dG\| / \|G\| 0.159 against 0.061; e_O / d_noise at f 0.25 / 1: 0.037 / 0.148 against 0.022 / 0.089; loss at the provisional weights − control −0.0011 against −0.0007. Way-1 columns at k = 28 equal S2's (same batches). The prediction (dG several times larger with nothing shared) holds for dG; in the update it is 1.7 × |
+| **S4 h = 2 and h = 6 submitted** (`launch_head.sh 2`, `launch_head.sh 6`; `launch.sh` has been edited by other sessions since h = 0, so `SUBMIT=0` again first) | h = 2 **5717089**, h = 6 **5717090** (debug, 2 nodes, 0:27 each; worst case 2 × 0.9 node-h) | Dry-run scripts: `bash -n` OK, `export SPLITPROBE_KS=28` + `export SPLITPROBE_HEAD_BINS=2` / `6` at lines 53–54, key count 0; token diff against the script 5709590 ran: only the head size, the run name / paths and the timestamp. **Submitted** 08:05; 5717089 ran 08:05–08:16, 5717090 08:16–08:26 (rows below). Stored scripts: export lines present, key count 0, Requeue=0. Logs `logs/…-max1009-splitprobe-from1000-head<h>-<job>.log`. 5709457 / 5709458 still pending on normal |
+| **S4 h = 2 and h = 6 PASSED** | **5717089**, **5717090** | Both **COMPLETED** (10:35, 10:32), exit 0, 0 tracebacks, 8 `[splitprobe] step` lines each. Setup lines `KS (28,) … head = bins 0-1` and `head = bins 0-5`. Control = training on all 8 steps (loss diff ≤ 1e-6, cos 0.99999); fit residual max 0.0314 / 0.0315. 33 CSVs each copied to `data/probe_raw/head2`, `head6` (sha256 of the concatenation equal to the run's). `python3.11 scripts/summarize_probe.py data/probe_head_summary h0=data/probe_raw/head0 h2=data/probe_raw/head2 h4=data/probe_raw/1000 h6=data/probe_raw/head6` (from the folder) exits 0, both P.5 checks pass |
+| **S4 result** (README "S4: head-size control for way 2"; `data/probe_head_summary/probe_tables.md`) | 5709590, 5717089, 5709009 (h = 4, S2), 5717090 | For h = 0 / 2 / 4 / 6 (shared: nothing / top 1% / top 5% / top 25%; 0 / 0.019 / 0.086 / 0.390 bits before the step). **P.3** \|dG\|² / noise all **0.252 / 0.073 / 0.037 / 0.013** (head 0.397 / 0.112 / 0.057 / 0.019; bulk 0.020 / 0.010 / 0.006 / 0.003); \|dG\| / \|G\| 0.159 / 0.085 / 0.061 / 0.036; cos(dG, G) −0.82 / −0.86 / −0.84 / −0.79. Per step the ranges do not overlap (0.18–0.35, 0.066–0.082, 0.033–0.040, 0.012–0.014; 6 steps each). **P.4** e_O / d_noise at f = 0.25: 0.037 / 0.027 / 0.022 / 0.017; at f = 1: **0.148 / 0.108 / 0.089 / 0.068** (linear in f); loss at the provisional weights − control −0.0011 / −0.0009 / −0.0007 / −0.0004; \|O_prov − O\| / \|O\| 0.564 / 0.563 / 0.551 / 0.495 = 1.000 / 0.997 / 0.977 / 0.877 of one instance alone. **Reading**: the prediction holds (nothing shared: \|dG\|² 6.8 ×, \|dG\| 2.6 × S2's), so S2's small dG comes from sharing the head; the top 1% removes 71% of \|dG\|², the top 5% 85%, the top 25% 95%. The size of the provisional step's error is the same for h = 0, 2, 4; its direction decides. The update error moves less: the index (top 5%) buys a factor 1.7 in e_O, and nothing shared is still 9 × below B:1.4 + EF's one-step 1.34. dG is 79–86% anti-aligned with G, so in a loop the error is systematic. Limits: step 1,000 only, 6 steps per head size, one step, open loop |
+| **S4 cost** (`sacct -j 5709590,5717089,5717090 -X -o jobid,nnodes,elapsedraw`) | all of S4 | **1.06 node-h** (633 + 635 + 632 s × 2 nodes), against the brief's worst case 2.7 and expected 1.2; every job passed on its first submission. `BRIEF_split_tests.md`: status line set to "S4 is done"; README: section S4, status line, "Further steps" item 1, file list. No commit. 5709457 / 5709458 (S3's 500-step runs) still PENDING on normal at 08:35 (Priority), submitted 2026-12-25 00:05 |
+| **S3 step 3: both 500-step runs COMPLETED** (checked 2026-12-27 02:45) | `nesthead:0.05` **5709457** (1:16:08, nid[005384,005510]), `nesthead:0` **5709458** (1:13:26, nid[005493,006493]); normal, 2 nodes | Exit 0, first submission. Each log: 500 iteration lines (501–1,000), 0 tracebacks, 0 skipped / NaN iterations, `muon_spectral_nesthead: 0.05` / `0`, `train_iters: 1000`, `ckpt_step: 500`; loss at step 501 = the control's 2.941169 exactly; validation at 1,000 and `successfully saved checkpoint from iteration 1000` (8.2 GB each, kept). Logs `logs/mbcscs-train-q35-0.8b-gbs512to2560-sl4096-muon-zero1-spec-nesthead{0.05,0}-gdp2-max1000-from500-<job>.log` |
+| `scripts/nesthead_gaps.py` extended (standard library): `--nw-windows` (mean gap and OLS slope of the gap per 100 steps with Newey-West s.e., Bartlett lag 10 = `block_nw` / `ols_nw` of §31's tables) and a validation-loss table; the run-to-run heading made general | – | `py_compile` OK. Regression: re-run with the 120-step arguments gives `data/nesthead/gaps.csv` byte-identical and `gaps.md` identical except the renamed heading (the committed 120-step files are left as they are). Run for the 500-step logs: `python3.11 analysis/2026-12-22-wan-link-model/scripts/nesthead_gaps.py analysis/2026-12-22-wan-link-model/data/nesthead500 <control log> --windows 502-515,516-560,561-620,621-700,701-800,801-900,901-1000 --nw-windows 561-620,801-900,901-1000,801-1000,621-1000 --repeat nesthead0.05=<5709224 log> --repeat nesthead0=<5709274 log> nesthead0.05=<5709457 log> nesthead0=<5709458 log>` → `data/nesthead500/gaps.md`, `gaps.csv` |
+| **S3 500-step result** (README "S3", part "The 500-step runs") | 5709457, 5709458 against control 5566130 | Paired lm-loss gap, run − control. **`nesthead:0.05`**: 561–620 +0.0043 ± 0.0004, 621–700 +0.0027, 701–800 +0.0019, 801–900 +0.0012, **901–1,000 +0.0010 ± 0.0001** (89 / 100 steps above the control); slope of the gap 801–1,000 **−0.0004 ± 0.0002** per 100 steps; validation at 1,000 2.431416 against 2.431111 = **+0.0003**. **`nesthead:0`**: +0.0064, +0.0046, +0.0040, +0.0027, **901–1,000 +0.0024 ± 0.0001** (100 / 100); slope −0.0005 ± 0.0002; validation 2.432830 = **+0.0017**. In control steps: `nesthead:0.05` 2.8 / 2.3 / 2.5 / 1.9 / 2.2 behind, `nesthead:0` 4.1 / 4.0 / 5.3 / 4.3 / 5.0 (control slope −0.00155 → −0.00048 per step). `nesthead:0` − `nesthead:0.05` over 901–1,000: +0.0014 ± 0.0001 (98 / 100). Gradient norm 901–1,000: 0.132 / 0.116 / 0.093. **Reading**: the lag is constant (2–3 steps, 4–5 without Nesterov) and its cost in loss shrinks as the control's loss flattens; no window shows a growing gap. At 901–1,000 the control of way 3 costs under half of B:1.4 + EF (+0.0023) and a quarter of I3 (+0.0040, §31) on the same steps; I3's pass rule would be met. The README's earlier sentence (as much as I3's whole scheme) compared the early gap with the others' late one and is corrected. Measures the optimizer control only, not a tracked momentum's error. The README's plan table dropped way 3 on the +0.0043: noted there that the number has changed; the decision is left to the lead / user |
+| **Run-to-run level, corrected** (the 120-step run against the 500-step run of the same command, steps 501–620) | 5709224 / 5709457, 5709274 / 5709458 | Up to step 515 within 5e-5 (as the smokes: 8e-5). After that single steps drift: mean abs 0.0012, max 0.0040 over 561–620 for `nesthead:0.05`; 0.0004 / 0.0017 for `nesthead:0`. Window means: 561–620 within 0.0001 (both), 516–560 +0.0003 for `nesthead:0.05`. So window means are good to about 0.0003 (two runs each; the control is one run). The S3 row above that says "50 × the run-to-run level" used the 15-step level and overstates it; README corrected |
+| **S3 cost, final** (`sacct -j 5709457,5709458 -X -o jobid,nnodes,elapsedraw`) | 5709457, 5709458 | 4568 + 4406 s × 2 nodes = **4.99 node-h** (worst case 8.0, brief 2 × 3.5). All of S3: 2.01 + 4.99 = **7.00 node-h**. `BRIEF_split_tests.md` status line updated. No commit |
 
 ## 31. Does codec B need its basis, and can the bulk run on a slower clock? Two-clock replay bench (2026-12-22)
 
@@ -1119,3 +1131,887 @@ code half written and untested; this session (from 22:20) reviewed it, finished 
 | Pull | – | Fast-forward to `9679408` (briefs A–E code, job records, smokes, brief E tables; WAN split bench). No full programme run has started. |
 | Draft (Overleaf clone, uncommitted) | 5708393 (accounting smoke), brief E tables | **Corrected:** the rate-law paragraph (was: noise share 0.45, 1.31 against 1.28–1.29; now: bulk within 0.03–0.04 bits of the Gaussian rate at the coded band's own step / rms, e.g. 1.36 against 1.39 at noise share 0.35; top 2% 0.3–1.1 bits below); figure 1a's bit shares now come from the replay with error feedback (S.5 R0, window 1000) instead of the one-step bench without it (1.4–1.8 bits per value; top 1% = 1.4% of the bits). **Added:** conditional entropy 1.41 → 1.26 bits (15 steps); arithmetic coder within two bits (limitations); the batch noise is not white (295 × / 0.2 × the matrix mean at rank 1 / bottom half; exact polar with measured noise 63% in the bottom half, 39% measured) with appendix table; per-kind table at step 1,000 with the attn_v exception; `4:25:hold` in the 15-step table. **Reframed:** the interventions paragraph as level against pace (every shortening lowers the loss at first). 14 pages, main text ends on page 8, 10 pending marks, 0 undefined references. |
 | Programme `analysis/2026-12-24-paper-program/README.md` | – | New section "Status and changes (2026-12-25)": state per package, what the benches corrected, seven changes (pace for band drop, keep the rank-r run, full-length `4:25:hold` if its 200 steps pass, 9B reduced to two runs, accounting on, decay after the horizon control, queue fallback order) and a table of predictions written before the results. |
+
+## 39. Programme changes of 2026-12-25 applied: new jobs only, nothing cancelled (2026-12-25)
+
+User, 2026-12-25 07:0x: "I've updated the plan. Please only add new job, don't cancel anyone in the queue." The plan is
+the section "Status and changes" of `analysis/2026-12-24-paper-program/README.md` (commit `f304d99`). No queued job was
+cancelled, held or changed. What each of the seven changes needed today:
+
+| Change | Action | Job | Result |
+|---|---|---|---|
+| 2 keep the rank-r run, stop at +0.05 | `gapstop` set for 5707602 in `watchdog.jobs` (the watchdog re-reads the list every 2 min; rule as for `ck21` / `ck45`: USR1 once the mean gap over the latest 50 steps exceeds +0.05) | – | – |
+| 3 + 5 `4:25:hold` at full length, accounting on: **smoke 1** (`launch_b.sh ck4h25full-smoke`, snapshot `src-0214db179734` = brief B stage 2, since the queued clock-map runs' `src-5a34f5648819` has no per-bin CSV; `XDC_CODEC_BINS_EVERY=10`) | debug, 2 nodes | 5710626 (COMPLETED 8:43, 0.29 node-h) | Gap exactly 0 at 501; 0 skipped / nan; `mom_mismatch` / `basis_mismatch` 0 in 186 rows; mean gap 502–515 +0.0016 as the first smoke 5707453 (largest difference per step 1.1e-4, inside the spread of two runs of the same code); 0.676 bits/value. **Finding: with an interval of 10 the per-bin CSV never holds the bulk.** Rows fall on steps 502 + 10 m, the bulk is sent on 505 + 4 j (odd steps): bins 6–7 have `sent` 0 and 0 bits in every row |
+| the same, **smoke 2**: `XDC_CODEC_BINS_EVERY=5`, 20 steps | debug, 2 nodes | 5710663 (COMPLETED 9:32, 0.32 node-h) | Rows at 502, 507, 512, 517; **517 is a send step: bulk 1.526 bits/value, head 1.729**. Gap 0 at 501, flags 0 in 248 rows, 0.682 bits/value, a CSV step costs +1.2 s (10.9 against 9.75 s). **The gap rises over the 20 steps:** mean −0.0013 (502–505), +0.0019 (506–510), +0.0037 (511–515), **+0.0094 (516–520)**. For comparison over 516–520: `2:5:hold` (5690936) +0.0009, B:1.4 + EF −0.0067; `4:5:hold` was at +0.047 by 511–515. So `4:25:hold` sits between the passing and the failing setting after 20 steps; whether it saturates is what the 200-step run 5707457 shows |
+| the same, **full run** 501 → 1,000 (`launch_b.sh ck4h25full`; every 5 instead of the plan's 10: a superset of the same steps, and every fourth row holds the bulk) | normal, 2 nodes × 2:30 | **5710717** (pending) | **Submitted ahead of its condition** (the plan: only if 5707457's mean gap over 601–700 is ≤ +0.005), to save one queue cycle (the queue is at 19 h and counting). On the watchdog's stop list at +0.05. If 5707457 ends first and fails the condition, this job is cancelled while it is still pending (user, 12-25 08:1x: "You could cancel job, that rule only apply to last round"); once running it is left to the +0.05 stop rule. Requeue 0, key count 0, nid006554 excluded. Worst case 5 node-h, expected about 2.8 |
+| 6 decay probe (P8): can the schedule change on restart? | read of `optimizer_param_scheduler.py` and the recipe | – | Yes. The recipe sets `override_opt_param_scheduler`, so the command line's schedule replaces the checkpoint's (also why the horizon runs with `MAX_STEPS=3000` can load checkpoints written with 1,000). The brief's fallback (a short schedule from scratch) is not needed |
+| the same, **smoke** (`analysis/2026-12-24-adam-profiles-decay/scripts/launch_d2.sh decay-smoke`: from 5566130's step 1,000, linear to 10% at 1,500, `GRADSTAT=norms GRADSTAT_LAGS=1,2,4,8`, 15 steps) | debug, 2 nodes | 5710628 (COMPLETED 8:39, 0.29 node-h) | Printed rate 2.994600e-4 at 1,001 … 2.919000e-4 at 1,015, equal to 3e-5 + 2.7e-4 (1 − (s − 1000)/500) in all seven digits; 0 skipped / nan; 8 gradient-norm files |
+| the same, **runs** from the horizon control's step-2,000 checkpoint, 2,001 → 2,500: `decay` (3e-4 → 3e-5 linearly) and `const` (schedule untouched) | normal, 2 nodes × 2:30 each, `afterok:5707219` | **5710664** (decay), **5710665** (const), pending | `const` is not in the brief: the horizon control runs without the gradient-norm recorder, so without it the lag cosines of the decay run have no baseline at the same steps. Step 2,000, not 3,000: the horizon control covers 2,001–2,500 at the constant rate on the same batches. The recipe keeps three checkpoints (2,000, 2,500, 3,000 when the control ends). Worst case 10 node-h, expected about 6. Details: `analysis/2026-12-24-adam-profiles-decay/README.md`, "D2 decay probe" |
+| 1 band drop by pace; 4 9B two results; 7 queue fallback | nothing to submit today | – | 1: the three runs (5708349, 5707404, 5707416) save a checkpoint at 1,000, so a continuation to 1,500 is possible; decided from their slope over 801–1,000. 4: no job. 7: applies from 2026-12-28; Slurm's first start estimate is 12-26 00:10 |
+
+Queue after this: 37 programme runs as before + 5710717, 5710664, 5710665 = 40, all pending. Watchdog (pid 19989) alive;
+its list holds all 40 and the three smokes. Node-hours since 12-24 12:00 under this user (`sacct`, all sessions): 13.80;
+today's three smokes 0.90. Worst case of the queued programme runs: 217 + 5 + 10 = 232 of 300 node-h.
+
+
+
+## 40. Brief L1: link impairments inside the codec emulation (2026-12-25)
+
+Brief `analysis/2026-12-25-adaptive-link-codec/BRIEF_L1_link_emulator.md` (tolerance surface: random packet loss,
+outages, head loss, acc vs drop). Budget given by the user: **60 node-h worst case** for everything this brief submits.
+
+**Code (working tree, not committed).** `patches/optional/xdc-codec/megatron-lm/0001-xdc-codec.patch` (module
+`xdc_codec.py` 1942 → 2410 lines; docstring section "Link impairments"): `configure(..., link="h:mode:pattern")`,
+`parse_link`, `link_step` (per / rand / out), `link_packets` / `packet_counts` / `packet_mask` (pkt), `encode_link`,
+`_Codec._encode_link` / `_link_now` / `_link_part` / `_state_link`; burst path of the two clocks (per:k with acc goes
+through the same calls as clock k:h:burst). Choices: per:k delivers on n % k == 0 (= the clock; the brief's "(n + 1) % k"
+counts n from 0); masks drawn on the CPU from make_gen("cpu", "xdclink", ...) (no host sync in the hook); bulk caps kept per
+accumulated step: state × jbar / n_dsend, rescaled at encode by j / jbar (pkt: j = jbar = 1/(1-p)); pkt's noise estimate
+only from the coefficients both datacenters delivered (old basis), divided by the per-bin share; a lost step (+h) keeps the
+noise state; bits = delivered only + 1 bit per packet (pkt). New CSV column `drop2` (0 unless mode drop); `send` = delivered
+bulk share. `train/pretrain.py --xdc-codec-link`; `launch.sh XDC_CODEC_LINK` (validation, run-name tag `-lk<h><a|d><pattern>`,
+e.g. `-lk5aout50x5h`, SRC_SNAPSHOT check `parse_link`). `tests/test_xdc_codec.py` section 11 (pure + glue, brief tests 1-5)
+and the LOG_FIELDS check of section 8 (+ drop2). Scripts: `analysis/2026-12-25-adaptive-link-codec/scripts/launch_l1.sh`
+(R0 P1 P2 P3 P4 A1 O1 O2 O3 O4, `-smoke`, `-screen`), `screen_line.py` (one line per run), `screen_driver.sh` (debug driver).
+Code snapshot `p-3f57c5239cc3` (muon-zero1, muon-spectral, xdc-codec): capstor copy for the unit test
+`/capstor/scratch/cscs/yqin/mbcscs/code-l1/…_p-3f57c5239cc3`, iopsstor copy prebuilt on the login node (8 s).
+
+**Deviations from the brief (budget and per-bin CSV).** (1) The brief's own plan is 50 (full runs) + 10 (screens at 0:30)
+= 60 node-h before the unit test and the smokes. To stay within 60: unit test 1 × 0:12, smokes 2 × 0:15 (smokes have taken
+8:11-9:32), screens **2 × 0:26** instead of 0:30 (6 min to step 501 + 100 × ~10 s ≈ 23 min; exit at the latest at end - 1
+min); full runs unchanged at 2 × 2:30. (2) `XDC_CODEC_BINS_EVERY=5`, not 10: with an even interval the per-bin rows (coded
+steps 1 + K m) never fall on a send step of per:2 nor inside an outage of out:50:5 / out:100:20 (the §39 finding for
+4:25:hold); 5 is a superset of the same steps and costs ~+0.2 s/step on average (§39: +1.2 s on a CSV step).
+Short debug jobs need `EXIT_MARGIN_MINS=1 EXIT_SIGNAL_SECS=60 train.exit_duration_in_mins=0` (the train defaults 15 min /
+600 s would stop a 0:15 job at once; launch.sh's walltime - 15 counts from Megatron's start).
+
+Budget plan (worst case = nodes × limit): unit 0.20 + smokes 2 × 0.50 + full 10 × 5.00 + screens 10 × 0.867 = **59.87 node-h**. After the unit rerun (+0.10): smokes 2 × 0:14 (2 × 0.467): 0.20 + 0.10 + 0.93 + 50.00 + 8.67 = **59.90 node-h**.
+
+| what | job | nodes × limit | worst case node-h (running total) | status |
+|---|---|---|---|---|
+| unit test `tests/test_xdc_codec.py` (sections 1-11), `SNAP=/capstor/…/code-l1/mb-c0e164ed2a_mlm-a0f793dfa4_p-3f57c5239cc3 TEST=tests/test_xdc_codec.py NPROC=2 sbatch --account=d135 --job-name=mbcscs-xdccodec-unit --partition=debug --nodes=1 --time=00:12:00 --no-requeue tests/run_dion_tests.sbatch` | 5711428 | 1 × 0:12 | 0.20 (0.20) | **FAILED** (2:17, test 69 s): 2223 PASS, 4 FAIL = 2 checks × 2 ranks: `5:acc:pkt:0.3` and `5:drop:pkt:0.3` "CSV bits = own count" (rel 0.24-0.28). Cause in the test, not the codec: the 16 × 64 QKV parts have empty rank bins 1-3 (cuts of m = 16); the codec counts a head bin whole without +h (SIDE included, as B's SIDE × NB), the test's count took the share of an empty bin as 0/1 = 0; step 102 qkv#3 (both packets lost): CSV 244.3 bits, own count 48 = 3 × SIDE less. Real parts (m ≥ 150) have no empty bin. Every other check passed: per:2 = clock 2:5:burst bitwise (messages, eps, acc, sums, momenta, weights, every CSV column), pkt:0 = B1.4 + EF bitwise (bits + 1 per packet exactly), telescoping rel ≤ 1.5e-7 in all modes, drop2 = \|dropped\|², momenta / bases / kinds identical on both, lost steps exactly 0, per-bin CSV + mask bits = main bits, all earlier sections. Test fixed (head share 1 without +h; per-row print on a mismatch) |
+| unit test rerun (test fix only; same snapshot `p-3f57c5239cc3`), same command with `--time=00:06:00` | 5711441 | 1 × 0:06 | 0.10 (0.30) | **ALL PASSED** (COMPLETED 2:27, tests 69 s; 2206 CHECK PASS lines, 0 FAIL). Glue toy rates (bits/value, mean send): rand:0.5 0.762 / 0.333, out:6:3 1.060 / 0.500, pkt:0.3 1.384 / 0.698, out:6:3+h 0.968 (6 lost steps), rand:0.5+h (h 1) 0.633 (8 lost), drop:out:6:3 1.063, drop:rand:0.5 0.760, drop:out:6:3+h 0.976, drop:pkt:0.3+h (h 2) 1.363. Log `logs/mbcscs-xdccodec-unit-5711441.log` |
+| source snapshot for every job of this brief: `src-42a134a4f9ce` (`SUBMIT=0 launch_l1.sh O3-smoke`; its xdc-codec patch = the repo's, sha256 30739e5b…; code snapshot `p-3f57c5239cc3`, prebuilt) | – | – | – | – |
+| smoke P4 `5:acc:pkt:0.1+h`, 501-515, no save: `SRC_SNAPSHOT=src-42a134a4f9ce analysis/2026-12-25-adaptive-link-codec/scripts/launch_l1.sh P4-smoke` (debug; script checked: 2 nodes, 0:14, exit 515, ckpt_step 500, save null, resubmits 0, key count 0) | 5711451 | 2 × 0:14 | 0.467 (0.767) | **COMPLETED** 8:51 (09:05-09:14), exit 0. Loss at 501 = 2.941169 = control (gap 0); 15 iteration lines, 0 skipped / nan, 0 Traceback; mom_mismatch / basis_mismatch 0 in every row that has them (868 rows, 8 ranks). send 0.892-0.906 per step (mean 0.900, p = 0.1), drop2 0, \|acc\|/\|A\| 0.25-0.43, 1.284 bits/value (all coded steps), 9.47 s/step (median 502-515). Mean gap 502-515: −0.0095 ± 0.0013 vs control, −0.0052 ± 0.0006 vs the reference 5598743 (NW s.e.; early-step level) |
+| smoke O3 with `5:acc:out:6:3+h` (lost steps 505-507, 511-513), same command `O3-smoke` | 5711452 | 2 × 0:14 | 0.467 (1.233) | **COMPLETED** 8:35 (09:14-09:23), exit 0. Loss at 501 = control; 15 iterations, 0 skipped / nan, 0 Traceback, flags 0 in every row. Lost steps exactly as designed: 505-507 and 511-513 have 0 bits and send 0, \|acc\|/\|A\| 1.04 → 1.49 → 1.93 during the outage, the next step sends it all (508: 2.45, 514: 2.58 bits/value) and acc is 0 again. **The loss climbs during a total outage and peaks at the burst after it**: gap vs control +0.053 (506), +0.142 (507), +0.250 (508), +0.038 (509); second outage +0.174 (512), +0.315 (513), +0.511 (514), +0.221 (515); mean 502-515 +0.132 ± 0.056. Expected for 3 of 6 steps on momentum alone (Muon's step size does not shrink with the momentum) plus a 4-step burst; out:6:3+h is far harsher than O3's out:50:5+h. 1.026 bits/value, 9.32 s/step |
+| **ten full runs** 501 → 1000, normal, `SRC_SNAPSHOT=src-42a134a4f9ce analysis/2026-12-25-adaptive-link-codec/scripts/launch_l1.sh <id>` (script of P1 checked: normal, 2 nodes, 2:30, exit deadline end − 15 min, USR1 at end − 600 s, save interval 500 → checkpoint at 1000, ckpt_step 500, resubmits 0, requeue off, key count 0), submitted 09:24:07-09:24:14 in the screen order: P1 `5:acc:pkt:0.1` **5711496**, O1 `5:acc:out:50:5` **5711497**, P4 `5:acc:pkt:0.1+h` **5711498**, O3 `5:acc:out:50:5+h` **5711499**, P2 `5:acc:pkt:0.3` **5711500**, P3 `5:drop:pkt:0.3` **5711501**, O2 `5:drop:out:50:5` **5711502**, A1 `5:acc:rand:0.5` **5711503**, O4 `5:acc:out:100:20` **5711504**, R0 `5:acc:per:2` **5711505**. Run dirs `$MBCSCS_CAP/runs/train-q35-0.8b-gbs512to2560-sl4096-muon-zero1-spec-adapt0x1-xdcB1.4ef-lk<tag>-gdp2-max1000-ppmon-from500` (tags 5apkt0.1, 5aout50x5, 5apkt0.1h, 5aout50x5h, 5apkt0.3, 5dpkt0.3, 5dout50x5, 5arand0.5, 5aout100x20, 5aper2); job logs `logs/mbcscs-<run name>-<job>.log` | 5711496-5711505 | 10 × 2 × 2:30 | 50.00 (51.23) | all pending (Resources / Priority) |
+| the ten full runs added to the watchdog list (`/capstor/…/analysis-out/2026-12-24-horizon-seeds/watchdog.jobs`, `<job> gapstop  # L1 <id> <spec>`; watchdog pid 19989 alive, re-reads the list every 2 min; list now 53 lines). Note: O3 (and maybe O4) may reach the +0.05 stop on its outage bumps (see the O3 smoke) | – | – | – | done 09:24 |
+| **screens** 501-600 on debug, driver `analysis/2026-12-25-adaptive-link-codec/scripts/screen_driver.sh` started 09:24:32 on the login node (`SRC_SNAPSHOT=src-42a134a4f9ce nohup setsid …`, **pid 40709**, log `/iopsstor/scratch/cscs/yqin/mbcscs/tmp-work/l1/screen_driver.log`): order P1 O1 P4 O3 P2 P3 O2 A1 O4 R0, one `launch_l1.sh <id>-screen` whenever this user has < 2 debug jobs, no cancelling / resubmission; after each screen one line in `analysis/2026-12-25-adaptive-link-codec/data/screens.md` (`screen_line.py`, window 541-600). Screen script checked: debug, 2 nodes, 0:26, exit_interval 600, exit_duration 0 (last override), exit deadline end − 1 min, USR1 at end − 60 s, save null, key count 0. Job ids: driver log and screens.md (first two: P1 **5711506** running 09:24, O1 **5711507**) | 10 jobs | 10 × 2 × 0:26 | 8.67 (59.90) | driver running |
+
+Worst case of everything this brief submitted (incl. the driver's ten screens): **59.90 of 60 node-h** (unit 0.20 + 0.10, smokes 0.93, full runs 50.00, screens 8.67). Not committed (brief: no commit).
+
+
+
+## 41. Brief A1: compress the Adam part of the exchange with existing methods (2026-12-25)
+
+Brief `analysis/2026-12-25-adaptive-link-codec/BRIEF_A1_adam_part.md` + its Amendment 1 (scale variants of Q, scheme QS,
+QS:2 instead of K:0.05 among the full runs, K:0.05 + EF as a sixth screen). Budget: **33 node-h worst case** (32 + 1 for
+the sixth screen). Record: `analysis/2026-12-25-adaptive-link-codec/A1_adam_part.md`.
+
+**Code (working tree, not committed).** New patch file `patches/optional/xdc-codec/megatron-lm/0002-xdc-adam.patch`
+(`0001-xdc-codec.patch` untouched, so `xdc_codec.py` is byte-identical to brief L1's): new module
+`megatron/core/optimizer/xdc_adam.py` (schemes `Q:<b>[:max|g128|g128h|sig]`, `QS:<b>`, `E:<alpha>`, `S`, `K:<frac>`,
+`KR:<frac>`, `V:<alpha>`, error feedback, bench mode with 45 candidates, shadow Adam state, `adam_mismatch`), a second hook
+in `_ParamAndGradBucketGroup.start_grad_sync` (right after xdc_codec's) and hooks around
+`DistributedOptimizer.step_with_ready_grads`. `train/pretrain.py`: `--xdc-adam`, `--xdc-adam-dir`, `--xdc-adam-ef`,
+`--xdc-adam-bench`, `--xdc-adam-diag-every` (`XdcAdamCallback`). `launch.sh`: `XDC_ADAM`, `XDC_ADAM_EF`, `XDC_ADAM_BENCH`,
+`XDC_ADAM_DIAG_EVERY` (validation, set `xdc-codec` implied, run-name tag `-xa<scheme>[ef]` / `-xabench`, SRC_SNAPSHOT
+check, CSVs in `<run>/logs/xdc_codec/xdc_adam*_r<rank>.csv`). Tests: `tests/test_xdc_adam.py` (pure functions, glue with a
+real Adam on a piece that is not row-aligned, bench mode, together with the Muon codec) and
+`tests/run_xdc_adam_tests.sbatch` (runs it and `tests/test_xdc_codec.py` in one job). Scripts in
+`analysis/2026-12-25-adaptive-link-codec/scripts/`: `launch_a1.sh` (bench Q QS S E V K, `-smoke`, `-screen`),
+`bench_table.py`, `screen_line_adam.py`, `screen_driver_a1.sh`.
+
+**Where the Adam part crosses.** `OPTIMIZER=muon-zero1` chains a `LayerWiseDistributedOptimizer` (Muon, whole matrices per
+rank) and a `DistributedOptimizer` (TransformerEngine FusedAdam, ZeRO-1 with byte shards) for everything that is not a
+2-D hidden matrix. At 0.8B: 772,714,816 parameters, 518,062,080 in the 101 Muon matrices, **254,652,736 in the Adam
+part**, of which the embedding matrix 248,192 x 1,024 = 254,148,608 (one matrix for input and output: tied). Its gradient
+buffer is one bucket; each of the 4 ranks of a datacenter owns a quarter of the flat buffer (a piece of the embedding, cut
+inside rows) and all-reduces it with the same rank of the other datacenter in `start_grad_sync` (bf16). That all-reduce is
+where the hook codes.
+
+Budget plan (worst case = nodes x limit): unit 1 x 0:10 (0.167) + bench smoke 2 x 0:15 (0.5) + two smokes 2 x 0:14 each
+(0.933) + five full runs 2 x 2:30 (25.0) + six screens 2 x 0:26 (5.2) = **31.8 node-h**; 1.2 left for a rerun.
+
+Debug QOS today: 2 submitted jobs per user (not 3); the L1 screen driver (pid 40709) keeps 2 queued, so every debug job of
+this brief is submitted by a wait loop (`tmp-work/a1/submit_when_free.sh`: polls `squeue`, submits when < 2 jobs).
+
+| what | job | nodes x limit | worst case node-h (running total) | status |
+|---|---|---|---|---|
+| unit tests `tests/test_xdc_adam.py` + `tests/test_xdc_codec.py` (one job, two processes each): `SNAP=/capstor/scratch/cscs/yqin/mbcscs/code-a1/mb-c0e164ed2a_mlm-a0f793dfa4_p-f399d0ea745d TESTS="tests/test_xdc_adam.py tests/test_xdc_codec.py" NPROC=2 sbatch --account=d135 --job-name=mbcscs-xdcadam-unit --partition=debug --nodes=1 --time=00:10:00 --no-requeue tests/run_xdc_adam_tests.sbatch` (static checks before: `py_compile` of the module, the two patched files, the test, `train/pretrain.py`; `bash -n launch.sh`; the patch applies in `tools/build_code_snapshot.sh`; `xdc_codec.py` sha256 = L1's) | 5711819 | 1 x 0:10 | 0.167 (0.167) | **FAILED on one check of the new test** (2:41; `test_xdc_adam.py` 7 s: 622 PASS and 2 FAIL over the two ranks = 1 check; `test_xdc_codec.py` **ALL PASSED**, 68 s). The failing check is "S (per tensor): \|X − X̂\|² = \|X\|² − n mean\|X\|²": an error in the test's formula, not in the module (the synthetic matrix has a row of exact zeros, which sign() sends as 0; with one scale for the whole tensor the identity is \|X\|² − s²(2n − nnz); per row the zero row's scale is 0 and the check passed). Everything else passed: every scheme within its bound, Q max / g128 / g128h, E, V unbiased over 200 seeds, bits accounting, adam_update = torch AdamW and TransformerEngine FusedAdam, the glue for 10 schemes without and 7 with error feedback (decoded sums and Adam's m, v bitwise identical on both datacenters every step, residual update, telescoping, adam_mismatch 0 and 1 on a perturbed state), bench mode bitwise as without the module, bench candidates = the coded runs' first step, together with B1.4 + EF, `xdc_codec.py` sha256 = L1's. Test fixed (formula) |
+| unit test rerun, `tests/test_xdc_adam.py` only (test fix only; same code snapshot `p-f399d0ea745d`; `test_xdc_codec.py` had passed on it in 5711819), same command with `TESTS="tests/test_xdc_adam.py" --time=00:05:00` | 5711883 | 1 x 0:05 | 0.083 (0.250) | **ALL PASSED** (COMPLETED 1:17, test 7 s; 624 CHECK PASS lines over the two ranks, 0 FAIL). Log `logs/mbcscs-xdcadam-unit-5711883.log` |
+| source snapshot for every job of this brief: `src-7d106578d777` (working tree after the unit test: its `0002-xdc-adam.patch` = the repo's; code snapshot `p-f399d0ea745d`, prebuilt on iopsstor on the login node) | – | – | – | – |
+| **bench smoke** `XDC_ADAM_BENCH=1`, 501-515, no save: `SRC_SNAPSHOT=src-7d106578d777 analysis/2026-12-25-adaptive-link-codec/scripts/launch_a1.sh bench-smoke` (debug; script checked: 2 nodes, 0:15, exit 515, ckpt_step 500, save null, resubmits 0, key count 0; identical to L1's smoke script but for the codec arguments) | 5711888 | 2 x 0:15 | 0.500 (0.750) | submitted 11:48 |
+| **smoke `S` + EF**, 501-515, no save: `SRC_SNAPSHOT=src-7d106578d777 analysis/2026-12-25-adaptive-link-codec/scripts/launch_a1.sh S-smoke` (debug; script checked: 2 nodes, 0:14, exit 515, ckpt_step 500, save null, resubmits 0, key count 0) | 5711939 | 2 x 0:14 | 0.467 (1.217) | submitted 12:23:31 |
+| bench smoke 5711888: result | 5711888 | – | – (1.217) | **COMPLETED** 8:34 (12:34-12:43), exit 0, 15 iterations, 0 skipped / nan, 0 Traceback. Loss 501 = 2.941169 = control; 502-515 differ from the control by −0.000128 … +0.000157 (mean +0.00003): the run-to-run spread of §39 (the control is not bitwise reproducible), not exact digits as the brief asked. Registration: FusedAdam, betas (0.9, 0.95), eps 1e-8, 500 steps; Adam part 254,652,736 values in 141 tensors, coded: the tied embedding / output matrix 248,192 x 1,024 (254,148,608), exact: 504,128 values in 140 small tensors; 63.66M values per rank. Bench steps 502, 507, 512 (+1.4 s each; 7.90 s/step otherwise). Rows: none exactly zero; top 1% of rows hold 94-97% of the energy; noise share 0.06-0.12; d_noise / \|u\| 0.298. Bench (bits/value, e_U / d_noise): S 1.02, 0.64; QS2 1.08, 0.63; K0.05 0.44, 0.80; E2 1.43, 0.76; V1.4 1.55, 0.44; V2 1.27, 0.62; Q4max 3.29, 0.278; Q4g128 3.61, 0.235; Q4g128h 3.51, 0.241; Q4sig 2.37, 0.477; one scale per piece (Et, St): 3-6; R0.1 1.62, 1.04. Full table `analysis/2026-12-25-adaptive-link-codec/data/bench_adam.md`. **Choices: Q:4:g128, E:1.87, V:1.5** (1.5 bits at alpha 1.865 / 1.497, linear in ln alpha), set as defaults in `launch_a1.sh` |
+| smoke `S` + EF 5711939: result | 5711939 | – | – (1.217) | **COMPLETED** 8:22 (12:43-12:51), exit 0, 15 iterations, 0 skipped / nan, 0 Traceback. Loss 501 = 2.941169 = control (gap 0); gap 502-515 between −0.000325 and +0.000538 (mean +0.00003). `adam_mismatch` 0 in every row that has it. Bits/value: coded tensor **1.018-1.022** (bench S: 1.019; fixed length 1.016), whole Adam part 1.049. e_A 0.52-0.74, \|eps\|/\|A\| 0.39-0.60; one-step e_U / d_noise 0.637 at 502 (= bench 0.636, no residual yet), 1.01 at 507, 1.03 at 512; e_U(shadow) 0.18 → 0.34; **\|dv\|/\|v\| rises every step: 0.038 (502), 0.213 (507), 0.316 (512), 0.377 (515)** (the second moment drifts from the shadow's: error feedback's residual energy, the pitfall of Amendment 1 point 4). Codec time per rank 0.53 s in the hook + 0.14 s before the step; 7.92 s/step (median) against 7.90 without coding |
+| **smoke `V:1.5` + EF**, 501-515, no save: `SRC_SNAPSHOT=src-7d106578d777 analysis/2026-12-25-adaptive-link-codec/scripts/launch_a1.sh V-smoke` (debug; script checked: 2 nodes, 0:14, exit 515, ckpt_step 500, save null, resubmits 0, key count 0, `--xdc-adam V:1.5 --xdc-adam-ef`) | 5712103 | 2 x 0:14 | 0.467 (1.683) | submitted 12:52:16 |
+| smoke `V:1.5` + EF 5712103: result | 5712103 | – | – (1.683) | **COMPLETED** 8:17 (13:25-13:33), exit 0, 15 iterations, 0 skipped / nan, 0 Traceback. Loss 501 = 2.941169 = control (gap 0); gap 502-515 between −0.000026 and +0.000178 (mean +0.00003). `adam_mismatch` 0 in every row that has it. Bits/value of the coded tensor: 1.330 at 502 (no residual yet; bench at alpha 1.5: 1.5 over three steps, 1.34 at step 502 for alpha 1.4), then 1.54-1.90, **mean 1.70 over 503-515** (1.655 over 502-515; whole Adam part 1.683): with error feedback the input A + eps is larger at a fixed step, so the rate in the loop is 0.2 bits above the bench's. e_A 0.45-0.81, \|eps\|/\|A\| 0.36-0.58; one-step e_U / d_noise 0.496 (502), 0.637 (507), 0.659 (512); e_U(shadow) 0.140 → 0.155 (flat; S + EF: 0.18 → 0.34); **\|dv\|/\|v\| 0.030 (502), 0.134 (507), 0.185 (512), 0.206 (515)**, rising more slowly than S + EF's (0.377 at 515). Hook 0.56 s + 0.13 s per rank; 7.91 s/step |
+| **alpha of V for the full run and the screen raised to 2** (lead, 15:04: if the in-loop rate with EF is well above 1.5 bits, pick alpha for about 1.5 in the loop): bench slope −0.81 bits per unit of ln alpha (V1.4 1.554, V2 1.265) → 1.70 − 0.81 ln(2 / 1.5) = 1.47 bits expected; not verified by another smoke (the 100-step screen of V:2 + EF will show it). E stays at 1.87 (its step follows the rms of the coded input, so the residual does not move its rate the same way; no E smoke was asked for). `launch_a1.sh` defaults: Q:4:g128, E:1.87, V:2 | – | – | – | – |
+| **five full runs** 501 → 1000, normal, `SRC_SNAPSHOT=src-7d106578d777 analysis/2026-12-25-adaptive-link-codec/scripts/launch_a1.sh <id>` (all five scripts checked with `SUBMIT=0`: normal, 2 nodes, 2:30, exit deadline end − 15 min, USR1 at end − 600 s, save interval 500 → checkpoint at 1000, ckpt_step 500, resubmits 0, key count 0; `scontrol`: Requeue=0), submitted 15:05: V `V:2` + EF **5712397**, E `E:1.87` + EF **5712398**, QS `QS:2` (no EF) **5712399**, Q `Q:4:g128` (no EF) **5712400**, S `S` + EF **5712401**. Run dirs `$MBCSCS_CAP/runs/train-q35-0.8b-gbs512to2560-sl4096-muon-zero1-spec-adapt0x1-xa<tag>-gdp2-max1000-ppmon-from500` (tags V2ef, E1.87ef, QS2, Q4g128, Sef); job logs `logs/mbcscs-<run name>-<job>.log` | 5712397-5712401 | 5 x 2 x 2:30 | 25.00 (26.683) | all pending |
+| the five full runs added to the watchdog list (`/capstor/…/analysis-out/2026-12-24-horizon-seeds/watchdog.jobs`, `<job> gapstop  # A1 <id> <scheme> 501-1000`; watchdog pid 19989 alive; list now 58 lines) | – | – | – | done 15:06 |
+| **screens: not submitted by this brief** (lead, 12:4x and 15:04: no serial screen driver; the six 100-step screens go into a packed debug job built by another worker). What they need: `SRC_SNAPSHOT=src-7d106578d777 analysis/2026-12-25-adaptive-link-codec/scripts/launch_a1.sh <id>-screen` for id in V E QS Q S K (V:2 + EF, E:1.87 + EF, QS:2, Q:4:g128, S + EF, K:0.05 + EF; debug, 2 nodes, 0:26 each, exit at 600, no save); with `SUBMIT=0` the launcher prints the `Generated: <path>.sbatch` and `  run dir: <dir>` lines; summary line: `scripts/screen_line_adam.py --id --job --log --run-dir --window 541-600 --out analysis/2026-12-25-adaptive-link-codec/data/screens_adam.md`. `scripts/screen_driver_a1.sh` exists but was never started | – | 6 x 2 x 0:26 = 5.2 if run as single jobs (not submitted here) | – (26.683) | handed to the lead |
+
+Worst case of everything this brief submitted: **26.68 of 33 node-h** (unit 0.167 + 0.083, bench smoke 0.5, smokes 2 x 0.467, full runs 25.0); used by the five finished debug jobs: 0.045 + 0.021 + 3 x 0.28 ≈ 0.91 node-h. Not committed (brief: no commit).
+
+## 42. Packed debug jobs: several 2-node screens side by side in one debug job (2026-12-25)
+
+Task from the lead (campaign `analysis/2026-12-25-adaptive-link-codec/`): the debug QOS allows 2 submitted / 1 running job
+per user and the wait per job is 50-70 min, so serial 100-step screens give one result per ~80 min; a debug job may have 10
+nodes. Tool `analysis/2026-12-25-adaptive-link-codec/scripts/pack_screens.sh` (record:
+`analysis/2026-12-25-adaptive-link-codec/PACK_debug_jobs.md`): generates each run's normal job script with `SUBMIT=0`,
+writes one wrapper sbatch that starts every script unchanged on its own node pair, submits it, and appends the usual
+`screens.md` / `screens_adam.md` lines afterwards. `launch.sh`, `train/job_body.sh`, `patches/`, `tests/` not touched;
+nothing committed. Budget (lead): probe ≤ 0.4, L1 pack 4.67 (10 x 0:28), Adam pack + K 5.5, one retry each for a packing
+reason.
+
+What a run script must see inside a pack, from reading the job body (`train/job_body.sh` of src-42a134a4f9ce =
+src-7d106578d777, `train/rank_wrapper.sh`, Bridge's `utils/slurm_utils.py`): `SLURM_JOB_ID` stays the pack's (srun needs
+it; every per-job file of a run is in its own run dir, so one id for five runs does not collide);
+`SLURM_JOB_NODELIST` / `SLURM_NODELIST` must be the run's own pair, not the pack's ten nodes: the ranks inherit them and
+Bridge takes MASTER_ADDR from the first node and MASTER_PORT from the job id, so with the pack's list all runs would
+rendezvous at the pack's first node on one port; `SLURM_NNODES`, `SLURM_JOB_NUM_NODES`, `SLURM_NTASKS`, `SLURM_NPROCS`,
+`SLURM_TASKS_PER_NODE`, `SLURM_JOB_CPUS_PER_NODE`, `SLURM_JOB_NAME` the run's own; every `srun` pinned with
+`--nodelist` through an exported shell function (first node for `-N1`); `sbatch` refused (no resubmission out of a pack;
+the tool only takes scripts with `MAX_RESUBMITS=0`); `squeue -j $SLURM_JOB_ID` unchanged (the pack's end is the run's
+end); `#SBATCH --signal=USR1@60` on the wrapper reaches every step, so nothing to forward.
+
+| step | job | worst case node-h | used (sacct) | result |
+|---|---|---|---|---|
+| serial driver `screen_driver.sh` (pid 40709) stopped at 12:52, before the first submission of this task (the probe needed a debug slot the driver would have taken for O2). It had finished P1 O1 P4 O3 P2 (lines written) and submitted P3 = 5712094 at 12:44; O2 A1 O4 R0 not submitted | – | – | – | done |
+| P3 single screen (the driver's last submission; line appended by hand with `screen_line.py`, 15:05) | 5712094 | (§40's) | 2 x 0:22:28 | COMPLETED; `P3 … 5:drop:pkt:0.3 … 1.047 … +0.0145 ± 0.0018 … 0 / 0 … 9551 … 600` |
+| probe: `pack_screens.sh --no-lines --walltime 00:05:00 --script A=… --script B=…` (two fake runs with the body's srun pattern and EDF, scripts in `/iopsstor/scratch/cscs/yqin/mbcscs/tmp-work/pack/probe/`; B's rank 7 exits 7 on purpose) | 5712142 | 4 x 0:05 = 0.333 | 4 x 0:03:55 = 0.261 | state FAILED **by design** (the wrapper exits 1 when a run failed). Shown: steps of A on nid[006545-006546], of B on nid[006548-006549], concurrently; per node torch sees 4 GPUs; ranks 0-7 with 72 CPUs each (0-71 … 216-287), world 8, master = the run's own first node (nid006545 / nid006548, port 17142); B's failure cancelled only B's step (5712142.3), A's step ran on; USR1 at limit - 60 s reached all 8 ranks of A and of B's second step; `-N1 -n1` step on each run's first node; self-copy ok; `sbatch` refused; `--no-kill` accepted; no W&B key in wrapper, scripts or logs |
+| first pack submission, 8 nodes (O2 A1 O4 R0), cancelled while pending when the lead asked for the Adam K screen in the fifth pair | 5712402 | (3.73, never started) | 0 | CANCELLED pending |
+| **pack 1**: L1 screens O2 A1 O4 R0 (src-42a134a4f9ce) + Adam-part screen K (src-7d106578d777, `launch_a1.sh`), submitted 15:08, ran 16:22-16:44 on nid[006544-006549,006553,006556,006565-006566] | 5712406 | 10 x 0:28 = 4.667 | 10 x 0:22:24 = 3.733 | COMPLETED, all five exit 0 at step 600; lm loss 501 = 2.941169 in all; skipped / nan 0 / 0; mom / basis mismatch 0 / 0 (K: adam_mismatch 0); median ms/step O2 9362, A1 9690, O4 9347, R0 9728, K 7993; lines in `data/screens.md` (O2 A1 O4 R0) and `data/screens_adam.md` (K) |
+| **pack 2**: Adam-part screens V E QS Q S (src-7d106578d777), submitted 15:09, ran 16:45-17:04 on nid[006544-006551,006553,006556] | 5712407 | 10 x 0:28 = 4.667 | 10 x 0:19:35 = 3.264 | COMPLETED, all five exit 0 at step 600; lm loss 501 = 2.941169 in all; skipped / nan 0 / 0; adam_mismatch 0; median ms/step V 7980, E 7985, QS 7922, Q 8002, S 8023 (Adam smokes 7.91 s); lines in `data/screens_adam.md` |
+
+Worst case of everything this task submitted: 0.333 + 4.667 + 4.667 = **9.67 node-h**; used (sacct): 0.261 + 3.733 + 3.264 =
+**7.26 node-h**. No retry was needed; K ran in pack 1, so the single 2 x 0:26 K screen of the lead's budget was not
+submitted. Ten screens in two queue waits (pack 1 waited 74 min, pack 2 started 25 s after pack 1 ended).
+
+Acceptance notes. (1) Step 502 "identical to 5711506" cannot hold for another link spec: the six single screens differ
+among themselves at 502 (2.911186 … 2.911211; O1 and O3, same outages, differ from 502 on), the packed runs lie in the same
+range (2.911183 … 2.911211); 501 is identical everywhere. (2) Packing does not slow a run: O2 / O4 (9362 / 9347 ms) against
+the single outage screens O1 / O3 (9344 / 9393 ms); pack 1 ended after 0:22:24 like the singles (0:22:09-0:22:47). A1
+(rand:0.5) and R0 (per:2) are at 9690 / 9728 ms, 1.4-1.8 % above the slowest single (P1 9558 ms): no single run of these
+specs exists, so spec and packing are not separated for them. (3) Not tested: a node failure during a pack (`--no-kill`
+set), the pre-limit signal during a real training (the probe showed it reaches every rank wrapper of every run). The
+serial drivers are not running; nothing else is queued from this task.
+
+
+## 43. Brief L2: late bulk (lag) and holding through a blackout (2026-12-25)
+
+Brief `analysis/2026-12-25-adaptive-link-codec/BRIEF_L2_late_bulk.md`; record `L1_link_emulator.md` section "Brief L2".
+Budget: unit test only, 1 node × 5 min, at most three submissions (0.25 node-h). Screens G1 G2 G3 H1 C1 are for the
+lead's packed debug job (not submitted here).
+
+**Code (working tree, not committed).** `patches/optional/xdc-codec/megatron-lm/0001-xdc-codec.patch` (module 2410 →
+2541 lines: link pattern `lag:<d>` / `lag:<d>+pkt:<p>[+h]`, `configure(..., dark="hold")`, `hold_step()`, CSV column
+`held`; `LayerWiseDistributedOptimizer.step_with_ready_grads` skips its inner step when `hold_step()`), new
+`0003-xdc-link-hold-adam.patch` (the same skip in `DistributedOptimizer.step_with_ready_grads`, after A1's 0002, which is
+unchanged), `train/pretrain.py --xdc-codec-link-dark`, `launch.sh XDC_CODEC_LINK_DARK` (+ lag validation, `-lk` tag for
+lag, `-hold` tag, snapshot checks; L1 tags unchanged), `tests/test_xdc_codec.py` section 12 (+ section 8 field list),
+`tests/test_xdc_adam.py` (its sha256 identity check of xdc_codec.py with the L1 snapshot replaced by "0002 does not
+modify xdc_codec.py": the module now changes in 0001 by design), `analysis/2026-12-25-adaptive-link-codec/scripts/
+launch_l2.sh` (new), `screen_line.py` ("hold (N held)" in the link cell; output unchanged otherwise, checked on O3).
+Patches built from a scratch git tree (base = muon-zero1 + muon-spectral, then 0001, 0002) and checked by a snapshot
+build: `/capstor/scratch/cscs/yqin/mbcscs/code-l2/mb-c0e164ed2a_mlm-a0f793dfa4_p-def73ceab194` applies 0001-0003 and its
+five touched files equal the scratch tree's.
+
+**Choices.** lag: the sender is `per:1`'s; the view of coded step n = head piece_n (bf16 as sent) + bulk piece_(n−d)
+(message − head piece); noise estimate from the pure messages (extra all-reduce, as hold mode). `per:1` is plain B + EF
+bitwise (section 12), so 5598743 is the exact control of the lag screens; no G0. hold: skip the inner optimizer steps
+and return success instead of Megatron's skip path (`update_successful = False` makes Bridge's `train_step` skip the
+scheduler step and count a skipped iteration); decided once per training step so both hooks agree.
+
+| what | job | nodes × limit | worst case node-h | status |
+|---|---|---|---|---|
+| source snapshot of the tree after the change: `src-8843d5e8b9af` (its xdc-codec patches and pretrain.py = the repo's); `SUBMIT=0 SRC_SNAPSHOT=src-8843d5e8b9af scripts/launch_l2.sh <id>-screen` for G1 G2 G3 H1 C1: debug, 2 nodes, 0:26, exit 600, exit_duration 0 (last override), deadline end − 1 min, USR1 end − 60 s, save null, ckpt_step 500, resubmits 0, patch sets muon-zero1, muon-spectral, xdc-codec, key count 0; link args `5:acc:lag:1`, `5:acc:lag:2`, `5:acc:lag:1+pkt:0.1`, `5:acc:out:50:5+h` + `--xdc-codec-link-dark hold`, C1 `--xdc-adam V:2 --xdc-adam-ef` with B:1.4 + EF | – | – | – | checked, not submitted |
+| unit test `SNAP=/capstor/…/code-l2/mb-c0e164ed2a_mlm-a0f793dfa4_p-def73ceab194 TESTS="tests/test_xdc_adam.py tests/test_xdc_codec.py" NPROC=2 sbatch --account=d135 --job-name=mbcscs-xdcl2-unit --partition=debug --nodes=1 --time=00:05:00 --no-requeue tests/run_xdc_adam_tests.sbatch` | 5713023 | 1 × 0:05 | 0.083 (0.083) | submitted 16:44:52 (refused with QOSMaxSubmitJobPerUserLimit every 60 s from 15:31 while the packs 5712406 / 5712407 held both debug slots; refusals are not submissions). **FAILED** (3:14): `tests/test_xdc_adam.py` ALL PASSED (7 s); `tests/test_xdc_codec.py` 2 checks failed = one per rank, "lag-glue ran without exception": KeyError 'lag' in `_Codec.register`'s log message (a dict of pattern descriptions without `lag`), raised at the first lag run's registration, so G1 / G2 would have crashed at startup too. Every other check passed (sections 1-11 and 12 except the lag glue: lag pure, per:1 = B1.4 + EF bitwise incl. every CSV column, dark step / unset = the L1 module bitwise for out:6:3+h, pkt:0.3, drop:rand:0.5+h, hold on out:6:3+h with AdamW: held exactly on steps 104-106, 110-112, weights / momenta / Adam m, v, step count unchanged, held lines and column, accumulated message after the outage, the optimizer-hook wiring). Fix: `lag` entry in that message (0001 regenerated; 0003 unchanged) |
+| code snapshot after the fix `p-3eac97ee0b62` (capstor `code-l2`; 0001-0003 apply; xdc_codec.py / layer_wise_optimizer.py = the scratch tree's); **source snapshot `src-c3b548fd999c`** (replaces `src-8843d5e8b9af`, which holds the bug): `SUBMIT=0` of G1 G2 G3 H1 C1 pinned to it repeated, all as the row above (debug, 2 × 0:26, src-c3b548fd999c, resubmits 0, patch sets muon-zero1, muon-spectral, xdc-codec, exit 600 / exit_duration 0, save null, ckpt_step 500, key count 0, link / dark / Adam args) | – | – | – | checked, not submitted |
+| unit test rerun, same command with `SNAP=…/code-l2/mb-c0e164ed2a_mlm-a0f793dfa4_p-3eac97ee0b62` | 5713064 | 1 × 0:05 | 0.083 (0.167) | **ALL PASSED** (COMPLETED 3:06): `tests/test_xdc_adam.py` ALL PASSED (7 s), `tests/test_xdc_codec.py` ALL PASSED (87 s), 3112 CHECK PASS lines, 0 FAIL. Lag 1 / 2: bulk applied at n = bulk piece of n − d bitwise (none before 1 + d), view and its bf16 bitwise, residual = A + eps_prev − message as sent without lag bitwise every step, first coded step = per:1 bitwise (message, eps, bits), CSV bits = all bins (rel 0), applied views + in-flight bulks = Σ messages (rel ≤ 6.6e-10), sums / momenta / bases identical on both, flags 0; lag 1 + pkt 0.3: the same, sender = pkt + acc, telescoping 1.5e-7, bits / send = own count (rel 0). Toy rates (glue): lag1 1.912, lag2 1.910, lag1+pkt0.3 1.393 bits/value. Log `logs/mbcscs-xdcl2-unit-5713064.log` |
+
+Submitted under this brief: two unit-test jobs, 0.167 of 0.25 node-h worst case. Screens G1 G2 G3 H1 C1 for the lead's pack: `SRC_SNAPSHOT=src-c3b548fd999c` (code `p-3eac97ee0b62`); do not use `src-8843d5e8b9af` (registration crash for lag). Not committed.
+
+## 44. Lead's own submissions and cancellations for the adaptive-link campaign (2026-12-25)
+
+Record: `analysis/2026-12-25-adaptive-link-codec/README.md` (§2.1–2.3, §4.3, Step 5). Worst case = nodes × limit.
+
+| what | job | nodes × limit | worst case node-h | status |
+|---|---|---|---|---|
+| O3 full run (`5:acc:out:50:5+h`) cancelled 11:49: the screen 5711759 answers it (+0.51 peak) | 5711499 | 2 × 2:30 | −5.0 | CANCELLED while pending |
+| Step 4 packed screens G1 G2 G3 H1 C1 (`pack_screens.sh --snapshot src-c3b548fd999c --launcher scripts/launch_l2.sh`, 17:16) | 5713078 | 10 × 0:28 | 4.67 | COMPLETED 0:26:56 (4.49 used); G2 reached step 590 at the limit, the others 600 |
+| Step 5 packed screens G4 G5 G6 C2 C3 (`--launcher scripts/launch_l3.sh`, new launcher by the lead, 18:02) | 5713189 | 10 × 0:28 | 4.67 | pending |
+| P3, O2, A1, O4 full runs cancelled 18:04 (answered by their screens; `data/screens.md`) | 5711501, 5711502, 5711503, 5711504 | 2 × 2:30 each | −20.0 | CANCELLED while pending |
+| G1 full run `5:acc:lag:1`, 501 → 1,000 (`launch_l3.sh G1`, `SUBMIT=0` first, `src-c3b548fd999c`) | 5713190 | 2 × 2:30 | 5.0 | pending; `gapstop` in `watchdog.jobs` |
+| C3 full run `5:acc:lag:1` + `XDC_ADAM=Q:4:g128`, 501 → 1,000 (`launch_l3.sh C3`) | 5713191 | 2 × 2:30 | 5.0 | pending; `gapstop` in `watchdog.jobs` |
+
+Campaign queue after this: full runs P1 5711496, O1 5711497, P4 5711498, P2 5711500, R0 5711505 (L1), 5712397–5712401
+(A1), 5713190, 5713191. Used so far about 18 node-h (sacct); worst case of everything submitted about 83 of the 100
+node-h the user granted.
+
+
+## 45. Brief L3: Muon's update restricted to the head directions in steps without bulk (2026-12-25)
+
+Brief `analysis/2026-12-25-adaptive-link-codec/BRIEF_L3_head_step.md`; record `L1_link_emulator.md` section "Brief L3".
+Budget: unit test only, ≤ 3 × (1 node × 5 min) = 0.25 node-h. Screens J1-J5 for the lead's packed debug job (not
+submitted here).
+
+**Code (working tree, not committed).** `patches/optional/xdc-codec/megatron-lm/0001-xdc-codec.patch` only (module
+`xdc_codec.py` 2542 → 2650 lines, docstring section "Gap steps restricted to the head"; 0002 and 0003 unchanged):
+`configure(..., gap="head")`, `gap_now()` (decided once per training step: kind head, or lag with n ≤ d),
+`_gap_wrap` (wraps the Muon optimizer instance's `orthogonalize` at registration, only with gap head) and
+`_gap_project` (per part, wide: inv(fwd(O) * block), block = the c_h × c_h head block, c_h = cuts_of(m)[hb + 1]); CSV
+columns `gapn`, `gapO2`, `gapP2`; one log line per gap step. `train/pretrain.py --xdc-codec-link-gap {full,head}`;
+`launch.sh XDC_CODEC_LINK_GAP` (validation, tag `-gaphead`, snapshot check `def gap_now`); `tests/test_xdc_codec.py`
+section 13 (+ `run_link` spies; the field-list checks of sections 8 and 12 now include the gap columns);
+`scripts/launch_l3.sh` (the lead's): J1-J5 added, `XDC_CODEC_LINK_GAP` in its unset line, existing ids unchanged;
+`scripts/screen_line.py`: "gap head (N restricted)" in the link cell (O3 and H1 lines reproduced unchanged). Patch from
+the scratch git tree (base → 0001); snapshot build `/capstor/scratch/cscs/yqin/mbcscs/code-l3/mb-c0e164ed2a_mlm-a0f793dfa4_p-949c6d0ecdf2`
+applies 0001-0003, its xdc_codec.py / layer_wise_optimizer.py equal the scratch tree's.
+
+**Applied update in a gap step.** ΔW = −lr · P_U O P_V for every coded matrix (per separately orthogonalized part), O =
+Muon's update as computed (orthogonalize's output, Newton-Schulz of the Nesterov input with its scale), U_h / V_h = the
+first c_h columns of the encode basis U / V_full (the top h% of the directions); momentum, Nesterov input, weight decay
+unchanged; non-coded matrices and the Adam part untouched; steps with a bulk (send, pkt, lag after step d) unchanged.
+
+| what | job | nodes × limit | worst case node-h | status |
+|---|---|---|---|---|
+| source snapshot `src-e5dd97425e94` (its xdc-codec patches and pretrain.py = the repo's; code `p-949c6d0ecdf2`): `SUBMIT=0 SRC_SNAPSHOT=src-e5dd97425e94 scripts/launch_l3.sh <id>-screen` for J1 (`5:acc:out:100:20`), J2 (`5:acc:rand:0.5`), J3 (`5:acc:per:2`), J4 (`5:acc:per:4`), all with `--xdc-codec-link-gap head`, and J5 (`5:acc:per:4`, no gap): debug, 2 nodes, 0:26, exit 600, exit_duration 0, deadline end − 1 min, USR1 end − 60 s, save null, ckpt_step 500, resubmits 0, patch sets muon-zero1, muon-spectral, xdc-codec, key count 0; run names `…-xdcB1.4ef-lk5aout100x20-gaphead`, `-lk5arand0.5-gaphead`, `-lk5aper2-gaphead`, `-lk5aper4-gaphead`, `-lk5aper4` | – | – | – | checked, not submitted |
+| unit test `SNAP=/capstor/…/code-l3/mb-c0e164ed2a_mlm-a0f793dfa4_p-949c6d0ecdf2 TESTS="tests/test_xdc_adam.py tests/test_xdc_codec.py" NPROC=2 sbatch --account=d135 --job-name=mbcscs-xdcl3-unit --partition=debug --nodes=1 --time=00:05:00 --no-requeue tests/run_xdc_adam_tests.sbatch` | 5713254 | 1 × 0:05 | 0.083 (0.083) | submitted 18:15:00. **FAILED** (3:18): `test_xdc_adam.py` ALL PASSED; `test_xdc_codec.py` 30 = 15 per rank failed, the same three checks for each of the five gap-head runs: applied update = P_U O P_V from the basis factors (max rel 3.3e-4, target 1e-5), no component outside the head subspace (5.6e-5 / 6.6e-5 of |O|), CSV gapP2 (rel 4.7e-4). Every other check passed (3280), incl. the gap steps, momenta and O bitwise = gap full, gap unset = the L2 module bitwise. Cause: `OrthogonalizedOptimizer.step` runs `orthogonalize` inside its own fp32 matmul precision context (Muon's default "medium"), so the projection in the wrapper ran at that precision. Fix: the projection in float64 (Basis.fwd / inv's arithmetic on float64 copies of the factors; float64 matmuls ignore that setting). Code snapshot `p-dd72c4b0fde9` |
+| source snapshot after the fix **`src-97f9d64ce1de`** (replaces `src-e5dd97425e94`, which holds the reduced-precision projection): `SUBMIT=0` of J1-J5 pinned to it repeated, all as above | – | – | – | checked, not submitted |
+| unit test rerun, same command with `SNAP=…/code-l3/mb-c0e164ed2a_mlm-a0f793dfa4_p-dd72c4b0fde9` | 5713280 | 1 × 0:05 | 0.083 (0.167) | **ALL PASSED** (COMPLETED 3:21): `test_xdc_adam.py` (8 s) and `test_xdc_codec.py` (101 s), 3310 checks, 0 failures. Section 13: gap unset = the L2 module bitwise (per:2, rand:0.5, out:6:3, lag:1; every L2 CSV column); gap head on per:2, out:6:3, rand:0.5, lag:2, drop:out:6:3: restricted exactly on the steps without bulk (both datacenters), decoded sums, momenta and Muon's own O bitwise = gap full every step, applied update = P_U O P_V from the raw basis factors (max rel 1.5e-7), outside the head subspace ≤ 7.5e-8 of |O|, steps with bulk O bitwise, CSV gap columns = own count (rel ≤ 6.1e-7); kept energy share 0.010-0.044 on the toy parts. Log `logs/mbcscs-xdcl3-unit-5713280.log` |
+
+Submitted under this brief: two unit-test jobs, 0.167 of 0.25 node-h worst case. Screens J1-J5 for the lead's pack: `SRC_SNAPSHOT=src-97f9d64ce1de` (code `p-dd72c4b0fde9`); do not use `src-e5dd97425e94`. Not committed.
+
+Addendum to §44 (lead, 18:31): Step 6 packed screens J1 J2 J3 J4 J5 (`pack_screens.sh --snapshot src-97f9d64ce1de
+--launcher scripts/launch_l3.sh`, brief L3's `XDC_CODEC_LINK_GAP=head`; §45 is the worker's record) submitted as
+**5713287** (debug, 10 × 0:28, worst case 4.67 node-h), pending behind 5713189. Worst case of everything submitted in
+this campaign: about 88 of 100 node-h.
+
+Addendum to §44 (lead, 19:05): Step 5 pack 5713189 COMPLETED 0:23:31 (10 nodes, 3.92 node-h used); results README §5.1.
+Cancelled while pending: Adam-only full runs `E:1.87` + EF 5712398 and `QS:2` 5712399 (both rising in their screens;
+−10 node-h worst case). Submitted (`launch_l3.sh`, `SUBMIT=0` first, `src-c3b548fd999c`, 2 × 2:30, 501 → 1,000,
+`gapstop` in `watchdog.jobs`): C2 Muon B:1.4 + EF with `XDC_ADAM=S` + EF **5713394**, C4 the same with
+`XDC_CODEC_LINK=5:acc:lag:1` **5713395** (new id C4 in `launch_l3.sh`). Campaign queue: full runs 5711496, 5711497,
+5711498, 5711500, 5711505 (L1), 5712397, 5712400, 5712401 (A1), 5713190, 5713191, 5713394, 5713395; pack 5713287 (debug).
+Used about 22 node-h; worst case of everything submitted about 87 of 100.
+
+Addendum to §44 (lead, 19:50): Step 6 pack 5713287 COMPLETED 0:27:24 (10 nodes, 4.57 node-h used; J2 reached step 597
+and J3 590 at the limit); results README §6.1. R0 full run 5711505 (`5:acc:per:2`) cancelled while pending (answered by
+5690936); submitted J4 full run `5:acc:per:4` + `XDC_CODEC_LINK_GAP=head`, 501 → 1,000 (`launch_l3.sh J4`, `SUBMIT=0`
+first, `src-97f9d64ce1de`, 2 × 2:30, `gapstop` in `watchdog.jobs`): **5713468**. Campaign queue: 12 full runs
+(5711496, 5711497, 5711498, 5711500, 5712397, 5712400, 5712401, 5713190, 5713191, 5713394, 5713395, 5713468). Used about
+27 node-h; worst case of everything submitted about 87 of 100.
+
+
+## 46. Brief L4: slow-link mode per:k+lag:d (bulk every k-th step, applied d steps late) (2026-12-25)
+
+Brief `analysis/2026-12-25-adaptive-link-codec/BRIEF_L4_slow_link_mode.md`; record `L1_link_emulator.md` section
+"Brief L4". Budget: unit test only, ≤ 3 × (1 node × 5 min). Screens M1-M5 for the lead's packed job (not submitted).
+
+**Code (working tree, not committed).** `0001-xdc-codec.patch` only (module 2650 → 2685 lines; 0002, 0003 unchanged):
+`parse_link` accepts `per:<k>+lag:<d>` (kind per, lag d; tag `5aper2lag1`); `_encode_link`'s lag block: a head-only
+message is all head piece and queues no bulk (its ring slot is cleared); `gap_now` with lag: restricted iff no bulk is
+applied (n ≤ d or step n − d sent none; for lag alone and lag + pkt this is the old rule n ≤ d, unchanged); configure:
+gap head allowed for per:1+lag:d. `launch.sh`: validation, tag `-lk5aper2lag1`, snapshot check ("Slow-link mode").
+`tests/test_xdc_codec.py` section 14. The lead's `scripts/launch_l3.sh`: M1-M5 added (existing ids unchanged; only
+the error message line lists the new ids). `screen_line.py` needs no change (the link cell shows the spec and
+"gap head (N restricted)"). Snapshot build `/capstor/scratch/cscs/yqin/mbcscs/code-l4/mb-c0e164ed2a_mlm-a0f793dfa4_p-42ff3364a411`
+applies 0001-0003; its xdc_codec.py / layer_wise_optimizer.py = the scratch tree's.
+
+**Semantics.** per:k+lag:d: the sender is per:k's (bulk accumulated, sent on coded steps n % k == 0; same messages,
+residuals, accumulator, steps, bits given the same state); the head piece of every message is applied at once, the bulk
+piece of a send step n (message − head piece) at n + d; view_n = head_n + bulk_(n−d) if n − d ≥ 1 sent a bulk, else
+head_n. Noise estimate from the pure messages (extra all-reduce), as lag. With gap head: restricted iff no bulk applied.
+M5 = `5:acc:lag:2` + gap head is accepted (restricted only at n ≤ 2), so no fallback to per:4+lag:2 was needed.
+
+| what | job | nodes × limit | worst case node-h | status |
+|---|---|---|---|---|
+| source snapshot `src-b53c6b021c8d` (xdc-codec patches and pretrain.py = the repo's; code `p-42ff3364a411`): `SUBMIT=0 SRC_SNAPSHOT=src-b53c6b021c8d scripts/launch_l3.sh <id>-screen` for M1 (`5:acc:per:2+lag:1` + gap head), M2 (`per:2+lag:2` + gap head), M3 (`per:4+lag:1` + gap head), M4 (`per:2+lag:1`), M5 (`lag:2` + gap head): debug, 2 nodes, 0:26, exit 600, exit_duration 0, deadline end − 1 min, USR1 end − 60 s, save null, ckpt_step 500, resubmits 0, patch sets muon-zero1, muon-spectral, xdc-codec, key count 0; run names `…-lk5aper2lag1-gaphead`, `-lk5aper2lag2-gaphead`, `-lk5aper4lag1-gaphead`, `-lk5aper2lag1`, `-lk5alag2-gaphead` | – | – | – | checked, not submitted |
+| unit test `SNAP=/capstor/…/code-l4/mb-c0e164ed2a_mlm-a0f793dfa4_p-42ff3364a411 TESTS="tests/test_xdc_adam.py tests/test_xdc_codec.py" NPROC=2 sbatch --account=d135 --job-name=mbcscs-xdcl4-unit --partition=debug --nodes=1 --time=00:05:00 --no-requeue tests/run_xdc_adam_tests.sbatch` | 5713590 | 1 × 0:05 | 0.083 (0.083) | **ALL PASSED** (COMPLETED 3:45, first submission): `test_xdc_adam.py` (8 s) and `test_xdc_codec.py` (126 s), 3476 checks, 0 failures. Section 14: per:2, per:4 + gap head, lag:2 + gap head, lag:1+pkt:0.3 + gap head = the L3 module bitwise (every CSV column); per:2+lag:1 (with / without gap head), per:2+lag:2, per:4+lag:1 (gap head), per:3+lag:2: sender = per:k's, bulk applied at n = the bulk piece sent at n − d bitwise (none otherwise), view and bf16 bitwise, head + bulk piece = message (rel ≤ 3.9e-11), applied + in flight = Σ messages (≤ 4.6e-10), sender telescoping ≤ 1.4e-7, CSV bits / send = per:k's own count, coded steps 1..k bitwise per:k without lag, restricted exactly where no bulk is applied (P_U O P_V there, rel ≤ 1.7e-7; O bitwise elsewhere), identical on both datacenters, flags 0. Log `logs/mbcscs-xdcl4-unit-5713590.log` |
+
+Submitted under this brief: one unit-test job, 0.083 of 0.25 node-h worst case. Screens M1-M5 for the lead's pack: `SRC_SNAPSHOT=src-b53c6b021c8d` (code `p-42ff3364a411`). Not committed.
+
+Addendum to §44 (lead, 20:21): Step 7 packed screens M1 M2 M3 M4 M5 (`pack_screens.sh --snapshot src-b53c6b021c8d
+--launcher scripts/launch_l3.sh`; brief L4's `per:k+lag:d`, §46 is the worker's record) submitted to debug, 10 × 0:28,
+worst case 4.67 node-h; job id in `/iopsstor/scratch/cscs/yqin/mbcscs/tmp-work/pack/pack6.log` and README Step 7. Worst
+case of everything submitted in this campaign: about 92 of 100 node-h.
+
+Addendum to §44 (lead, 21:21): pack 5713598 COMPLETED (27 min, 4.5 node-h); results in README §7.1 of
+`analysis/2026-12-25-adaptive-link-codec` (M1 `per:2+lag:1` + gap head −0.003, drifting up; M2 `per:2+lag:2` + gap
+head +0.07; M3 `per:4+lag:1` + gap head +0.012, drifting up; M4 +0.042; M5 +0.113). Cancelled from the queue as
+superseded (all this campaign's, none started): P1 `5:acc:pkt:0.1` 5711496 (P2 at 30% covers it), O1 `5:acc:out:50:5`
+5711497 (an outage is now handled by head-only steps or hold), Adam-only `V:2`+EF 5712397 (rising in the screen;
+`S`+EF and `Q:4:g128` are level and stay queued). Submitted: M1 full run 501–1000
+(`SRC_SNAPSHOT=src-b53c6b021c8d scripts/launch_l3.sh M1`, normal, 2 × 2:30, 5 node-h worst case) = 5713729, on the
+watchdog with gapstop. Tally: 30.4 node-h used (sacct), 10 full runs pending = 50 → worst case 80.4 of 100 node-h.
+
+
+## 47. Brief L5: catch-up factor for the non-head part of bulk steps (2026-12-25)
+
+Brief `analysis/2026-12-25-adaptive-link-codec/BRIEF_L5_catch_up.md`; record `L1_link_emulator.md` section "Brief L5".
+Budget: unit test only, ≤ 3 × (1 node × 5 min). Screens N1-N5 for the lead's packed job (not submitted).
+
+**Code (working tree, not committed).** `0001-xdc-codec.patch` only (module 2685 → 2775 lines; 0002, 0003 unchanged):
+`configure(..., catchup=c)` (`parse_catchup`: a number ≥ 1, `auto`, `auto:<max>`; only with gap head), `catchup_now()`
+(per training step: 0 on gap steps / without the knob; the fixed c, or auto = coded steps since the previous step with an
+applied bulk, 1 for the first bulk step, capped), `_gap_catchup` (H + c (O − H) per part, H by the gap step's float64
+projection, now the shared helper `_head64`; the gap step's arithmetic is unchanged), the wrapper on Muon's
+`orthogonalize` calls it on bulk steps with c ≠ 1 (c = 1 and no knob return O itself), CSV column `catchup`.
+`train/pretrain.py --xdc-codec-link-catchup`; `launch.sh XDC_CODEC_LINK_CATCHUP` (needs gap head; tag `-cu<c>`, `auto:4`
+→ `-cuauto4`; snapshot check `def catchup_now`). `tests/test_xdc_codec.py` section 15 and the field-list checks of
+sections 8, 12, 13, 14 (+ `catchup`; section 14 compares the L3 module's own fields). The lead's `scripts/launch_l3.sh`:
+N1-N5 and the knob in the unset line (existing ids unchanged). `screen_line.py`: "catch-up C (mean c M on N bulk steps)"
+in the link cell (M1's line reproduced unchanged). Snapshot build
+`/capstor/scratch/cscs/yqin/mbcscs/code-l5/mb-c0e164ed2a_mlm-a0f793dfa4_p-1b9c0d0805f8` applies 0001-0003; its
+xdc_codec.py = the scratch tree's.
+
+| what | job | nodes × limit | worst case node-h | status |
+|---|---|---|---|---|
+| source snapshot `src-51736af57673` (xdc-codec patches and pretrain.py = the repo's; code `p-1b9c0d0805f8`): `SUBMIT=0 SRC_SNAPSHOT=src-51736af57673 scripts/launch_l3.sh <id>-screen` for N1 (`5:acc:per:2+lag:1`, gap head, catch-up 2), N2 (same, 1.5), N3 (`per:4+lag:1`, 4), N4 (same, 2), N5 (`5:acc:rand:0.5`, gap head, `auto:4`): debug, 2 nodes, 0:26, exit 600, exit_duration 0, deadline end − 1 min, USR1 end − 60 s, save null, ckpt_step 500, resubmits 0, patch sets muon-zero1, muon-spectral, xdc-codec, key count 0; run names `…-lk5aper2lag1-gaphead-cu2`, `-cu1.5`, `-lk5aper4lag1-gaphead-cu4`, `-cu2`, `-lk5arand0.5-gaphead-cuauto4` | – | – | – | checked, not submitted |
+| unit test `SNAP=/capstor/…/code-l5/mb-c0e164ed2a_mlm-a0f793dfa4_p-1b9c0d0805f8 TESTS="tests/test_xdc_adam.py tests/test_xdc_codec.py" NPROC=2 sbatch --account=d135 --job-name=mbcscs-xdcl5-unit --partition=debug --nodes=1 --time=00:05:00 --no-requeue tests/run_xdc_adam_tests.sbatch` | 5713738 | 1 × 0:05 | 0.083 (0.083) | submitted 21:27:11. **FAILED** (3:34): `test_xdc_adam.py` ALL PASSED; `test_xdc_codec.py` 38 = 19 per rank failed, all from one bug of mine: `fill_checks` wrote the gap statistics into `row[-3:]`, which since the new last column `catchup` are gapO2, gapP2, catchup instead of gapn, gapO2, gapP2 (section 13's gap-column and CSV-equality checks, the L3 / L4 comparisons with gap head, section 15's catchup column on gap steps). Would have corrupted the gap columns and the catchup column of production CSVs. The catch-up formula checks passed. Fix: the columns by name (`LOG_FIELDS.index("gapn")`). Code snapshot `p-23adf5abf58c` |
+| source snapshot after the fix **`src-c19bea695fdc`** (replaces `src-51736af57673`, which holds the bug): `SUBMIT=0` of N1-N5 pinned to it repeated, all as above | – | – | – | checked, not submitted |
+| unit test rerun, same command with `SNAP=…/code-l5/mb-c0e164ed2a_mlm-a0f793dfa4_p-23adf5abf58c` | 5713741 | 1 × 0:05 | 0.083 (0.167) | **ALL PASSED** (COMPLETED 3:41): `test_xdc_adam.py` (7 s) and `test_xdc_codec.py` (123 s), 3572 checks, 0 failures. Section 15: parse / refusals; catchup_now table; per:2+lag:1 gap head without the knob = the L4 module bitwise (every L4 CSV column); catch-up 1 = no knob bitwise; catch-up 2 (per:2+lag:1), auto (per:2, per:4+lag:1), auto:2 (per:4), auto:4 (rand:0.5): CSV catchup = expected every step (per:2 auto 1, 2, 2, …; per:4+lag:1 auto 1, 4; per:4 auto:2 1, 2, 2; rand:0.5 auto:4 1, 2, 3, 4), bulk steps H + c (O − H) from the raw basis factors (rel ≤ 5.8e-8), gap steps H (≤ 1.7e-7), c = 1 steps O bitwise, identical on both datacenters; with catch-up 2 sums, momenta and O bitwise as without. Sections 8, 12-14 pass with the new column. Log `logs/mbcscs-xdcl5-unit-5713741.log` |
+
+Submitted under this brief: two unit-test jobs, 0.167 of 0.25 node-h worst case. Screens N1-N5 for the lead's pack: `SRC_SNAPSHOT=src-c19bea695fdc` (code `p-23adf5abf58c`); do not use `src-51736af57673`. Not committed.
+
+Addendum to §44 (lead, 21:47): Step 8 packed screens N1 N2 N3 N4 N5 (`pack_screens.sh --snapshot src-c19bea695fdc
+--launcher scripts/launch_l3.sh`; brief L5's catch-up factor, §47 is the worker's record) submitted to debug =
+5713834, 10 × 0:28, worst case 4.67 node-h. Tally: 30.6 node-h used, 10 full runs pending (50) + this pack →
+worst case about 85.3 of 100 node-h.
+
+Addendum to §44 (lead, 22:30): pack 5713834 COMPLETED (27 min, 4.5 node-h); results in README §8.1 (catch-up
+raises the loss at once: c 1.5 +0.020 level, c 2 +0.049 / +0.060, c 4 +0.25, rand auto:4 +0.15; M1 without:
+−0.003 drifting up). Submitted: N2 full run 501–1000 (`SRC_SNAPSHOT=src-c19bea695fdc scripts/launch_l3.sh N2`,
+normal, 2 × 2:30, 5 node-h worst case) = 5713908, on the watchdog with gapstop; to be cancelled if M1 (5713729) shows
+the drift levelling off below +0.02. Tally: 35.0 node-h used (sacct), 11 full runs pending = 55 → worst case 90.0
+of 100 node-h.
+
+
+## 48. Brief L6: delay-theory tests: whole message late, head late, damped bulk step (2026-12-25)
+
+Brief `analysis/2026-12-25-adaptive-link-codec/BRIEF_L6_delay_theory_tests.md`; record `L1_link_emulator.md` section
+"Brief L6". Budget: unit test only, ≤ 3 × (1 node × 5 min). Screens Q1-Q5 for the lead's packed job (not submitted).
+
+**Code (working tree, not committed).** `0001-xdc-codec.patch` only (module 2775 → 2807 lines; 0002, 0003 unchanged):
+link patterns `alllag:<d>` and `headlag:<d>` (parsed as kind lag with a field `late` = all / head; lag:d keeps late =
+bulk), the lag application block queues the piece `late` names (bulk / whole message / head piece); the bulk-step rule
+moved into `_no_bulk_now` (shared by gap head and catch-up; headlag: the bulk is on time, never a step without bulk);
+the catch-up factor accepts any c > 0 and needs only a link pattern (`parse_catchup(spec, link)`), the
+`orthogonalize` wrapper is installed with gap head or catch-up; gap head refused for headlag. `launch.sh` (patterns,
+tags `-lk5aalllag1`, `-lk5aheadlag1`; catch-up needs XDC_CODEC_LINK instead of gap head, c > 0, auto cap ≥ 1; gap head
+refused for headlag; snapshot check "Delay tests (2026-12-25, brief L6)"), `train/pretrain.py` (help text only),
+`tests/test_xdc_codec.py` section 16 and section 15's parse / refusal checks updated to the new catch-up rules (0.5
+accepted, no gap head needed, a link needed), the lead's `scripts/launch_l3.sh` Q1-Q5 (existing ids unchanged).
+`screen_line.py` unchanged (works for these). Snapshot build
+`/capstor/scratch/cscs/yqin/mbcscs/code-l6/mb-c0e164ed2a_mlm-a0f793dfa4_p-09fc15b2feeb` applies 0001-0003; its
+xdc_codec.py = the scratch tree's.
+
+**Semantics.** alllag:d: view_n = message_(n−d) (head + bulk as sent); steps 1..d apply nothing for the coded matrices
+(decoded sum 0, Muon steps on its momentum alone). headlag:d: view_n = head_(n−d) + bulk_n; steps 1..d bulk alone.
+Sender of both = lag's = per:1's. Catch-up: c > 0 on every step with an applied bulk (per:1: every coded step; lag:2 and
+alllag:2: from step 3; headlag: every step), steps without a bulk take O without gap head and H with it.
+
+| what | job | nodes × limit | worst case node-h | status |
+|---|---|---|---|---|
+| source snapshot `src-8f2d4a940ec5` (xdc-codec patches and pretrain.py = the repo's; code `p-09fc15b2feeb`): `SUBMIT=0 SRC_SNAPSHOT=src-8f2d4a940ec5 scripts/launch_l3.sh <id>-screen` for Q1 (`5:acc:alllag:1`), Q2 (`5:acc:alllag:2`), Q3 (`5:acc:headlag:1`), Q4 (`5:acc:per:1`, catch-up 0.5), Q5 (`5:acc:lag:2`, catch-up 0.5): debug, 2 nodes, 0:26, exit 600, exit_duration 0, deadline end − 1 min, USR1 end − 60 s, save null, ckpt_step 500, resubmits 0, patch sets muon-zero1, muon-spectral, xdc-codec, key count 0; run names `…-lk5aalllag1`, `-lk5aalllag2`, `-lk5aheadlag1`, `-lk5aper1-cu0.5`, `-lk5alag2-cu0.5` | – | – | – | checked, not submitted |
+| unit test `SNAP=/capstor/…/code-l6/mb-c0e164ed2a_mlm-a0f793dfa4_p-09fc15b2feeb TESTS="tests/test_xdc_adam.py tests/test_xdc_codec.py" NPROC=2 sbatch --account=d135 --job-name=mbcscs-xdcl6-unit --partition=debug --nodes=1 --time=00:05:00 --no-requeue tests/run_xdc_adam_tests.sbatch` | 5714241 | 1 × 0:05 | 0.083 (0.083) | **ALL PASSED** (COMPLETED 3:55, first submission): `test_xdc_adam.py` (7 s) and `test_xdc_codec.py` (132 s), 3726 checks, 0 failures. Section 16: alllag 1 / 2: the message applied at n = that of n − d bitwise, steps 1..d decoded sums exactly 0 and momenta 0.95 × the previous (rel ≤ 3.2e-8); headlag 1 / 2: view = head_(n−d) + bulk_n bitwise; both: views and bf16 bitwise, per:1's residual formula bitwise, first coded step bitwise per:1, bits all bins; catch-up 0.5 on per:1: H + 0.5 (O − H) every coded step (rel ≤ 5.6e-8), sums / momenta / O bitwise as without, catch-up 1 = no knob bitwise; on lag:2: O bitwise on steps 1-2, H + 0.5 (O − H) from step 3; lag:1, per:2+lag:1 gap head catch-up 2, per:2 gap head auto, lag:1+pkt:0.3+h = the L5 module bitwise (every CSV column). Section 15's catch-up rules updated and passing. Log `logs/mbcscs-xdcl6-unit-5714241.log` |
+
+Submitted under this brief: one unit-test job, 0.083 of 0.25 node-h worst case. Screens Q1-Q5 for the lead's pack: `SRC_SNAPSHOT=src-8f2d4a940ec5` (code `p-09fc15b2feeb`). Not committed.
+
+Addendum to §44 (lead, 22:56): Step 9. Theory note `analysis/2026-12-25-adaptive-link-codec/THEORY_link.md` and toy
+scripts (login node, no jobs). Packed screens Q1 Q2 Q3 Q4 Q5 (`pack_screens.sh --snapshot src-8f2d4a940ec5
+--launcher scripts/launch_l3.sh`; brief L6, §48 is the worker's record) submitted to debug = 5714258, 10 × 0:28,
+worst case 4.67 node-h. Tally: 35.1 node-h used, 11 full runs pending (55) + this pack → worst case about 94.8 of
+100 node-h.
+
+
+## 49. Brief L7: own gradient now, the other datacenter's part late (2026-12-25)
+
+Brief `analysis/2026-12-25-adaptive-link-codec/BRIEF_L7_own_gradient.md` (THEORY_link.md §6); record `L1_link_emulator.md`
+section "Brief L7". Budget: unit test only, ≤ 3 × (1 node × 5 min). Screens R1-R5 for the lead's packed job (not submitted).
+
+**Code (working tree, not committed).** `0001-xdc-codec.patch` only (module 2807 → 2862 lines; 0002, 0003 unchanged): link
+pattern `own:<d>` / `own:inf` (parsed as kind lag, late = own; lag = d, 0 for inf), a new block in `_encode_link` before
+the lag block: instance 0 (A) writes a_n − a_(n−d)/2 (a_n for n ≤ d and with inf), instance 1 (B) writes b̂_(n−d)/2 (0),
+so the existing all-reduce forms G_n = a_n + (b̂_(n−d) − a_(n−d))/2 on both; a ring of d slots in the buffer dtype per
+matrix (lossless; A keeps a_s, B keeps b̂_s); the pure messages' all-reduce (psum) for the noise estimate as lag; no head
+split for own; gap head, catch-up and dark hold refused with own. `launch.sh` (pattern, tags `-lk5aown1` … `-lk5aowninf`,
+refusals, snapshot check), `train/pretrain.py` (help text), `tests/test_xdc_codec.py` section 17, the lead's
+`scripts/launch_l3.sh` R1-R5 (existing ids unchanged). `screen_line.py` unchanged. Snapshot build
+`/capstor/scratch/cscs/yqin/mbcscs/code-l7/mb-c0e164ed2a_mlm-a0f793dfa4_p-c611ca2b34cb` applies 0001-0003; its
+xdc_codec.py = the scratch tree's.
+
+**Semantics.** a_n = A's own gradient as it sits in A's gradient buffer at the exchange (the codec's A, units of the global
+mean; never coded); b̂_n = B's message as decoded today (B:1.4 + EF, both senders as per:1). n ≤ d: G_n = a_n; own:inf:
+always a_n. Basis from the momentum and the gradient actually applied (causal, identical on both); noise estimate from the
+pure messages' mean (it sees b̂_n at n: side information). Full Muon step; uncoded matrices and the Adam part exact.
+
+| what | job | nodes × limit | worst case node-h | status |
+|---|---|---|---|---|
+| source snapshot `src-cc2b24f50346` (xdc-codec patches and pretrain.py = the repo's; code `p-c611ca2b34cb`): `SUBMIT=0 SRC_SNAPSHOT=src-cc2b24f50346 scripts/launch_l3.sh <id>-screen` for R1 (`5:acc:own:1`), R2 (`own:2`), R3 (`own:4`), R4 (`own:8`), R5 (`own:inf`): debug, 2 nodes, 0:26, exit 600, exit_duration 0, deadline end − 1 min, USR1 end − 60 s, save null, ckpt_step 500, resubmits 0, patch sets muon-zero1, muon-spectral, xdc-codec, key count 0; run names `…-lk5aown1` … `-lk5aowninf` | – | – | – | checked, not submitted |
+| unit test `SNAP=/capstor/…/code-l7/mb-c0e164ed2a_mlm-a0f793dfa4_p-c611ca2b34cb TESTS="tests/test_xdc_adam.py tests/test_xdc_codec.py" NPROC=2 sbatch --account=d135 --job-name=mbcscs-xdcl7-unit --partition=debug --nodes=1 --time=00:05:00 --no-requeue tests/run_xdc_adam_tests.sbatch` | 5714270 | 1 × 0:05 | 0.083 (0.083) | **ALL PASSED** (COMPLETED 3:58, first submission): `test_xdc_adam.py` (7 s) and `test_xdc_codec.py` (138 s), 3838 checks, 0 failures. Section 17: own:1, own:2, own:8 (13 steps), own:inf: both views bitwise against copies gathered from both ranks (A: a_n − a_(n−d)/2, a_n before 1 + d; B: b̂_(n−d)/2, 0 before), decoded sum = a_n + (b̂_(n−d) − a_(n−d))/2 to the bf16 buffer's rounding (rel ≤ 2.5e-3; own:inf exactly a_n), total over the run = Σ (a + b̂)/2 up to the last d steps (rel ≤ 3.0e-3), per:1's residual formula bitwise, first coded step bitwise per:1, bits all bins, identical on both datacenters, flags 0; lag:1, alllag:1, per:1 catch-up 0.5 = the L6 module bitwise (every CSV column). Log `logs/mbcscs-xdcl7-unit-5714270.log` |
+
+Submitted under this brief: one unit-test job, 0.083 of 0.25 node-h worst case. Screens R1-R5 for the lead's pack: `SRC_SNAPSHOT=src-cc2b24f50346` (code `p-c611ca2b34cb`). Not committed.
+
+Addendum to §44 (lead, 23:09): packed screens R1 R2 R3 R4 R5 (`pack_screens.sh --snapshot src-cc2b24f50346
+--launcher scripts/launch_l3.sh`; brief L7 "own gradient now, the other's part late", §49 is the worker's record)
+submitted to debug = 5714281, 10 × 0:28, worst case 4.67 node-h. Tally: 35.15 node-h used (sacct), pending worst
+case 64.3 (11 full runs, packs Q and R) → 99.5 of 100 node-h. No further submissions without the user.
+
+Addendum to §44 (lead, 23:16): the user granted 100 more node-h for this campaign tonight (200 in total) and asked
+the lead to plan the night in the new directions (THEORY_link.md; "own gradient now, the other's part late"). Plan:
+(1) read packs Q (5714258) and R (5714281) against THEORY_link.md §5; (2) brief L8, two weight sets (`own2:<d>`,
+worker); (3) `REF-fast8` = the reference configuration on 8 nodes in one 28-min debug job (lead's addition to
+`scripts/launch_l3.sh`: id `REF`, mode `-fast8`) to see whether 500-step horizons fit into debug and still pair with
+the 2-node reference; submitted by a retry loop when a debug slot frees, 8 × 0:28 = 3.73 node-h worst case; (4)
+offline open-loop replay of the recorded traces of 5553596 through the link variants (Mythos sub-agent, login node,
+no jobs; output `OFFLINE_replay.md`). Tally at 23:16: 35.15 node-h used, pending worst case 64.3.
+
+Addendum to §44 (lead, 2026-12-26 08:15): the lead's session stalled from about 02:30 to 08:05; nothing was submitted
+in that time. Done before the stall: packs Q 5714258 and R 5714281 COMPLETED (results: README §9.1 and THEORY_link.md
+§8 of `analysis/2026-12-25-adaptive-link-codec`); `REF-fast8` = 5715147 (debug, 8 × 0:28, COMPLETED 27 min, steps
+501–881, pairs with the 2-node reference within ±0.0004); brief L8 built by the worker (unit test 5714538 ALL PASSED,
+snapshot `src-32fb76e50eb0`, S1–S5 in `launch_l3.sh`), the worker's session then ended on "401 OAuth access token
+has expired" of the Opus account at 00:56 without WORKLOG section or record (README §9.1 has the semantics). The
+offline replay sub-agent stalled at about 03:00 with part of its results on disk; resumed 08:10. Submitted 08:07:
+packed screens S1 S2 S3 S4 S5 (`pack_screens.sh --snapshot src-32fb76e50eb0`, 10 × 0:28, 4.67 node-h worst case;
+waiting for a debug slot: another session's `splitprobe` jobs hold both) and, behind it, `R2-fast8` (own:2, 8 ×
+0:28, 3.73 node-h; `scripts/submit_retry.sh`; ids in `tmp-work/pack/pack10.log` and `fast8.log`). Tally: 47.9 node-h
+used (sacct), 11 full runs pending in normal = 55, the two above 8.4 → worst case about 111.3 of
+200 node-h.
+
+Addendum to §44 (lead, 2026-12-26 09:55): pack S 5717607 COMPLETED (two weight sets; THEORY_link.md §10), R2-fast8
+5717657 COMPLETED (own:2, steps 501–944, within ±0.004 of the reference), pack U 5717871 COMPLETED (loop-margin
+tests; THEORY_link.md §11: hypothesis rejected). Submitted: `S1-fast8` = 5718265 (own2:1, running since 09:50) and
+`S3-fast8` = 5718307 (own2:2, averaging every 25), each 8 × 0:28 = 3.73 node-h worst case, snapshot
+`src-32fb76e50eb0`. Brief L9 (`BRIEF_L9_own_head.md`: own gradient for the head only, the mean one step late for the
+rest) given to the worker on this account (the Opus account's login expired at 00:56).
+
+## 50. Paper programme: first full runs (2026-12-26): band drop, band noise, clock map, two failing clocks
+
+The normal queue released 17 programme runs at 08:58–09:01 on 12-26, after 44 h. All COMPLETED. Full tables and
+readings: `analysis/2026-12-24-band-noise-baselines/README.md`, section "Results of 2026-12-26"; table files in its
+`data/` (`run_table_500.md`, `run_table_clockmap.md`, `run_table_refs.md`, `inloop/inloop_table.md`).
+
+| What | Job | Nodes × time | Node-h | Result |
+|---|---|---|---|---|
+| Checks on all 17 runs (`scripts/run_table.py`, new: `LABEL=JOBID …` → one markdown table from the job logs and codec CSVs) | – | – | – | Loss at 501 = the control's to every printed digit (lm, mtp) in all 17; skipped / nan iterations 0; no traceback, srun exit 0; `mom_mismatch` / `basis_mismatch` 0 in every non-nan codec CSV row (12,400 rows per 500-step codec run, 4,960 per 200-step run); W&B key count 0 in the job logs |
+| Band drop, 501 → 1,000 | 5707404 (`band:0.5:1:0`), 5707416 (`band:0.1:1:0`) | 2 × 1:16 each | 5.05 | Gap 901–1,000 **+0.0320 ± 0.0002** / **+0.1448 ± 0.0016**; slope 801–1,000 **+0.0029 ± 0.0003** / **+0.0212 ± 0.0006** per 100 steps; validation +0.0326 / +0.1568. Below the control at first (lowest step −0.0088 / −0.0202), above it for good from 565 / 562. Prediction (dip, then positive slope) holds |
+| B1 band noise, λ 0.05: T, U, M, L, W | 5707434–5707438 | 2 × 1:25 each | 14.21 | Gap 901–1,000: T **+0.0077**, U **+0.0186**, M **+0.0307**, L **+0.0351**, W **+0.0346** (s.e. 0.0001–0.0002). Order L > M > U > T as predicted, W between M and L as predicted. "T within ±0.002" **fails**. All slopes still positive (+0.0006 … +0.0025 per 100) |
+| B1 band noise, λ 0.2: T, L | 5707439, 5707440 | 2 × 1:25 each | 5.66 | T **+0.0155**, L **+0.0775**: 4 × the energy gives 2.0 × / 2.2 × the gap. Two-term model within 0.82–1.33 × of the measured gap for all seven noise runs. **Unexplained: f = 29–37 in all seven** (expected near 1 for noise independent between steps; not looked into) |
+| B4 clock map, 501 → 700 | 5707454–5707459 | 2 × 0:39 each | 7.76 | Mean gap 601–700 / bits: `2:2` **+0.0050** / 0.746; `2:10` **−0.0017** / 0.819; `4:10` **+0.0603** / 0.537; `4:25` **+0.0175** / 0.733; `4:50` **+0.0029** / 1.014; `8:50` **+0.0107** / 0.939 (s.e. ≤ 0.0008). Prediction: k 4 fails with 10% (yes), k 2 passes with 10% (yes), k 4 passes with 25% (**no**) or 50% (yes at 601–700, but rising +0.0032 per 100 steps). Same window for `2:5:hold` 5690936: +0.0003 (it reached +0.0040 at 901–1,000) |
+| **Gate of plan change 3**: `4:25:hold` failed its 200 steps (+0.0175 > +0.005) | 5710717 **cancelled while pending**, 09:41 | – | 0 | As the rule of §39 says (user, 12-25: cancelling is allowed again). No full-length `4:25:hold` run exists |
+| `2:1:hold` at full length (Brief A3) | 5707228 | 2 × 1:31 | 3.04 | Ran to 1,000; never reached the +0.05 stop (largest 50-step mean +0.0238). Gap per 100 steps +0.0196 / +0.0135 / +0.0132 / +0.0121 / **+0.0114 ± 0.0002**; slope −0.0008 ± 0.0002; 0.737 bits; validation 2.4430 (+0.0119). Model +0.0029 (3.9 × too low) |
+| `4:5:hold` at full length (Brief A3) | 5707229 | 2 × 0:16 | 0.52 | **Stopped by the watchdog** at 09:14:25: 50-step mean +0.1073 over 507–556 (the first full window); exit at 557 with a checkpoint; gap +0.146 at 557; 0.484 bits |
+| **Plan change 1 applied: both band drops continue to 1,500** (slopes at 1,000 are 10 and 35 s.e. from zero). `launch_b.sh band0.5cont[-smoke]`, `band0.1cont`: the band mode from the run's own step-1,000 checkpoint, `MAX_STEPS=3000` (as the horizon control 5707219, which is their pair on the same batches and is still queued), `train.exit_interval=1500`, snapshot `src-5a34f5648819` | smoke **5718504** (debug, 1,001–1,015); **5718505** (0.5), **5718506** (0.1), `afterok:5718504` | 2 × 0:30; 2 × 2:00 each | worst case 0.5 + 8; expected 0.3 + 5.2 (reserve; the plan allows ≤ 10) | Dry run first (`SUBMIT=0`); scripts against 5707404's: only timestamp, names / paths, checkpoint step and load directory, time limit, `train.exit_interval=1500`, train iterations 3,000; override order checked (the band run's checkpoint directory comes last); key count 0 in the generated and the stored scripts; Requeue 0; nid006554 excluded; all three on the watchdog list. Submitted 10:32. **Smoke 5718504 COMPLETED** (10:44–10:52, 8:15, 0.28 node-h): resumes at 1,001 (consumed samples 512,512), 15 steps, loss 2.40–2.46 (the band run's 990–1,000: 2.39–2.50), learning rate 2.999993E-04 as at step 1,000, skipped / nan 0, no traceback, exit 0, key count 0 in the log. Not checked: a gap, since the pair 5707219 has not run. 5718505 / 5718506 pending with the dependency met |
+| Watchdog | – | – | – | Alive. This session moved to daint-ln003 and cannot see pid 19989 on daint-ln004 (ssh between login nodes is refused), so liveness is tested by listing an already-completed job: 5709400 was answered at 08:09. The recurring check-in was recreated with this test (it no longer starts a second watchdog when `ps` finds nothing) |
+
+State 10:36: finished 17 runs, **36.3 node-h**; running: uniform horizon run 5707222 (from 1,000, at step ~1,640; its pair
+5707219 is queued, so no gap yet). Queued, with Slurm's estimates: S, K0.05, K0.15, R0.072 and `damp` 11:15; horizon
+control / B / two clocks and the two seed controls 15:30; 9B and AdamW no estimate. Programme spend so far (`sacct`):
+13.8 before today + 36.3 + 3.3 running = **53.4 of 300 node-h** (planned 200). Spend under this user in all sessions
+since 12-24 12:00: 120.1 node-h; the difference is the adaptive-link campaign (§40–§49).
+
+## 51. Brief L8: own gradient now with two weight sets (2026-12-25 night; record written 2026-12-26)
+
+Worker of briefs L1-L7 (Opus account; its login expired at 00:56 after the unit test had passed and before this record
+was written). Brief `analysis/2026-12-25-adaptive-link-codec/BRIEF_L8_two_weight_sets.md`. Full record: section "Brief
+L8" of `analysis/2026-12-25-adaptive-link-codec/L1_link_emulator.md`.
+
+**Feasibility.** Nothing re-synchronises the two instances' parameters: every parameter all-gather is intra-instance
+(LayerWise `dp_cp` = the intra-instance group under muon-zero1 0002), and Bridge asserts
+`check_weight_hash_across_dp_replicas_interval is None`.
+
+**Code (working tree, not committed).**
+- `0001-xdc-codec.patch` (0002, 0003 unchanged): link pattern `own2:<d>` (exchange = `per:1`'s). Each instance replaces
+  Muon's input of every coded matrix by c_n (x_n − x_(n−d) + ĝ_(n−d)) (x_n for n ≤ d), so the two instances' coded
+  Muon weights and momenta differ.
+  - The codec's state comes from a shared proxy momentum built from the clipped ĝ (the plain codec's state, on time).
+  - After the step: one inter-instance all-reduce of the coded fp32 main params feeds `xdc_w_r<rank>.csv` (wdist =
+    ‖W^A − W^B‖ / ‖W‖, wmove = ‖W_n − W_(n−1)‖ / ‖W_n‖); every R-th coded step (`configure(..., avg=R)`) the weights
+    (not the momenta) are averaged.
+  - The main CSV is unchanged.
+- `train/pretrain.py`: `--xdc-codec-link-avg`; refuses own2 with `checkpoint.save`.
+- `launch.sh`: `own2:<d>` (tag `-lk5aown2d<d>`), `XDC_CODEC_LINK_AVG` (tag `-avg<R>`), refusals (gap head, catch-up,
+  dark hold, saving), snapshot check.
+- `tests/test_xdc_codec.py` section 18.
+- The lead's `scripts/launch_l3.sh`: S1-S5.
+- `scripts/screen_line.py`: wdist / wmove.
+- `patches/optional/README.md`: xdc-codec row.
+
+| what | job | nodes × limit | worst case node-h | status |
+|---|---|---|---|---|
+| code snapshot `/capstor/scratch/cscs/yqin/mbcscs/code-l8/mb-c0e164ed2a_mlm-a0f793dfa4_p-b26b3d14e72d` (applies 0001-0003; xdc_codec.py sha256 7c60a5c4… = the tested module); a failed first build attempt (relative source path) left `….tmp.daint-ln004-179066` beside it, unused | – | – | – | built |
+| unit test `SNAP=/capstor/…/code-l8/mb-c0e164ed2a_mlm-a0f793dfa4_p-b26b3d14e72d TESTS="tests/test_xdc_adam.py tests/test_xdc_codec.py" NPROC=2 sbatch --account=d135 --job-name=mbcscs-xdcl8-unit --partition=debug --nodes=1 --time=00:05:00 --no-requeue tests/run_xdc_adam_tests.sbatch` (retry loop every 60 s; 15 QOS refusals 23:39-23:53, submitted 23:54) | 5714538 | 1 × 0:05 | 0.083 (0.083) | **ALL PASSED** (COMPLETED 4:11, first submission), 3778 checks, 0 failures; `test_xdc_codec.py` 153 s. Section 18: own2:1 / 2 / 8 = `per:1` bitwise in exchange and every main-CSV column, proxy = `per:1`'s momentum bitwise, Muon's input = the formula bitwise from independent copies, totals and their difference as stated, `xdc_w` = own count, Adam parameter equal on both; avg 3: weights equal on both exactly after averaging steps (= the mean, bitwise), momenta not averaged; `per:1`, `own:2`, `per:2+lag:1` gap head catch-up 2 = the L7 module bitwise. Log `logs/mbcscs-xdcl8-unit-5714538.log` |
+| source snapshot `src-32fb76e50eb0` (code `p-b26b3d14e72d`): `SUBMIT=0 SRC_SNAPSHOT=src-32fb76e50eb0 scripts/launch_l3.sh` S1-S5 `-screen` (debug, 2 nodes, 0:26, exit 600, `checkpoint.save=null` last in the overrides, ckpt_step 500, resubmits 0, key count 0; tags `-lk5aown2d1`, `-lk5aown2d2`, `-lk5aown2d2-avg25`, `-lk5aown2d4-avg25`, `-lk5aown2d8-avg25`) and S2 `-fast8` (8 nodes, world 32, 0:28); S1 full mode refused (saving); R1-screen regenerated identical to its L7 script but the timestamp | – | – | – | checked, not submitted (the lead ran pack S 5717607 and S1-/S3-fast8 from it) |
+
+Submitted under this brief: one unit-test job, 0.083 of 0.25 node-h worst case.
+
+Not verified:
+- the GPU memory (+4(d + 2) B per coded value, estimated +1.6 / +5.5 GB per GPU for own2:1 / own2:8);
+- the extra time per step;
+- whether the common clip factor matters.
+
+Addendum to §44 (lead, 2026-12-26 10:50): S1-fast8 5718265 and S3-fast8 5718307 COMPLETED (steps 501–952 / 945; two
+weight sets level off at +0.027 to +0.029 against the reference; THEORY_link.md §10.1). Submitted `G1-fast8`
+(`5:acc:lag:1`, 8 × 0:28, 3.73 node-h, snapshot `src-32fb76e50eb0`; id in `tmp-work/pack/fast8.log`): the earlier
+operating point over 444 steps. Brief L9 moved to the Opus-account worker at 10:41 (its login works again; the
+same-account worker had stopped at the 70% usage cap with partial edits in launch.sh and the tests).
+
+## 52. Brief L9: own head now, the mean for the rest late (2026-12-26)
+
+Worker of briefs L1-L8 (Opus account). Brief `analysis/2026-12-25-adaptive-link-codec/BRIEF_L9_own_head.md`. Full record:
+section "Brief L9" of `analysis/2026-12-25-adaptive-link-codec/L1_link_emulator.md`.
+
+**Code (working tree, not committed).**
+- `0001-xdc-codec.patch` (module 3003 → 3132 lines; 0002, 0003 unchanged): link patterns `ownhead:<d>` (one weight set,
+  A's view as `own:d`) and `ownhead2:<d>` (two weight sets as `own2:d`).
+  - Applied: H_n(x_n) − H_(n−d)(x_(n−d)) + ĝ_(n−d) (H_n(x_n) for n ≤ d). H = the head piece (L-shaped set, rank bins
+    0..hb) of the own uncoded gradient in the codec's encode basis of its step.
+  - `ownhead`: formed by the all-reduce from A's H_n(a_n) + (â/2 − H(a))_(n−d) (fp32 ring) and B's b̂_(n−d)/2.
+  - `ownhead2`: `own2`'s Muon input with x replaced by H(x).
+  - New CSV `xdc_h_r<rank>.csv`: |H(a) − H(b)| / |H(ĝ)| per step and part kind.
+  - Refusals: gap head, catch-up, dark hold; avg only with `ownhead2`.
+- `tests/test_xdc_codec.py` section 19.
+- The lead's `scripts/launch_l3.sh`: V1-V5.
+- `scripts/screen_line.py`: weight cell for `ownhead2`, head-agreement cell for both.
+- `patches/optional/README.md`: xdc-codec row.
+- **The other worker's partial edits** (`launch.sh` 09:48, `train/pretrain.py` 09:48, two lines in the tests 09:50):
+  reviewed and kept unchanged. All consistent with the module: tags = `link_tag`, the snapshot check's string is in the
+  docstring, `xdc_h_r<rank>.csv` adopted as the CSV name. Its scratch module is the unchanged L8 one.
+
+| what | job | nodes × limit | worst case node-h | status |
+|---|---|---|---|---|
+| code snapshot `/capstor/scratch/cscs/yqin/mbcscs/code-l9/mb-c0e164ed2a_mlm-a0f793dfa4_p-febaa92fa550` (applies 0001-0003; xdc_codec.py sha256 b99fbd77… = the scratch tree's) | – | – | – | built |
+| unit test `SNAP=/capstor/…/code-l9/mb-c0e164ed2a_mlm-a0f793dfa4_p-febaa92fa550 TESTS="tests/test_xdc_adam.py tests/test_xdc_codec.py" NPROC=2 sbatch --account=d135 --job-name=mbcscs-xdcl9-unit --partition=debug --nodes=1 --time=00:05:00 --no-requeue tests/run_xdc_adam_tests.sbatch` (retry loop; accepted at the first try, 10:54) | 5718910 | 1 × 0:05 | 0.083 (0.083) | **ALL PASSED** (COMPLETED 4:15, first submission), 3864 checks, 0 failures; `test_xdc_codec.py` 161 s. Section 19: `ownhead:1` / `:2` views against H from the basis' raw factors in float64 (rel ≤ 4.3e-7), B's view bitwise, decoded sum and total to bf16 rounding (≤ 2.4e-3), `per:1`'s residual / first step / bits, identical on both; `ownhead2:1` / `:2` = `per:1` bitwise in exchange and main CSV, Muon's input = the formula (rel ≤ 4.3e-7), momenta = lerp of the input, totals, `xdc_w`, Adam equal on both; avg 3 bitwise; `xdc_h` = own count; h 50 > h 5 head counts; `own:1`, `own2:1`, `alllag:1` = the L8 module bitwise. Log `logs/mbcscs-xdcl9-unit-5718910.log` |
+| source snapshot `src-e34d6c0e56ea` (code `p-febaa92fa550`): `SUBMIT=0 SRC_SNAPSHOT=src-e34d6c0e56ea analysis/2026-12-25-adaptive-link-codec/scripts/launch_l3.sh` V1-V5 `-screen` (debug, 2 nodes, 0:26, exit 600, `checkpoint.save=null` last, resubmits 0, key count 0; tags `-lk5aownhead1`, `-lk5aownhead2d1`, `-lk25aownhead2d1`, `-lk5aownhead2d2`, `-lk25aownhead2d2`) and V2 `-fast8` (8 nodes, 0:28); V2 full mode refused (saving); refusals checked; S2-screen on `src-32fb76e50eb0` identical to its stored script but the timestamp | – | – | – | checked, not submitted |
+
+Submitted under this brief: one unit-test job, 0.083 of 0.25 node-h worst case. Also written today: the missing L8
+record (§51 and the L1 section "Brief L8"). One by-product of the refusal checks: `SUBMIT=0` of `ownhead:1` without
+`checkpoint.save=null` wrote `logs/mbcscs-train-…-xdcB1.4ef-lk5aownhead1-gdp2-max1000.sbatch` (allowed for one weight
+set; not submitted).
+
+Addendum to §44 (lead, 2026-12-26 11:35): G1-fast8 5718734 COMPLETED (steps 501–950, level at +0.004; THEORY_link.md
+§10.2). Brief L9 built by the Opus-account worker (§52; unit test 5718910 ALL PASSED, snapshot `src-e34d6c0e56ea`);
+packed screens V1 V2 V3 V4 V5 submitted = 5718935 (10 × 0:28, 4.67 node-h worst case).
+
+## 53. Brief L10: deadlines by rank, a later tail on top of the own head (2026-12-26)
+
+Worker of briefs L1-L9 (Opus account). Brief `analysis/2026-12-25-adaptive-link-codec/BRIEF_L10_rank_deadlines.md`. Full
+record: section "Brief L10" of `analysis/2026-12-25-adaptive-link-codec/L1_link_emulator.md`.
+
+**Code (working tree, not committed).**
+- `0001-xdc-codec.patch` (module 3132 → 3203 lines; 0002, 0003 unchanged): optional `+tail:<t>:<d2>` on `ownhead:<d1>` /
+  `ownhead2:<d1>` (t a head size above h, d2 > d1). Applied:
+
+      H_n(x_n) − H_(n−d1)(x_(n−d1)) + [ĝ − T(ĝ)]_(n−d1) + T_(n−d2)(ĝ_(n−d2))
+
+  T = the decoded mean's coefficients with min(i, j) ≥ the cut of t, in the basis of its step.
+  - `ownhead`: each instance cuts its own message's tail into a d2 ring.
+  - `ownhead2`: a d2 ring of T(ĝ) in Muon's input.
+  - Without `+tail`: the L9 path.
+- `launch.sh`: pattern, t > h / d2 > d1 check, tags `…tail<t>d<d2>`, gap-head refusal, snapshot check.
+- `train/pretrain.py`: help text.
+- `tests/test_xdc_codec.py`: section 20.
+- The lead's `scripts/launch_l3.sh`: W1-W5, X1-X5.
+- `scripts/screen_line.py`: tail cell.
+- `patches/optional/README.md`: row.
+
+| what | job | nodes × limit | worst case node-h | status |
+|---|---|---|---|---|
+| code snapshot `/capstor/scratch/cscs/yqin/mbcscs/code-l10/mb-c0e164ed2a_mlm-a0f793dfa4_p-d3d51f0ec7df` (applies 0001-0003; xdc_codec.py sha256 145df124… = the scratch tree's) | – | – | – | built |
+| unit test `SNAP=/capstor/…/code-l10/mb-c0e164ed2a_mlm-a0f793dfa4_p-d3d51f0ec7df TESTS="tests/test_xdc_adam.py tests/test_xdc_codec.py" NPROC=2 sbatch --account=d135 --job-name=mbcscs-xdcl10-unit --partition=debug --nodes=1 --time=00:05:00 --no-requeue tests/run_xdc_adam_tests.sbatch` (accepted at the first try, 12:54) | 5720173 | 1 × 0:05 | 0.083 (0.083) | **ALL PASSED** (COMPLETED 4:54, only 6 s inside the limit on a slow node), 3935 checks, 0 failures; `test_xdc_codec.py` 198 s. Section 20: both modes for (1, 25, 2), (1, 25, 8), (1, 50, 4) against H and T from the basis' raw factors in float64 (views / Muon input rel ≤ 6.6e-7, decoded sums and totals to bf16 rounding, ownhead2's exchange and main CSV bitwise `per:1`'s, momenta, Adam equal on both); L9 patterns' parse = the L9 module's; `ownhead:1`, `ownhead2:1` = the L9 module bitwise. Log `logs/mbcscs-xdcl10-unit-5720173.log` |
+| source snapshot `src-afb086e1fc08` (code `p-d3d51f0ec7df`): `SUBMIT=0 SRC_SNAPSHOT=src-afb086e1fc08 analysis/2026-12-25-adaptive-link-codec/scripts/launch_l3.sh` W1-W5, X1-X5 `-screen` (debug, 2 nodes, 0:26, exit 600, `checkpoint.save=null` last, resubmits 0, key count 0; tags `-lk5aownhead1tail25d2` … `-lk5aownhead2d1tail50d8`), W1 and X3 `-fast8` (8 nodes, 0:28); X3 full mode and malformed tails refused; V2-screen identical to its stored script but the timestamp | – | – | – | checked, not submitted |
+
+Submitted under this brief: one unit-test job, 0.083 of 0.25 node-h worst case.
+
+Addendum to §44 (lead, 2026-12-26 13:12): V3-fast8 5719452 COMPLETED (two weight sets, 25% own head: +0.030 at 901–940
+on the logged loss; THEORY_link.md §13: the logged loss with two weight sets is the mean of the two datacenters' own
+losses; at the averaged weights `S3-fast8` is −0.025 at step 527 and +0.008 at 927). Brief L10 built (§53; unit test
+5720173, snapshot `src-afb086e1fc08`); packs W1–W5 = 5720225 and X1–X5 (packer retrying) submitted, 4.67 node-h each.
+Lead's ids V6 V7 V8 (averaging every 50 steps as a probe) in `launch_l3.sh`; `V6-fast8`, `V7-fast8`, `V8-fast8` queued
+through `submit_retry.sh` (3.73 node-h each; ids in `tmp-work/pack/fast8.log`). Cancelled from the normal queue as
+superseded (this campaign's, none started): N2 5713908 (catch-up: THEORY_link.md §11), P4 5711498, G1 5713190
+(measured by G1-fast8 5718734). 8 full runs of this campaign remain pending in normal (40 node-h worst case).
+
+**§50, addendum 13:20 (paper programme).** Uniform horizon run **5707222** (E:1.89 + EF from 5690625's step 1,000,
+`MAX_STEPS=3000`) COMPLETED 08:58–11:27 (2:28:35, 4.95 node-h): steps 1,001–2,000, stopped at 2,000 by
+`train.exit_interval`; skipped / nan 0, no traceback; `mom_mismatch` 0 in 12,400 rows; 1.423 / 1.422 bits per value and
+shadow e_O 0.856 / 0.872 over 1,001–1,500 / 1,501–2,000; validation 2.3046 (1,500) and 2.2263 (2,000). No paired gap and
+no first-step check yet: the horizon control 5707219 has not run (Slurm's estimate 15:05). 23 programme runs pending.
+Programme spend 13.8 + 36.3 + 0.3 (smoke 5718504) + 4.95 = **55.4 of 300 node-h**.
+
+## 54. Brief L11: timing of the Adam part (2026-12-26)
+
+Worker of briefs L1-L10 (Opus account). Brief `analysis/2026-12-25-adaptive-link-codec/BRIEF_L11_adam_timing.md`. Full
+record: section "Brief L11" of `analysis/2026-12-25-adaptive-link-codec/L1_link_emulator.md`.
+
+**Code (working tree, not committed).**
+- `0002-xdc-adam.patch` (A1's patch; only `xdc_adam.py` changes, 998 → 1094 lines; 0001 = L10's; 0003 unchanged and still
+  applies):
+  - scheme `X` = no coding (the exact exchange through the same path);
+  - `configure(..., link=)` with `lag:<d>` (each instance puts its message of step n − d, 0 before) and `own:<d>` (A puts
+    a_n − a_(n−d)/2, B puts b̂_(n−d)/2) / `own:inf` (A's own gradient for good), on the coded pieces before the
+    inter-instance all-reduce;
+  - the sender, residual and bits unchanged; Adam (m, v, step count, bias correction, clipping) on the applied
+    gradient.
+- `train/pretrain.py`: `--xdc-adam-link`.
+- `launch.sh`: `XDC_ADAM=X`, `XDC_ADAM_LINK` (tag `-xl<link>`), snapshot check.
+- `tests/test_xdc_adam.py`: section 4.
+- `tests/run_xdc_adam_tests.sbatch`: opt-in `PARALLEL=1` (the test files at the same time on separate GPU pairs; default
+  unchanged).
+- The lead's `scripts/launch_l3.sh`: Y1-Y5, Z1-Z5.
+- `scripts/screen_line.py`: Adam cell.
+- `patches/optional/README.md`: row.
+
+| what | job | nodes × limit | worst case node-h | status |
+|---|---|---|---|---|
+| code snapshot `/capstor/scratch/cscs/yqin/mbcscs/code-l11/mb-c0e164ed2a_mlm-a0f793dfa4_p-e7eeb24f39ff` (0001 = L10's, xdc_codec.py sha256 145df124…; 0002 new, xdc_adam.py sha256 1d7d544b… = the scratch tree's; 0003) | – | – | – | built |
+| unit test `SNAP=/capstor/…/code-l11/mb-c0e164ed2a_mlm-a0f793dfa4_p-e7eeb24f39ff TESTS="tests/test_xdc_adam.py tests/test_xdc_codec.py" NPROC=2 PARALLEL=1 sbatch --account=d135 --job-name=mbcscs-xdcl11-unit --partition=debug --nodes=1 --time=00:05:00 --no-requeue tests/run_xdc_adam_tests.sbatch` (retry loop: 49 QOS refusals 13:11-14:00, submitted 14:00:30) | 5720566 | 1 × 0:05 | 0.083 (0.083) | **ALL PASSED** (COMPLETED 4:21, first submission), 4132 checks, 0 failures; `test_xdc_adam.py` 9 s (GPUs 0-1), `test_xdc_codec.py` 183 s (GPUs 2-3, 234 s with start-up). Section 4: X = the exact exchange bitwise (sums, Adam state, weights against the run without the module); X lag:1 / lag:2 / own:1 / own:4 / own:inf, S + EF lag:1 / own:2, Q:4:g128 own:1: views bitwise the formula from copies gathered from both ranks, sums and totals to bf16 rounding (own:inf exact), small tensors on time, Adam state identical on both, v from the applied gradient, the sender's CSV columns as without the link; Q:4:g128, S + EF, V:1 without a link = A1's module bitwise. Logs `logs/mbcscs-xdcl11-unit-5720566.log`, `logs/unit-5720566-0.log`, `logs/unit-5720566-1.log` |
+| source snapshot `src-cbca05515208` (code `p-e7eeb24f39ff`; contains brief L10): `SUBMIT=0 SRC_SNAPSHOT=src-cbca05515208 analysis/2026-12-25-adaptive-link-codec/scripts/launch_l3.sh` Y1-Y5, Z1-Z5 `-screen` (debug, 2 nodes, 0:26, exit 600, `checkpoint.save=null` last, resubmits 0, key count 0; tags `-xaX-xllag1` … `-lk5aownhead1-xaX-xllag1`), Z4 `-fast8` (8 nodes, 0:28); refusals checked; W1-screen and C2-screen identical to their stored scripts but the timestamp | – | – | – | checked, not submitted |
+
+Line tool for Y1-Y5 and Z1-Z5: `scripts/screen_line.py` (with `pack_screens.sh --line-tool`). Its gap vs 5598743 is the
+on-time control of the lossless runs; for Z2 / Z3 subtract C2's gap; for Z4 / Z5 compare with V1. Submitted under this
+brief: one unit-test job, 0.083 of 0.25 node-h worst case.
+
+Addendum to §44 (lead, 2026-12-26 14:45): pack W 5720225 COMPLETED (rank deadlines: THEORY_link.md §14 table; no band
+takes a second step for free); V2-fast8 5719453 and V6-fast8 5720378 COMPLETED (THEORY_link.md §13.1). THEORY_link.md
+§14: one step late = on-time heavy ball (identity), confirmed by `nesthead:0.05` (+0.0043, 5709224). Brief L11 built
+(§54; unit test 5720566 ALL PASSED, snapshot `src-cbca05515208`); packs Y1–Y5 and Z1–Z5 handed to `pack_screens.sh`
+(retrying for a debug slot; 4.67 node-h each). In the debug queue: pack X 5720811, V7-fast8 5720814, then V8-fast8, Y,
+Z. Brief L12 (`BRIEF_L12_extrapolated_late_part.md`) given to the Opus-account worker.
+
+## 55. Brief L12: extrapolate a late part by its lateness (2026-12-26)
+
+Worker of briefs L1-L11 (Opus account). Brief `analysis/2026-12-25-adaptive-link-codec/BRIEF_L12_extrapolated_late_part.md`.
+Full record: section "Brief L12" of `analysis/2026-12-25-adaptive-link-codec/L1_link_emulator.md`.
+
+**Code (working tree, not committed).**
+- `0001-xdc-codec.patch` (module 3203 → 3258 lines; 0002 = L11's, 0003 unchanged): `configure(..., extrap=kappa)` /
+  `XDC_CODEC_LINK_EXTRAP`.
+  - The late bulk of plain `lag:<d>` and the late tail of `ownhead[2]:<d1>+tail:<t>:<d2>` are applied as x_(n−d) + κ
+    (x_(n−d) − x_(n−d−1)): each instance on its own pieces, where the piece is applied.
+  - One more ring slot (d + 1; 4 B per coded value). κ acts as 0 at n = d + 1; nothing before, as today.
+  - Senders, residuals, bits, basis and noise estimates unchanged.
+  - Refused without lag:d / +tail and with gap head or catch-up; 0 = off.
+- `train/pretrain.py`: `--xdc-codec-link-extrap`.
+- `launch.sh`: knob, tag `-ex<kappa>`, refusals, snapshot check.
+- `tests/test_xdc_codec.py`: section 21.
+- The lead's `scripts/launch_l3.sh`: E1-E5, F1-F5 (V6-V8 and all other ids kept).
+- `scripts/screen_line.py`: κ in the link cell.
+- `patches/optional/README.md`: row.
+
+| what | job | nodes × limit | worst case node-h | status |
+|---|---|---|---|---|
+| code snapshot `/capstor/scratch/cscs/yqin/mbcscs/code-l12/mb-c0e164ed2a_mlm-a0f793dfa4_p-b025a4ba8f50` (xdc_codec.py sha256 a1a3c5f7… = the scratch tree's; xdc_adam.py = L11's 1d7d544b…) | – | – | – | built |
+| unit test `SNAP=/capstor/…/code-l12/mb-c0e164ed2a_mlm-a0f793dfa4_p-b025a4ba8f50 TESTS="tests/test_xdc_adam.py tests/test_xdc_codec.py" NPROC=2 PARALLEL=1 sbatch --account=d135 --job-name=mbcscs-xdcl12-unit --partition=debug --nodes=1 --time=00:05:00 --no-requeue tests/run_xdc_adam_tests.sbatch` (retry loop; 38 QOS refusals 14:42-15:20, submitted 15:20:52) | 5720932 | 1 × 0:05 | 0.083 (0.083) | **ALL PASSED** (COMPLETED 4:54, first submission), 4311 checks, 0 failures; `test_xdc_codec.py` 221 s of tests on a slow node (done 4:46 into the job). Section 21: lag:1/2/3 × κ 1, 2 views bitwise from the recorded bulk pieces, sums and telescoped totals to bf16 rounding, sender unchanged; ownhead:1+tail:25:2 κ 1 views vs float64 H, T (rel ≤ 6.1e-7); ownhead2:1+tail:25:2 κ 1 Muon input (rel ≤ 6.6e-7), exchange = per:1's; lag:2 κ 0, ownhead / ownhead2 +tail without the knob = the L10 module bitwise. Logs `logs/mbcscs-xdcl12-unit-5720932.log`, `logs/unit-5720932-{0,1}.log` |
+| source snapshot `src-7aa328e1834f` (code `p-b025a4ba8f50`; contains L10, L11, L12): `SUBMIT=0 SRC_SNAPSHOT=src-7aa328e1834f analysis/2026-12-25-adaptive-link-codec/scripts/launch_l3.sh` E1-E5, F1-F5 `-screen` (debug, 2 nodes, 0:26, exit 600, `checkpoint.save=null` last, resubmits 0, key count 0; tags `-lk5alag1-ex1` … `-lk5alag3-ex3`), E2 `-fast8` (8 nodes, 0:28); refusals checked; W1-screen, Y1-screen identical to their stored scripts but the timestamp | – | – | – | checked, not submitted |
+
+Submitted under this brief: one unit-test job, 0.083 of 0.25 node-h worst case.
+
+**Warning for the next brief:** `test_xdc_codec.py` alone now takes up to 4:46 of a 5-minute job on a slow node, even
+with `PARALLEL=1`. A further section needs a split of that file or trimmed older sections.
+
+Addendum to §44 (lead, 2026-12-26 16:00): pack X 5720811 and V7-fast8 5720814 COMPLETED (THEORY_link.md §14.1, §13.2).
+Brief L12 built (worker's WORKLOG section; unit test 5720932 ALL PASSED, snapshot `src-7aa328e1834f`). To run the
+extrapolation tests first, the lead stopped his own not-yet-submitted Y packer and cancelled his own pending V8-fast8
+5720970, submitted pack E1–E5 = 5720976 (10 × 0:28), then restarted the Y packer, started the F packer and re-queued
+V8-fast8 through `submit_retry.sh`. In the debug queue: pack Z 5720975, pack E 5720976; retrying: Y, F, V8-fast8.
+
+Addendum to §44 (lead, 2026-12-26 17:06): pack Z 5720975 COMPLETED (Adam-part timing; THEORY_link.md §15). Lead's ids
+H1–H8 in `launch_l3.sh`. Submitted through `pack_screens.sh`: pack H4 H5 H6 H7 H8 (heavy ball for the bulk with a late
+bulk: the test of THEORY_link.md §14, predictions in §14.2; snapshot `src-7aa328e1834f`, 4.67 node-h); through
+`submit_retry.sh`: `H1-fast8`, `H2-fast8`, `H3-fast8` (whole system over 444 steps, 3.73 node-h each). Cancelled from
+the normal queue as superseded (this campaign's, none started): M1 5713729, J4 5713468, P2 5711500. Five full runs of
+this campaign remain pending in normal (Adam-only Q4 5712400, S+EF 5712401; C2 5713394, C3 5713191, C4 5713395; 25
+node-h worst case). In debug: pack E 5720976 running; retrying for a slot: packs F, Y, H and V8-/H1-/H2-/H3-fast8.
+Sub-agent (login node, no jobs): `scripts/link_sim3.py` with the measured rules.
+
+**§50, addendum 15:50 (paper programme).** (1) **f = 29–37 in the band-noise runs is explained**, it was my expectation
+that was wrong: the momentum (0.95) carries each step's independent noise for about 20 steps, so the update errors are
+correlated; for an error decaying by 0.95 per step the ratio is 14.6 / 25.0 / 31.4 / 35.2 / 37.5 at T = 20 / 50 / 100 /
+200 / 499, measured 5.9–8.6 / 14.1–16.9 / 21.9–24.7 / 26.7–30.0 / 28.9–36.8 (same rise, 0.4–0.98 of it). A consistency
+check, not a derivation. Brief B README updated. (2) `inloop_summary.py` runs on the uniform horizon run 5707222
+(`analysis/2026-12-24-horizon-seeds/data/inloop/hE/`): f 6.2 at 1,500 and 7.0 at 2,000 from the restart. (3) **Chained
+jobs have no queue age**: the six seed codec runs (5708351–5708353, 5708355–5708357) and the decay probe (5710664,
+5710665) show an age term of 0 in `sprio` after two days (priority 112,650 = fair share + partition), because a job with
+an unmet `afterok` is not eligible. The runs released this morning had about 44 h of age. So these eight would start
+about two days after their controls end, not with them. Clearing the dependency would start the clock now; the runs fail
+within minutes if the checkpoint is missing (`checkpoint.exit_on_missing_checkpoint=true` with `ckpt_step`:
+`FileNotFoundError` in `_resolve_checkpoint_iteration`). Not done yet: the session's permission check refused the
+`scontrol update … Dependency=""` call; it needs the user's go-ahead. (4) Two workers on this account are writing the
+analysis scripts for the queued runs (AdamW per-bin table, tested on the smoke traces; seed-control and decay-probe
+tables, tested on the smokes).
+
+## 56. Brief L13: separate lateness for the head and for the rest (2026-12-26)
+
+Worker of briefs L1-L12 (Opus account). Brief `analysis/2026-12-25-adaptive-link-codec/BRIEF_L13_head_and_bulk_delays.md`.
+Full record: section "Brief L13" of `analysis/2026-12-25-adaptive-link-codec/L1_link_emulator.md`.
+
+**Code (working tree, not committed).**
+- `0001-xdc-codec.patch` (module 3258 → 3369 lines; 0002 = L11's, 0003 unchanged):
+  - link pattern `headlag:<dh>+lag:<db>`: each instance puts H_(n−dh) + κh (H_(n−dh) − H_(n−dh−2)) + B_(n−db) + κ (B_(n−db) −
+    B_(n−db−1)) of its own message pieces (one weight set; pieces not yet arrived: nothing; missing older piece: κ as 0);
+  - fp32 head ring dh (+2) and bulk ring db (+1);
+  - dh = db without extrapolation = alllag:d's path (bitwise);
+  - `configure(..., hextrap=kappa_h)` / `XDC_CODEC_LINK_HEXTRAP`, also for `headlag:<d>`; `extrap` (L12) on the new
+    pattern's bulk;
+  - refused with gap head and catch-up.
+- `train/pretrain.py`: `--xdc-codec-link-hextrap`.
+- `launch.sh`: pattern, knob (tag `-hx<kappa_h>`), refusals, snapshot check.
+- `tests/test_xdc_codec.py`: section 22, and `XDC_TEST_PART=1/2|2/2` (part 2 = the sections in `PART2`, part 1 = the
+  others; output directory `-p1` / `-p2`).
+- `tests/run_xdc_adam_tests.sbatch`: with `PARALLEL=1`, entry i on GPU pair i mod (4 / NPROC), one after the other per
+  pair; entries `<file>:<k>/<m>`. Two plain entries behave as before.
+- The lead's `scripts/launch_l3.sh`: L1-L5, P1-P5 (H1-H8, K1-K5 and all other ids kept).
+- `scripts/screen_line.py`: both latenesses, κh.
+- `patches/optional/README.md`: row.
+
+| what | job | nodes × limit | worst case node-h | status |
+|---|---|---|---|---|
+| code snapshot `/capstor/scratch/cscs/yqin/mbcscs/code-l13/mb-c0e164ed2a_mlm-a0f793dfa4_p-a7c74e4388c8` (xdc_codec.py sha256 fa7137db… = the scratch tree's; xdc_adam.py = L11's 1d7d544b…) | – | – | – | built |
+| unit test `SNAP=/capstor/…/code-l13/mb-c0e164ed2a_mlm-a0f793dfa4_p-a7c74e4388c8 TESTS="tests/test_xdc_adam.py tests/test_xdc_codec.py:1/2 tests/test_xdc_codec.py:2/2" NPROC=2 PARALLEL=1 sbatch --account=d135 --job-name=mbcscs-xdcl13-unit --partition=debug --nodes=1 --time=00:05:00 --no-requeue tests/run_xdc_adam_tests.sbatch` (retry loop; 17 QOS refusals 17:15-17:31, submitted 17:32:19) | 5721128 | 1 × 0:05 | 0.083 (0.083) | **ALL PASSED** (COMPLETED 3:11, first submission), 4377 checks, 0 failures; part 1 110 s of tests (GPUs 2-3), Adam 9 s then part 2 72 s (GPUs 0-1); 41 distinct sections, none twice. Section 22: (dh, db) = (2, 1), (2, 2), (4, 1), (3, 1) ± κh 1, (2, 1) κh 1 + κ 1, headlag:2 κh 1: views bitwise the formula from the recorded pieces, sums and telescoped totals to bf16 rounding, sender unchanged, identical on both; headlag:2+lag:2 = alllag:2 bitwise; headlag:2, lag:1, alllag:2 = the L12 module bitwise. Logs `logs/mbcscs-xdcl13-unit-5721128.log`, `logs/unit-5721128-{0,1,2}.log` |
+| source snapshot `src-1ddd71a5e09c` (code `p-a7c74e4388c8`; contains L10-L13): `SUBMIT=0 SRC_SNAPSHOT=src-1ddd71a5e09c analysis/2026-12-25-adaptive-link-codec/scripts/launch_l3.sh` L1-L5, P1-P5 `-screen` (debug, 2 nodes, 0:26, exit 600, `checkpoint.save=null` last, resubmits 0, key count 0; tags `-lk5aheadlag2lag1` … `-lk5aheadlag2lag1-ex1`), L1 and L2 `-fast8` (8 nodes, 0:28); refusals checked; K1-screen and E2-screen identical to their stored scripts but the timestamp | – | – | – | checked, not submitted |
+
+Submitted under this brief: one unit-test job, 0.083 of 0.25 node-h worst case. Unit-test submissions from now on:
+`TESTS="tests/test_xdc_adam.py tests/test_xdc_codec.py:1/2 tests/test_xdc_codec.py:2/2" PARALLEL=1` (3:11 here).
+
+Addendum to §44 (lead, 2026-12-26 17:55): packs E 5720976 and F 5721039 COMPLETED (THEORY_link.md §17, §17.1);
+`scripts/link_sim3.py` and `SIM3_report.md` by a sub-agent (§18). Brief L13 built (worker's section; unit test 5721128
+ALL PASSED, snapshot `src-1ddd71a5e09c`); brief L14 given to the Opus-account worker. Debug queue now fed in a fixed
+order by `scripts/queue_manager.sh` (list `tmp-work/pack/queue3.txt`): running pack K 5721099, pending pack H4–H8
+5721157, then packs L1–L5, `H1-fast8`, P1–P5, Y1–Y5, `H3-fast8`, `H2-fast8`, `M1-fast8`. Dropped from the lead's
+plan: `V8-fast8`, `J4-fast8`. Cancelled from the normal queue (this campaign's, none started): C3 5713191, C4 5713395
+(covered by `H3-fast8`). Remaining in normal: Q4 5712400, S+EF 5712401, C2 5713394 (15 node-h worst case). Tally:
+111.4 node-h used (sacct); worst case with everything listed about 170 of 200.
+
+Addendum to §44 (lead, 2026-12-26 18:20): pack K 5721099 COMPLETED (THEORY_link.md §16.1: the parity prediction is
+wrong; head two steps late +0.163). Packs L1–L5 and P1–P5 (brief L13's combined lateness) withdrawn before submission
+(their premise failed); the queue manager restarted with `queue4.txt`: `H1-fast8`, pack Y1–Y5, `H3-fast8`, `H2-fast8`,
+`M1-fast8`. Pack H4–H8 5721157 running. `REPORT_adaptive_link.md` (sub-agent, state of 17:50) corrected by the lead
+for §16.1.
+
+**§50, addendum 18:35 (paper programme): analysis scripts for the queued runs.** User, 17:3x: "Just reset that rule and
+run opus 5.6 workers", then "Retry with mythos". The 70% usage cap of the local worker is lifted (hook default now 100%;
+agent definition `claude-opus-5-6`). Two Opus workers wrote the scripts and stopped on Opus's 5-hour limit (the API ran
+them as Opus 5.5: this session's model override resolves to it); two agents on this session's model tested them.
+- `analysis/2026-12-24-horizon-seeds/scripts/seed_table.py` (`controls`, `codecs`) and
+  `analysis/2026-12-24-adam-profiles-decay/scripts/decay_table.py`: run on seed 0 and the smokes; usage in the two READMEs.
+  Seed 0: whole lag-1 cosine first negative at step **57**; lag-1 / lag-2 **−0.793 / +0.561** (401–500) and
+  **−0.796 / +0.680** (901–1,000), from 5553596 (full recorder, same command without the monitor: 5566130 has no
+  recorder); front **50%** at 490 (uphill 0.952 / 0.838 in 25–50% / 50–100%) and at 990 (0.907 / 0.771), from 5566130.
+  Decay smoke 5710628: parsed learning rate = the linear formula at 1,001 and 1,015 (deviation 1.8e-16). Lead's own
+  reruns of both commands give the same rows. Not exercised: more than one seed, decay beside const, a restart from the
+  horizon control's step 2,000. The smoke's recorder files hold steps 1,001–1,010 of 15 (read as 10-step chunks; the
+  recorder code was not checked).
+- `analysis/2026-12-24-adam-profiles-decay/scripts/adam_profiles.py` (+ `adam_profiles.sbatch`; D1 per-bin table):
+  self-test 20 checks passed on the login node (CPU torch in a temporary venv
+  `/iopsstor/scratch/cscs/yqin/mbcscs/tmp-work/d1-selftest-venv`, 838 MB, deletable); one real matrix of the smoke
+  traces (`in_proj` of layer 0, steps 3–4): replay passes (m 1.8e-3, v 3.0e-3), energy shares sum to 1, no nan.
+  **The relative gain is not linear at noise level on that matrix at steps 3–4** (|δu₁ − 2δu_½| / |δu₁| = 0.32–0.39);
+  unknown at steps 450+. **The 101-matrix test job has not run**: `sbatch` to debug was refused 14 times in 30 min
+  (`QOSMaxSubmitJobPerUserLimit`; the adaptive-link campaign holds both submission slots). A retry loop of the lead
+  (every 45 s, up to 3 h) is submitting it: debug, 1 node × 0:20, ≤ 0.33 node-h. GPU time and memory per step, and so
+  the limit for the full analysis, are unmeasured until then (guess: 1 node, normal, 1:30 for both windows).
+
+## 57. Brief L14: extrapolate a late part with the slope of its own momentum (2026-12-26)
+
+Worker of briefs L1-L13 (Opus account). Brief `analysis/2026-12-25-adaptive-link-codec/BRIEF_L14_momentum_slope.md`. Full
+record: section "Brief L14" of `analysis/2026-12-25-adaptive-link-codec/L1_link_emulator.md`.
+
+**Code (working tree, not committed).**
+- `0001-xdc-codec.patch` (module 3369 → 3453 lines; 0002 = L11's, 0003 unchanged):
+  - `configure(..., mextrap=kappa_m)` / `XDC_CODEC_LINK_MEXTRAP`: the late piece P of lag's bulk, the `+tail` tail and the
+    headlag+lag bulk is applied as P + κ_m (S_n − S_(n−1)), S_n = lerp(S_(n−1), P_n, 1 − μ);
+  - S (fp32 per matrix) is built from the raw pieces only and started at the codec's first coded step at the matching
+    piece of the momentum: the bulk of Muon's momentum, half its tail (`ownhead`), or the shared proxy's tail
+    (`ownhead2`);
+  - `configure(..., extrap_gap=2)` / `XDC_CODEC_LINK_EXTRAP=<kappa>:2`: the raw difference over two steps (rings d + 2);
+  - refused: mextrap with extrap, gap head or catch-up.
+- `train/pretrain.py`: `--xdc-codec-link-mextrap`, `--xdc-codec-link-extrap-gap`.
+- `launch.sh`: knobs, tags `-mx<kappa_m>` and `-ex<kappa>g2`, refusals, snapshot check.
+- `tests/test_xdc_codec.py`: section 23 (part 2); `run_link` records S.
+- The lead's `scripts/launch_l3.sh`: T1-T5, R6-R10.
+- `scripts/screen_line.py`: kind and factor of the extrapolation.
+- `patches/optional/README.md`: row.
+
+| what | job | nodes × limit | worst case node-h | status |
+|---|---|---|---|---|
+| code snapshot `/capstor/scratch/cscs/yqin/mbcscs/code-l14/mb-c0e164ed2a_mlm-a0f793dfa4_p-3cf1f31759dd` (xdc_codec.py sha256 caa4c7f9… = the scratch tree's; xdc_adam.py = L11's 1d7d544b…) | – | – | – | built |
+| unit test `SNAP=/capstor/…/code-l14/mb-c0e164ed2a_mlm-a0f793dfa4_p-3cf1f31759dd TESTS="tests/test_xdc_adam.py tests/test_xdc_codec.py:1/2 tests/test_xdc_codec.py:2/2" NPROC=2 PARALLEL=1 sbatch --account=d135 --job-name=mbcscs-xdcl14-unit --partition=debug --nodes=1 --time=00:05:00 --no-requeue tests/run_xdc_adam_tests.sbatch` (retry loop; 13 QOS refusals 17:58-18:10, submitted 18:11:22) | 5721246 | 1 × 0:05 | 0.083 (0.083) | **ALL PASSED** (COMPLETED 3:20, first submission), 4501 checks, 0 failures; 43 distinct sections, none twice. Section 23: lag:2 / lag:4 × κ_m 1, 3 and headlag:2+lag:2 κ_m 1 views and S bitwise against an EMA computed in the test, S's start = the momentum's bulk (rel ≤ 2.2e-7); extrap 0.5:2 on lag:2 and headlag:2+lag:1 bitwise; ownhead / ownhead2 +tail κ_m 1 against float64 (rel ≤ 6.6e-7); without the knobs = the L13 module bitwise. Logs `logs/mbcscs-xdcl14-unit-5721246.log`, `logs/unit-5721246-{0,1,2}.log` |
+| source snapshot `src-65cdb3029d68` (code `p-3cf1f31759dd`; contains L10-L14): `SUBMIT=0 SRC_SNAPSHOT=src-65cdb3029d68 analysis/2026-12-25-adaptive-link-codec/scripts/launch_l3.sh` T1-T5, R6-R10 `-screen` (debug, 2 nodes, 0:26, exit 600, `checkpoint.save=null` last, resubmits 0, key count 0; tags `-lk5alag2-mx1` … `-lk5aownhead1tail25d4-mx3`, R7 `-lk5alag2-ex0.5g2`), T1 `-fast8` (8 nodes, 0:28); refusals checked; E2-screen and L1-screen identical to their stored scripts but the timestamp | – | – | – | checked, not submitted |
+
+Submitted under this brief: one unit-test job, 0.083 of 0.25 node-h worst case.
+
+Addendum to §44 (lead, 2026-12-26 18:50): pack H4–H8 5721157 COMPLETED (THEORY_link.md §14.3: with heavy ball for the
+bulk, one step late costs +0.057; the identity's prediction holds). Brief L14 built (worker's section; unit test
+5721246 ALL PASSED, snapshot `src-65cdb3029d68`). `H1-fast8` = 5721785 submitted. Queue manager restarted with
+`queue5.txt`: pack T1–T5 (momentum-slope extrapolation), pack Y1–Y5, `H3-fast8`, `H2-fast8`, `M1-fast8`. R6–R10 of
+brief L14 not queued yet (R8, R9 rest on the withdrawn head-two-late premise).
+
+**§50, addendum 19:05 (paper programme).** D1 script test job **5721771** (debug, 1 node, 18:58–19:00, 2:29,
+**0.04 node-h**; submitted by the lead's retry loop at its second try): `adam_profiles.py` over all 101 matrices
+(122 parts) of the smoke traces, windows 3–4 and 8–10. Self-test 20 checks passed on cpu and cuda; replay PASS in both
+windows; energy sums within 6.5e-10 of 1; no nan; outputs `analysis/2026-12-24-adam-profiles-decay/data/smoke/`.
+Per process: 27 s to open a window, 6.2 s reading + 1.1 s computing per step, GPU 1.8 GiB, host 11–12 GiB. The full
+analysis of 5709399's two 48-step windows therefore needs about 17 min: **1 node, 1:00** (README, section "D1 analysis
+script"). The gain is not linear at noise level at steps 8–10 either (pooled nonlinearity 0.13–0.20); to be re-read
+at 450 and 1,000. Key count 0 in the stored script and the log.
+
+Addendum to §44 (lead, 2026-12-26 20:15): H1-fast8 5721785 COMPLETED (whole system, one weight set: flat at +0.008
+over 501–950; THEORY_link.md §15.1). Pack T 5721795 COMPLETED (momentum-slope extrapolation: no effect; §17.2). R6–R10
+of brief L14 not run. `REPORT_adaptive_link.md` updated by the lead for packs K, H, T and H1-fast8. In the debug queue:
+pack Y 5721857; then `H3-fast8`, `H2-fast8`, `M1-fast8`. Tally: about 127 node-h used.
+
+## 51. Paper programme: baselines with error feedback and the top-1% drop (2026-12-27)
+
+Five more programme runs started 12-26 23:14–23:53 and are done. Tables and readings:
+`analysis/2026-12-24-band-noise-baselines/README.md`, section "Results of 2026-12-27"
+(`data/run_table_baselines.md`, `data/inloop_b2/inloop_table.md`); the `damp` row is in
+`analysis/2026-12-24-horizon-seeds/README.md`.
+
+| What | Job | Nodes × time | Node-h | Result |
+|---|---|---|---|---|
+| Checks on all five | – | – | – | Loss at 501 = the control's to every printed digit; skipped / nan 0; no traceback, srun exit 0; `mom_mismatch` 0 in every codec CSV row; key count 0 in the logs |
+| Scaled sign `S` + EF, 501 → 1,000 | 5707572 | 2 × 1:18 | 2.62 | **1.002 bits; gap 901–1,000 +0.0073 ± 0.0003**; slope 801–1,000 +0.0010 ± 0.0002 per 100; validation 2.4393 (+0.0082); f 4.5. Prediction "gap > +0.010 and still rising": the level is below +0.010 (and above the +0.005 pass limit), the rise is there |
+| Top-k `K:0.05` + EF | 5707578 | 2 × 1:19 | 2.63 | **0.385 bits; +0.0381 ± 0.0001**; slope +0.0015 ± 0.0002; validation +0.0381. Prediction "> +0.02" holds |
+| Top-k `K:0.15` + EF | 5707581 | 2 × 1:18 | 2.60 | **0.948 bits; +0.0094 ± 0.0001**; slope +0.0017 ± 0.0002; validation +0.0101. Prediction "> +0.02" **fails** |
+| Rank-r `R:0.072` + EF (kept as the failing baseline's curve, plan change 2) | 5707602 | 2 × 0:13 | 0.45 | **Stopped by the watchdog** at 00:05:45: 50-step mean +0.0694 over 501–550 (the first full window); exit at 552 with a checkpoint, gap +0.129 there; 1.417 bits |
+| Top 1% dropped, `damp:0.01:0`, 501 → 1,000 (Brief A3) | 5708349 | 2 × 1:17 | 2.55 | Gap per 100 steps **−0.0267 / −0.0151 / −0.0020 / +0.0072 / +0.0144 ± 0.0006**; lowest step −0.0337 at 513; above the control for good from 778; slope 801–1,000 **+0.0072 ± 0.0002** per 100; validation 2.4480 (+0.0169). **Prediction (below the control, slope ≤ +0.001) fails**: the run without the top 1% is ahead for 270 steps and then loses 0.007 per 100 steps |
+| **Plan change 1 applied to `damp`**: continuation 1,001 → 1,500 from its step-1,000 checkpoint, `MAX_STEPS=3000` (pair: horizon control 5707219), `train.exit_interval=1500`, snapshot `src-8f8a7c7111ae` (`launch_a.sh damp-cont[-smoke]`, new entries) | smoke **5722616** (debug, 1,001–1,015) → **5722617** (`afterok`) | 2 × 0:30; 2 × 2:00 | worst case 0.5 + 4; expected 0.3 + 2.6 | Dry run first; script against 5708349's: only timestamp, names / paths, checkpoint step and load directory, time limit, `train.exit_interval=1500`, train iterations 3,000; the damp run's checkpoint directory comes last among the load overrides; key count 0 in the generated and stored scripts; Requeue 0; nid006554 excluded; both on the watchdog list. With the two band continuations (5718505, 5718506) the three continuations are expected at 7.8 node-h (the plan allows ≤ 10 from the reserve); at their time limits they would be 12. **Smoke 5722616 COMPLETED** (01:18–01:26, 8:16, 0.28 node-h): resumes at 1,001 (consumed samples 512,512), 15 steps, loss 2.36–2.48 (the damp run's 996–1,000: 2.40–2.49), learning rate 2.999993E-04 as at step 1,000, skipped / nan 0, no traceback, exit 0, key count 0. No gap yet (the pair 5707219 has not run). 5722617 pending with the dependency met |
+
+Model check for the baselines (0.0025 · e_O²·f + 0.0039 · e_O,1²): S +0.0102 (measured / model 0.71), K0.05 +0.0119
+(3.2), K0.15 +0.0091 (1.03). No baseline passes +0.005; at about 1 bit both sign and top-k 0.15 are worse than two
+clocks at 0.77 bits (+0.0040) and better than uniform + EF at 1.42 bits (+0.0199).
+
+State 01:20: 22 of the 40 round-1/2 runs are done (+ 5710717 cancelled); 18 pending: horizon control / B / two clocks
+(estimates 05:34–06:11), seed controls (07:26), 9B × 2 and AdamW (09:00), six seed codec runs and the decay probe (still
+behind `afterok`, no queue age), two band continuations, the damp continuation. Programme spend (`sacct`): 55.4 + 0.04
+(D1 script test) + 10.84 = **66.3 of 300 node-h**. All sessions under this user since 12-24 12:00: 208.8 node-h.
+
+## 52. Paper programme: seed controls, continuations to 1,500, horizon runs started (2026-12-27)
+
+The queue is fast since the night: the damp continuation submitted at 01:18 started at 05:10. Tables and readings:
+`analysis/2026-12-24-horizon-seeds/README.md` ("Results of 2026-12-27") and
+`analysis/2026-12-24-band-noise-baselines/README.md` ("Results of 2026-12-27 (2)").
+
+| What | Job | Nodes × time | Node-h | Result |
+|---|---|---|---|---|
+| Seed controls 0 → 1,000 (monitor + gradient norms with lags) | 5708350 (seed 4321), 5708354 (seed 8765) | 2 × 2:27, 2 × 2:25 | 9.73 | Steps 1–1,000, skipped / nan 0, no traceback; validation 2.9145 / 2.4289 and 2.9088 / 2.4273 at 500 / 1,000 (seed 0: 2.9114 / 2.4311); checkpoints 500 and 1,000. `seed_table.py controls` on the three seeds (`data/seed_controls.md`): lag-1 cosine first negative at step **57 / 55 / 58**; lag-1 / lag-2 at 401–500 **−0.793 / +0.561, −0.806 / +0.580, −0.790 / +0.551**; at 901–1,000 −0.796 / +0.680, −0.815 / +0.702, **−0.696 / +0.597** (seed 8765 weaker, not looked into); front 50% at 490 and 990 on all three (uphill 25–50%: 0.952–0.956 at 490, 0.907–0.913 at 990). The multi-seed path of the script ran for the first time, no error |
+| Seed codec runs | 5708351–5708353, 5708355–5708357 | – | – | Eligible since 05:24 (`afterok` met); pending, Slurm's estimate 13:45 |
+| Band-drop continuations 1,001 → 1,500 against the horizon control | 5718505 (`band:0.5`), 5718506 (`band:0.1`) | 2 × 1:17, 2 × 1:16 | 5.13 | Gap 1,401–1,500 **+0.0368 ± 0.0001** / **+0.1948 ± 0.0004**; slope over 1,301–1,500 **+0.0004 ± 0.0001** (was +0.0029) / **+0.0059 ± 0.0003** (was +0.0212) per 100 steps; validation at 1,500 +0.0369 / +0.1985. The half drop levels off; the 90% drop still grows |
+| Top-1% drop continuation | 5722617 (`damp:0.01:0`) | 2 × 1:16 | 2.52 | Gap per 100 steps +0.0199 / +0.0247 / +0.0284 / +0.0315 / **+0.0343 ± 0.0002**; slope **+0.0027 ± 0.0001** (was +0.0072); validation at 1,500 +0.0351. Still growing; at 1,500 at the bottom-half drop's level |
+| Checks on the three continuations | – | – | – | Skipped / nan 0, no traceback, srun exit 0, key count 0; no first-step check exists for a continuation (gaps at 1,001 continue the levels at 1,000) |
+| Horizon runs started | control 5707219 (06:12), B 5707220 (06:13), two clocks 5707221 (06:17) | 2 nodes each | running | First steps: gap at 1,001 against 5707219 **+0.0037 (B), +0.0051 (two clocks), +0.0202 (uniform, 5707222)**; each run's gap at 1,000 of its earlier segment +0.0039 / +0.0048 / +0.0201. Not the same numbers and cannot be (another batch, weights after step 1,000's update); consistent. The control's loss at 1,001 (2.427920) = the decay smoke's. No skipped / nan step so far |
+
+State 07:30: 27 runs done, 3 running, 10 pending (six seed codec runs; 9B × 2 and AdamW, estimate 09:00; decay probe × 2
+behind `afterok:5707219`). Programme spend (`sacct`): 66.3 + 0.28 (damp smoke) + 17.36 = **83.9 of 300 node-h**; the
+three running horizon runs add up to 24 at their limits. All sessions under this user since 12-24 12:00: 245.8 node-h.
+
+Addendum to §44 (lead, 2026-12-27 08:30): all queued jobs of the campaign have finished. Pack Y 5721857, H3-fast8
+5721888, H2-fast8 5721913, M1-fast8 5721953 COMPLETED on the 26th (20:07–21:58); the three normal-queue runs Q4
+5712400, S+EF 5712401, C2 5713394 COMPLETED in the night (1:17 / 1:17 / 1:30, steps 501–1000 with validation).
+Results: THEORY_link.md §19. Nothing of this campaign is queued or running. Tally: 149.2 node-h used of 200 (sacct,
+jobs 5711496–5721953 without the other sessions' jobs).

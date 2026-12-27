@@ -56,6 +56,145 @@ One node, two GPUs, one process per "datacenter":
    CSV's bits summed over the bins = the main CSV's bits, head-only steps mark bins 0-3 sent only, shares finite,
    coder rows with stream >= entropy; (d) bins / coder / lean on: decoded sums, momenta, weights bitwise as without
    them, main CSV identical but the columns lean sets to nan; lean frees the shadow and the bias sums.
+11. Link impairments (brief L1, 2026-12-25, configure(..., link="h:mode:pattern")): (a) parse_link / tags of the brief's
+   runs, refusals (spec and configure); link_step: out:P:L exact, per:k = the clock's send steps, rand:p lost share within
+   3 binomial s.e.; link_packets: pkt:p share within 3 s.e., deterministic, different between datacenters / steps / parts;
+   packet_counts = the mask's per-bin counts, head always delivered without +h; encode_link send / head / pkt without
+   losses = encode_two_clock bitwise, lost: message 0, pkt with losses: message = inv(C_hat S), undelivered = inv(C ~S);
+   (b) in the glue (packets of 512 coefficients): 5:acc:per:2 = clock 2:5:burst bitwise over 6 coded steps (messages,
+   eps, acc, decoded sums, momenta, weights, every CSV column); 5:acc:pkt:0 = B1.4 + EF bitwise (bits + 1 per packet);
+   rand:0.5, out:6:3, pkt:0.3, pkt:0.3+h, out:6:3+h, rand:0.5+h in mode acc: sum of (message - A) = -(eps_T + acc_T);
+   pkt:0.3, out:6:3, rand:0.5, out:6:3+h, pkt:0.3+h in mode drop: = -(eps_T + sum of dropped), CSV drop2 = |dropped|^2,
+   acc 0; every run: decoded sums, momenta, bases identical on both datacenters every step, mismatch flags 0, step kinds
+   identical on both (rand / out), a lost +h step sends exactly 0 (decoded Muon sums 0), CSV bits = an own count from
+   the masks / kinds, CSV send = delivered bulk share, per-bin CSV bits + mask bits = main bits (bins every step).
+12. Late bulk and dark-step hold (brief L2, 2026-12-25): (a) parse_link / link_tag / link_step for lag:d and lag:d+pkt:p,
+   refusals (lag specs, dark='hold' without lost steps); encode_link split = without split bitwise (message, symbols,
+   steps, eps input, undelivered), head piece = inv(C_hat S H), bulk piece = inv(C_hat S ~H) up to the bf16 pieces;
+   (b) 5:acc:per:1 = B1.4 + EF bitwise (messages, eps, sums, momenta, weights, every CSV column incl. bits), so the
+   reference run without the link is the exact control of the lag runs; lag 1 and 2: the bulk applied at n is the bulk
+   piece of n - d bitwise (none before 1 + d), view = head_n + bulk_(n-d) and its bf16 as sent bitwise, residual = A +
+   eps_(n-1) - the message as sent without lag bitwise every step, first coded step = per:1 bitwise (message, eps, bits),
+   CSV bits = all bins, applied views + bulks in flight = sum of messages, sums / momenta / bases identical on both,
+   flags 0; lag 1 + pkt 0.3: the same, sender as pkt + acc, telescoping, bits = own count from the masks;
+   (c) dark 'step' = unset = the L1 module (code snapshot p-3f57c5239cc3, sha256 checked) bitwise for out:6:3+h,
+   pkt:0.3, drop:rand:0.5+h (every L1 CSV column); hold on out:6:3+h with an AdamW parameter: hold_step() true exactly on
+   the lost steps on both datacenters, weights / Muon momenta / Adam param, m, v and step count bitwise unchanged over a
+   held step and changed on the others, CSV held column and held-step lines, the step after the outage sends the
+   accumulated message, telescoping; (d) the real optimizer hooks (LayerWiseDistributedOptimizer, DistributedOptimizer
+   .step_with_ready_grads on objects built without __init__) skip their inner step and return success exactly when
+   hold_step() is true.
+13. Gap steps restricted to the head (brief L3, 2026-12-25): (a) configure refuses gap='head' without steps without
+   bulk (pkt, per:1, +h, no link) and gap values but full / head; gap_now per coded step for per:2, lag:2, out:6:3,
+   lag:1+pkt, never with gap full; (b) gap unset = 'full' = the L2 module (code snapshot p-3eac97ee0b62, sha256 checked)
+   bitwise for per:2, rand:0.5, out:6:3, lag:1 (every L2 CSV column), gap columns 0; (c) gap head on per:2, out:6:3,
+   rand:0.5, lag:2, drop:out:6:3 against the same run with gap full: restricted exactly on the steps without bulk (the
+   same on both datacenters), decoded sums, momenta and Muon's own update O bitwise as with full (every step), weights
+   differ, every other CSV column equal; on a restricted step the update the optimizer adds = P_U O P_V computed from the
+   basis' raw factors (U, Householder Q, signs; not Basis.fwd / inv), no component outside the head subspace, identical
+   on both datacenters; on a step with bulk the update is O bitwise; CSV gapn / gapO2 / gapP2 = an own count; one
+   gap-step line per restricted step.
+14. Slow-link mode per:k+lag:d (brief L4, 2026-12-25): (a) parse_link / link_tag / link_step, refusals, gap_now
+   restricted iff no bulk applied (n <= d or step n - d sent none) for (k, d) = (2, 1), (2, 2), (4, 1), (3, 2);
+   (b) per:2, per:4 + gap head, lag:2 + gap head, lag:1+pkt:0.3 + gap head = the L3 module (code snapshot
+   p-dd72c4b0fde9, sha256 checked) bitwise, every CSV column; (c) per:2+lag:1 (with and without gap head),
+   per:2+lag:2, per:4+lag:1 (gap head), per:3+lag:2: the sender is per:k's (kinds, bulk piece only on send steps,
+   head-only message = head piece), the bulk applied at n is the bulk piece sent at n - d bitwise (none otherwise),
+   view and its bf16 bitwise, head + bulk piece = message, applied views + bulks in flight = sum of messages, sender
+   telescoping, CSV bits / send = per:k's own count, coded steps 1..k bitwise per:k without lag (same state),
+   restricted exactly on the steps without an applied bulk with P_U O P_V there and O bitwise elsewhere, sums /
+   momenta / bases identical on both datacenters, flags 0.
+15. Catch-up on bulk steps (brief L5, 2026-12-25): (a) parse_catchup (numbers > 0 since brief L6, auto, auto:<max>),
+   refusals (<= 0, bad cap, non-numeric, infinite, without a link; gap head no longer needed); catchup_now per coded step for per:2+lag:1 auto, per:4 auto:2,
+   per:4+lag:1 auto, rand:0.5 auto:4, per:2+lag:1 fixed 2: fixed c on bulk steps, auto = steps since the previous bulk
+   step (k for per:k with and without lag, the run rule for rand), capped, 1 on the first bulk step, 0 on gap steps;
+   (b) per:2+lag:1 gap head without the knob = the L4 module (code snapshot p-42ff3364a411, sha256 checked) bitwise,
+   catch-up 1 = no knob bitwise; catch-up 2 on per:2+lag:1, auto on per:2 and per:4+lag:1, auto:2 on per:4, auto:4 on
+   rand:0.5: CSV catchup = the expected factor every step; with the spies: bulk steps apply H + c (O - H) (H from the
+   basis' raw factors), gap steps H, c = 1 steps O bitwise, identical on both datacenters; with catch-up 2 the decoded
+   sums, momenta and O stay bitwise those of the run without it.
+16. Delay tests (brief L6, 2026-12-25): (a) parse_link / link_tag / link_step for alllag:d and headlag:d, refusals (and
+   gap head with headlag), the bulk-step rule (alllag:2 and lag:2 from n = 3, headlag every step) with catch-up 0.5
+   exactly there; (b) alllag 1 / 2: the message applied at n = that of n - d bitwise, nothing before 1 + d (decoded sums
+   exactly 0, momenta 0.95 x the previous), headlag 1 / 2: view = head_(n-d) + bulk_n bitwise (bulk alone before 1 + d);
+   both: views and their bf16 bitwise, per:1's residual formula bitwise, first coded step bitwise per:1, bits all bins,
+   applied views + pieces in flight = sum of messages, identical on both datacenters; (c) catch-up 0.5 on per:1 (no gap
+   head): H + 0.5 (O - H) on every coded step, sums / momenta / O bitwise as per:1 without it, catch-up 1 = no knob
+   bitwise; on lag:2: O bitwise on steps 1-2 (no bulk), H + 0.5 (O - H) from step 3; CSV catchup; (d) lag:1,
+   per:2+lag:1 gap head catch-up 2, per:2 gap head catch-up auto, lag:1+pkt:0.3+h = the L5 module (code snapshot
+   p-23adf5abf58c, sha256 checked) bitwise, every CSV column.
+17. Own gradient now, the other datacenter's part late (brief L7, 2026-12-25): (a) parse_link / link_tag / link_step for
+   own:d and own:inf, refusals (and own with gap head, catch-up, dark hold); (b) own:1, own:2, own:8 (13 steps), own:inf:
+   rank 0 (A) puts a_n - a_(n-d)/2 (a_n before step 1 + d), rank 1 (B) puts b_hat_(n-d)/2 (0), bitwise against copies
+   gathered from both ranks; the decoded sum = a_n + (b_hat_(n-d) - a_(n-d))/2 to the bf16 buffer's rounding; the total
+   over the run = sum (a + b_hat)/2 up to the last d steps (own:inf: sum a, and the decoded sum = a_n exactly); per:1's
+   residual formula bitwise, first coded step bitwise per:1, bits all bins; sums / momenta / bases identical on both
+   datacenters, flags 0; (c) lag:1, alllag:1, per:1 catch-up 0.5 = the L6 module (capstor code snapshot p-09fc15b2feeb,
+   sha256 checked) bitwise, every CSV column.
+18. Two weight sets (brief L8, 2026-12-25): (a) parse_link / link_tag / link_step for own2:d (kind per, k 1: the exchange
+   is per:1's), refusals (malformed specs; own2 with gap head, catch-up, dark hold; avg without own2 or not an integer
+   >= 0); (b) own2:1, own2:2, own2:8 (13 steps) against per:1 with the same gradients (the glue's gradients do not depend
+   on the weights): decoded sums, messages, residuals and every main-CSV column bitwise per:1's, bases identical on both
+   datacenters, the shared proxy momentum = per:1's Muon momentum bitwise; Muon's input on each datacenter = x_n -
+   x_(n-d) + g_hat_(n-d) (x_n for n <= d) bitwise from independent copies (times the clip factor on the clipped step,
+   rel 1e-6 against float64), each datacenter's Muon momentum = lerp(M, its input, 1 - mu) bitwise, the applied total
+   = sum g_hat up to n - d + the last d own gradients, the two totals differ by the last d own gradients; xdc_w rows
+   (w2, wd2, wm2, wdist, wmove) = own count from the recorded weights, wd2 > 0 every coded step, weights and momenta
+   differ between the datacenters; an Adam parameter whose gradient depends on each datacenter's own weights and is
+   averaged stays bitwise equal on both; (c) own2:2 with avg 3: weights bitwise equal on both exactly right after the
+   averaging steps, = the mean of the run without averaging's two weight sets at the first, momenta those of that run
+   (not averaged), avg column, model params = averaged main params; (d) per:1, own:2, per:2+lag:1 gap head catch-up 2
+   = the L7 module (capstor code snapshot p-c611ca2b34cb, sha256 checked) bitwise, every CSV column, no xdc_w CSV.
+19. Own head now (brief L9, 2026-12-26): (a) parse_link / link_tag / link_step for ownhead:d (kind lag as own:d) and
+   ownhead2:d (kind per, own2 = d), refusals (malformed specs; gap head, catch-up, dark hold; avg with ownhead);
+   (b) ownhead:1, ownhead:2 (10 steps): A puts H_n(a_n) + a_hat_(n-d)/2 - H_(n-d)(a_(n-d)) and B b_hat_(n-d)/2, with H
+   computed here from the basis' raw factors in float64 (not Basis.fwd / inv) and the messages gathered from both ranks;
+   decoded sum = H_n(a_n) - H_(n-d)(a_(n-d)) + g_hat_(n-d) to bf16 rounding, total = sum g_hat up to n - d + the last d
+   own heads; per:1's residual formula, first step and bits; sums / momenta / bases identical on both, flags 0;
+   (c) ownhead2:1, ownhead2:2 against per:1: exchange and main CSV bitwise per:1's, proxy = per:1's momentum, Muon's
+   input = the formula against the float64 heads, momenta = lerp of the input, totals and their difference, xdc_w rows,
+   Adam parameter equal on both; ownhead2:1 avg 3 as own2's averaging checks; (d) xdc_h rows (head coefficients = the
+   L-shaped count, |x|^2, |H(x)|^2, |H(a) - H(b)|^2, |H(g_hat)|^2, hdiff) = own count; h = 50 has more head coefficients
+   than h = 5; (e) own:1, own2:1, alllag:1 = the L8 module (capstor code snapshot p-b26b3d14e72d, sha256 checked)
+   bitwise, every CSV column and the xdc_w rows, no xdc_h CSV.
+20. Later tail by rank (brief L10, 2026-12-26): (a) parse_link / link_tag for ownhead[2]:d1+tail:t:d2, the L9 patterns'
+   parse and tags = the L9 module's, refusals (t <= h, d2 <= d1, t not a head size, malformed, +h, other modes; gap head,
+   catch-up, dark hold); (b) (d1, t, d2) = (1, 25, 2), (1, 25, 8), (1, 50, 4) in both modes, H and T computed here from
+   the basis' raw factors in float64: ownhead's two views ([a_hat/2 - T(a_hat)/2 - H(a)]_(n-d1) + [T(a_hat)/2]_(n-d2) + H_n
+   (a_n) on A, the same without H on B), decoded sum = the formula to bf16 rounding, total up to the pieces in flight,
+   per:1's residual formula, first step, bits, identical on both; ownhead2: exchange and main CSV = per:1's, Muon's input
+   = H_n(x_n) + [g_hat - T(g_hat) - H(x)]_(n-d1) + [T(g_hat)]_(n-d2), momenta, totals and their difference, Adam equal;
+   (c) ownhead:1, ownhead2:1 = the L9 module (capstor code snapshot p-febaa92fa550, sha256 checked) bitwise, every CSV
+   column, xdc_w and xdc_h rows.
+21. Extrapolated late piece (brief L12, 2026-12-26): (a) configure refuses extrap without lag:d / +tail, for negative /
+   non-finite / non-numbers, with gap head or catch-up; extrap 0 = off; (b) lag:1, lag:2, lag:3 with kappa 1 and 2: view =
+   head_n + B_(n-d) + kappa (B_(n-d) - B_(n-d-1)) (B_(n-d) alone at n = d + 1, head alone before) bitwise from the recorded
+   bulk pieces, as sent its bf16 / 2, decoded sum to bf16 rounding, total = today's total + kappa (B_last - B_first),
+   per:1's residual formula, identical on both; (c) ownhead:1+tail:25:2 kappa 1: both views with the late tail
+   extrapolated, against H and T from the basis' raw factors in float64, decoded sum and telescoped total;
+   ownhead2:1+tail:25:2 kappa 1: exchange = per:1's, Muon's input with the extrapolated tail; (d) lag:2 extrap 0,
+   ownhead:1+tail:25:2, ownhead2:1+tail:25:2 extrap 0 = the L10 module (capstor code snapshot p-d3d51f0ec7df, sha256
+   checked) bitwise, every CSV column, xdc_w / xdc_h rows.
+22. Head and bulk late by different amounts (brief L13, 2026-12-26): (a) parse_link / link_tag / link_step for
+   headlag:dh+lag:db, the other patterns parse as in L12, refusals (malformed; gap head; catch-up; hextrap without headlag,
+   negative, nan, with catch-up; extrap on headlag:d), the split path vs alllag's path; (b) (dh, db) = (2, 1), (2, 2), (4,
+   1), (3, 1) without and with kappa_h 1, (2, 1) with kappa_h 1 and kappa 1, headlag:2 with kappa_h 1: view = H_(n-dh) +
+   kappa_h (H_(n-dh) - H_(n-dh-2)) + B_(n-db) + kappa (B_(n-db) - B_(n-db-1)) bitwise from the recorded head / bulk pieces
+   (headlag:2+lag:2 without extrapolation: the message of n - 2, and = alllag:2 bitwise), as sent its bf16 / 2, decoded
+   sum and telescoped total to bf16 rounding, per:1's residual formula, identical on both; (c) headlag:2, lag:1, alllag:2
+   = the L12 module (capstor code snapshot p-b025a4ba8f50, sha256 checked) bitwise.
+23. Momentum-slope extrapolation and the raw difference over two steps (brief L14, 2026-12-26): (a) configure refusals
+   (mextrap without lag / headlag+lag / +tail, with extrap, non-numbers, gap head, catch-up; extrap_gap without extrap or
+   other than 1, 2); (b) lag:2 and lag:4 with kappa_m 1 and 3, headlag:2+lag:2 with kappa_m 1: view = head + B_(n-d) +
+   kappa_m (S_n - S_(n-1)) bitwise from the recorded pieces and an EMA computed here, S's start = the bulk of Muon's
+   momentum after the warm-up step in the basis of step 1 (float64 from the basis factors), S bitwise the independent
+   EMA; lag:2 and headlag:2+lag:1 with extrap 0.5:2: the raw difference over two steps bitwise; ownhead:1+tail:25:2 and
+   ownhead2:1+tail:25:2 with kappa_m 1 against H, T and the EMA in float64; (c) lag:2, lag:2 extrap 1, headlag:2+lag:1
+   extrap 1, ownhead:1+tail:25:2 extrap 1 = the L13 module (capstor code snapshot p-a7c74e4388c8, sha256 checked) bitwise.
+
+XDC_TEST_PART=1/2 or 2/2 (tests/run_xdc_adam_tests.sbatch with PARALLEL=1 and TESTS entries tests/test_xdc_codec.py:1/2,
+...:2/2, 2026-12-26, brief L13): only the sections of that part run (part 2 = PART2 below, part 1 = the others), with
+the output directory suffixed -p1 / -p2; unset = all sections, as before.
 
 Prints "CHECK PASS/FAIL ..." lines and "ALL PASSED" (exit 0) or "FAILED: ..." (exit 1).
 """
@@ -77,7 +216,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BENCH = os.path.join(ROOT, "analysis/2026-12-09-xdc-gradient-codec/scripts/xdc_codec_bench.py")
 TRACE = "/capstor/scratch/cscs/yqin/mbcscs/traces/train-q35-0.8b-gbs512to2560-sl4096-muon-zero1-gradstat-gdp2-max2000"
 STATS = "/capstor/scratch/cscs/yqin/mbcscs/runs/train-q35-0.8b-gbs512to2560-sl4096-muon-zero1-gradstat-gdp2-max2000/logs/gradstat"
-OUT = os.path.join(ROOT, "logs", f"xdc-codec-unit-{os.environ.get('SLURM_JOB_ID', 'local')}")
+PART = os.environ.get("XDC_TEST_PART", "")  # brief L13: "1/2" or "2/2" = a subset of the sections (see main); "" = all
+OUT = os.path.join(ROOT, "logs", f"xdc-codec-unit-{os.environ.get('SLURM_JOB_ID', 'local')}" + (f"-p{PART[0]}" if PART else ""))
+# the sections of part 2 (the long glue sections of briefs L3, L4, L6, the bench and the newest), about 40% of the time
+PART2 = {"gap-pure", "gap-glue", "perlag-pure", "perlag-glue", "delay-pure", "delay-glue", "bench", "headdelay-pure",
+         "headdelay-glue", "mextrap-pure", "mextrap-glue"}
 # the module before the two clocks (patch sha256 39a76457...; snapshot of 5598743 / 5604116)
 OLD_MODULE = os.environ.get("XDC_OLD_MODULE", "/iopsstor/scratch/cscs/yqin/mbcscs/code/mb-c0e164ed2a_mlm-a0f793dfa4_p-f5a3e8fb582d/"
                             "3rdparty/Megatron-LM/megatron/core/optimizer/xdc_codec.py")
@@ -660,7 +803,8 @@ def test_brief_b_off():
     check("two-clock module loaded (new options off comparison)", prev is not None, f"{PREV_MODULE}: {info}")
     if prev is None:
         return
-    check("LOG_FIELDS unchanged", tuple(X.LOG_FIELDS) == tuple(prev.LOG_FIELDS))
+    check("LOG_FIELDS = the two-clock module's + drop2, held, gapn, gapO2, gapP2, catchup (2026-12-25)",
+          tuple(X.LOG_FIELDS) == tuple(prev.LOG_FIELDS) + ("drop2", "held", "gapn", "gapO2", "gapP2", "catchup"))
     for s, a, ef, clock, steps in (("B", 1.4, True, None, 8), ("B", 0.35, False, None, 8), ("E", 0.71, False, None, 8),
                                    ("B", 1.4, True, "2:1:hold", 11), ("B", 1.4, True, "2:5:burst", 11),
                                    ("B", 1.4, True, "4:5:hold", 11)):
@@ -1178,6 +1322,2827 @@ def test_timing():
     torch.backends.cuda.matmul.allow_tf32 = False
 
 
+# ------------------------------------------------------------------------------------------------
+# 11. Link impairments (brief L1, 2026-12-25)
+# ------------------------------------------------------------------------------------------------
+
+LINK_PK = 512  # packet size in the glue tests (the parts here hold 1,024 to 24,576 coefficients; the run's is 32,768)
+LINK_KIND_ID = {"send": 0, "head": 1, "lost": 2, "pkt": 3}
+BRIEF_LINKS = {  # the brief's runs and smokes -> launch.sh's run-name tag (without "-lk")
+    "5:acc:per:2": "5aper2", "5:acc:pkt:0.1": "5apkt0.1", "5:acc:pkt:0.3": "5apkt0.3", "5:drop:pkt:0.3": "5dpkt0.3",
+    "5:acc:pkt:0.1+h": "5apkt0.1h", "5:acc:rand:0.5": "5arand0.5", "5:acc:out:50:5": "5aout50x5",
+    "5:drop:out:50:5": "5dout50x5", "5:acc:out:50:5+h": "5aout50x5h", "5:acc:out:100:20": "5aout100x20",
+    "5:acc:out:6:3+h": "5aout6x3h",
+}
+
+
+def test_link_pure():
+    # parse_link, run-name tags, refusals
+    ok = all(X.link_tag(X.parse_link(s)) == t for s, t in BRIEF_LINKS.items())
+    lk = X.parse_link("10:drop:out:50:5+h")
+    ok &= (lk["h"], lk["hb"], lk["mode"], lk["kind"], lk["P"], lk["L"], lk["head"]) == (10, 4, "drop", "out", 50, 5, True)
+    ok &= X.parse_link(None) is None and X.parse_link("") is None
+    check("parse_link: the brief's ten runs and two smokes parse, tags = launch.sh's", ok)
+    bad = []
+    for s in ("5:acc:per:2+h", "3:acc:per:2", "5:keep:per:2", "5:acc:pkt:1", "5:acc:pkt:-0.1", "5:acc:out:5:5", "5:acc:out:0:0",
+              "5:acc:per:0", "5:acc:rand", "5:acc:foo:1", "5:acc:out:6", "5:acc:rand:0.5:1", "5:acc:pkt:x"):
+        try:
+            X.parse_link(s)
+            bad.append(s)
+        except ValueError:
+            pass
+    check("parse_link refuses malformed specs", not bad, f"accepted {bad}")
+    bad = []
+    for kw, what in ((dict(scheme="B", ef=True, clock="2:5:burst"), "with a clock"), (dict(scheme="B", ef=False), "without EF"),
+                     (dict(scheme="E", ef=True), "scheme E"), (dict(scheme="B", ef=True, lean=True), "lean"),
+                     (dict(scheme="B", ef=True, rc_every=2), "rc_every")):
+        s = kw.pop("scheme")
+        try:
+            X.configure(s, 1.4, None, link="5:acc:pkt:0.1", **kw)
+            bad.append(what)
+        except ValueError:
+            pass
+    X._codec = X._cfg = None
+    check("configure refuses the link with a clock, without EF, with E, lean, rc_every", not bad, f"accepted {bad}")
+    # step patterns
+    seq = [X.link_step(X.parse_link("5:acc:out:6:3"), n) for n in range(1, 25)]
+    ok = seq == (["send"] * 3 + ["head"] * 3) * 4
+    seq = [X.link_step(X.parse_link("5:acc:out:6:3+h"), n) for n in range(1, 13)]
+    ok &= seq == (["send"] * 3 + ["lost"] * 3) * 2
+    lk = X.parse_link("5:acc:out:50:5")
+    ok &= [n for n in range(1, 201) if X.link_step(lk, n) != "send"] == [n for n in range(1, 201) if (n - 1) % 50 >= 45]
+    ok &= [X.link_step(X.parse_link("5:acc:per:2"), n) for n in range(1, 7)] == ["head", "send"] * 3
+    ok &= [X.link_step(X.parse_link("5:drop:per:3"), n) for n in range(1, 7)] == ["head", "head", "send"] * 2
+    check("link_step: out:P:L exact (6:3, 6:3+h, 50:5), per:k sends when n % k == 0 (= the clock)", ok)
+    p, N = 0.3, 20000
+    lost = sum(X.link_step(X.parse_link("5:acc:rand:0.3"), n) == "head" for n in range(1, N + 1))
+    se = math.sqrt(p * (1 - p) / N)
+    check("link_step rand:0.3: lost share within 3 binomial s.e.", abs(lost / N - p) < 3 * se, f"{lost / N:.4f} (s.e. {se:.4f})")
+    kinds = {X.link_step(X.parse_link("5:acc:rand:0.5+h"), n) for n in range(1, 200)}
+    check("link_step rand:0.5+h: kinds send and lost only", kinds == {"send", "lost"}, str(kinds))
+    lk = X.parse_link("5:acc:pkt:0.3")
+    a0, a1 = X.link_packets(lk, 7, "w", 0, 0, N), X.link_packets(lk, 7, "w", 0, 1, N)
+    sh = 1 - float(a0.double().mean())
+    check("link_packets pkt:0.3: lost share within 3 binomial s.e.", abs(sh - p) < 3 * se, f"{sh:.4f} (s.e. {se:.4f})")
+    ok = (torch.equal(a0, X.link_packets(lk, 7, "w", 0, 0, N)) and not torch.equal(a0, a1)
+          and not torch.equal(a0, X.link_packets(lk, 8, "w", 0, 0, N)) and not torch.equal(a0, X.link_packets(lk, 7, "w", 1, 0, N)))
+    check("link_packets: deterministic; differ between datacenters, steps and parts", ok)
+    # packets of a part: counts per (packet, bin), mask (head kept unless +h)
+    m, n, P = 200, 448, 1000
+    pt = X._Part(0, (m, n), "t", "B", DEV)
+    bm = pt.bmap()
+    cnt = X.packet_counts(bm, P)
+    npk = -(-m * n // P)
+    sizes = [min(P, m * n - i * P) for i in range(npk)]
+    ok = cnt.shape == (npk, X.NB) and cnt.sum(0).tolist() == [float(v) for v in pt.nvals] and cnt.sum(1).tolist() == [float(s) for s in sizes]
+    okp = X.link_packets(lk, 3, "t", 0, 0, npk)
+    H = bm <= 3
+    S = X.packet_mask(okp.to(DEV), P, m, n, H)
+    S0 = X.packet_mask(okp.to(DEV), P, m, n, None)
+    ok &= bool(S[H].all()) and int(S0.sum()) == sum(s for s, o in zip(sizes, okp.tolist()) if o) and torch.equal(S, S0 | H)
+    ok &= [float(v) for v in cnt[okp].sum(0).tolist()] == [float(((bm == b) & S0).sum()) for b in range(X.NB)]
+    check("packet_counts / packet_mask: counts per (packet, bin) = the mask's, head always in S without +h", ok)
+    # encode_link on a spectral part against encode_two_clock
+    N_ = spectral_matrix(m, n, 21)
+    pt.basis.copy_(X.Basis.build(N_))
+    pt.cap.copy_(torch.linspace(0.05, 0.2, X.NB, device=DEV))
+    Xm, acc = spectral_matrix(m, n, 22, decay=2), 0.3 * spectral_matrix(m, n, 23, decay=1)
+    args = (pt.basis, bm, pt.gains, pt.gbar, pt.cap, 1.4)
+    ok = True
+    for kind, send, ac in (("send", True, acc), ("send", True, None), ("head", False, None), ("pkt", True, acc), ("pkt", True, None)):
+        o = X.encode_link(Xm, *args, X.make_gen(DEV, "t", kind), 3, kind, ac, None)
+        r = X.encode_two_clock(Xm, *args, X.make_gen(DEV, "t", kind), 3, send, ac)
+        ok &= torch.equal(o["msg"], r["msg"]) and torch.equal(o["q"], r["q"]) and torch.equal(o["st"], r["st"]) and torch.equal(o["inp"], r["inp"])
+        ok &= (o["und"] is None) == send and (send or torch.equal(o["und"], r["bulk"]))
+    check("encode_link send / head / pkt without losses = encode_two_clock bitwise", ok)
+    o = X.encode_link(Xm, *args, X.make_gen(DEV, "t", "lost"), 3, "lost", acc)
+    ok = int(torch.count_nonzero(o["msg"])) == 0 and torch.equal(o["und"], Xm) and int(torch.count_nonzero(o["inp"])) == 0
+    check("encode_link lost: message exactly 0, everything undelivered, eps input 0", ok)
+    for head in (False, True):
+        Sm = S if not head else S0
+        o = X.encode_link(Xm, *args, X.make_gen(DEV, "t", "p"), 3, "pkt", acc, Sm)
+        Y = Xm + acc
+        Cu, Cm, Cy = pt.basis.fwd(o["und"]), pt.basis.fwd(o["pre"]), pt.basis.fwd(Y)
+        hbm = torch.arange(X.NB, device=DEV) <= 3
+        stY = torch.where(hbm, X.b_steps(1.4, X.s64(Xm).div(Xm.numel()).sqrt().float(), pt.gains, pt.gbar, pt.cap),
+                          X.b_steps(1.4, X.s64(Y).div(Y.numel()).sqrt().float(), pt.gains, pt.gbar, pt.cap))
+        Ch, q = X.quantize(Cy, stY[bm], X.make_gen(DEV, "t", "p"))
+        e1 = float(Cu[Sm].double().norm() / Cy.double().norm())  # undelivered has no coefficient on S
+        e2 = rel(Cu[~Sm], Cy[~Sm])  # = C on the lost coefficients
+        e3 = float(Cm[~Sm].double().norm() / Cy.double().norm())  # the message has none on ~S
+        e4 = rel(Cm[Sm], Ch[Sm])  # = C_hat on S
+        e5 = rel(o["inp"] + o["und"], Y)
+        ok = max(e1, e3) < 1e-5 and max(e2, e4, e5) < 1e-5 and float((o["q"] != q).double().mean()) < 1e-3
+        check(f"encode_link pkt{'+h' if head else ''} with losses: message = inv(C_hat S), undelivered = inv(C ~S), inp + und = Y",
+              ok, f"{e1:.1e} {e2:.1e} {e3:.1e} {e4:.1e} {e5:.1e}")
+
+
+def run_link(tag, steps, link=None, clock=None, packet=LINK_PK, extra=None, mod=None, adam=False, spy=False, adam_avg=False,
+             applied=False):
+    """B1.4 + EF in the glue with link impairments (or a clock, or neither). Per coded step and matrix (float64 copies):
+    message as sent (own view before the all-reduce, units of A), A, eps and acc after the exchange, what was dropped;
+    fp32 copies for bitwise checks (A32, eps32, the full message msg32, the view in fp32 view32 and as sent view16, lag's
+    head / bulk pieces and the late bulk applied); the step kind; decoded sums, momenta, weights per step (same_run
+    record); bits and delivered bulk per (step, kind) counted here from the masks; the CSV rows. mod: the codec module
+    (default: the snapshot's); adam: one more parameter trained by AdamW (same gradient on both datacenters), stepped like
+    Muon only when the codec does not hold the step (brief L2: hold_step() is what the optimizer hooks ask). spy (brief
+    L3): per step and matrix Muon's update O before the codec's orthogonalize wrapper and the update U it returns (what
+    the optimizer adds to the weights), the encode basis' factors per part at the time of the step, the gap decision.
+    Brief L8: adam_avg (with adam): the Adam parameter's gradient depends on this rank's own Muon weights and is averaged
+    over both ranks by an all-reduce before the step (R["adam_gdiff"]: it differed between the ranks on some step);
+    applied: Muon's input per step and matrix (main.grad after before_step); R["wrows"]: the rows of xdc_w_r<rank>.csv;
+    R["models"], R["mains"]: the glue's model and main params after the run."""
+    M = X if mod is None else mod
+    out = os.path.join(OUT, tag)
+    kw = dict(extra or {})
+    if link is not None:
+        kw["link"] = link
+    if clock is not None:
+        kw["clock"] = clock
+    old_pk = M.LINK_PACKET
+    M.LINK_PACKET = packet
+    try:
+        M.configure("B", 1.4, out, diag_every=2, gain_every=3, ef=True, **kw)
+    finally:
+        M.LINK_PACKET = old_pk
+    cdc = M._codec
+    cdc.debug = {}
+    lk = cdc.link
+    hold_step = getattr(M, "hold_step", lambda: False)
+    names, models, mains, muon, opt, group, grad_data = fake_model()
+    sp, sp_t = None, [0]
+    if spy:  # inner spy: Muon's own update O (the codec wraps it at registration)
+        sp = dict(O=defaultdict(dict), U=defaultdict(dict), B=defaultdict(dict), G={})
+        byid = {id(m): n for n, m in zip(names, mains)}
+        inner = muon.orthogonalize
+
+        def ospy(p, g, **kw):
+            o = inner(p, g, **kw)
+            sp["O"][sp_t[0]][byid[id(p)]] = o.detach().clone()
+            return o
+
+        muon.orthogonalize = ospy
+    wa = aopt = None
+    if adam:
+        ga = torch.Generator(device=DEV)
+        ga.manual_seed(11)
+        wa = torch.nn.Parameter(0.02 * torch.randn(64, 48, generator=ga, device=DEV))
+        aopt = torch.optim.AdamW([wa], lr=1e-3, weight_decay=0.1)
+    R = dict(rec=[], info=[], ok_sum=True, ok_mom=True, ok_basis=True, ok_kinds=True, zero_lost=True, n_lost=0, held=[],
+             adam=[], exp_bits=defaultdict(float), dlv=defaultdict(float), blk=defaultdict(float), npk=defaultdict(float),
+             cdc=cdc, applied=[], adam_gdiff=False)
+    for t in range(steps):
+        sp_t[0] = t
+        M.set_step(100 + t)
+        for name, mp in zip(names, models):
+            mp.main_grad.copy_((gradient(name, t, mp.shape) / 2).to(torch.bfloat16))
+        M.on_grad_sync(group, dist.ReduceOp.SUM)
+        info = {}
+        if t >= 1:
+            for e in cdc.entries:
+                d = cdc.debug.get(e.name, {})
+                info[e.name] = dict(msg=e.slice(e.rec.view).double() * 2, A=e.slice(e.rec.own).double() * 2,
+                                    eps=e.resid.double().clone(), acc=e.acc.double().clone() if e.acc is not None else None,
+                                    drop=d["drop"].double() if d.get("drop") is not None else None, kind=d.get("kind"),
+                                    A32=e.slice(e.rec.own).float() * 2, eps32=e.resid.to(DEV).clone(),
+                                    msg32=d["msg"].clone() if "msg" in d else None,
+                                    view32=d["view"].clone() if d.get("view") is not None else None,
+                                    view16=e.slice(e.rec.view).clone(), head=d.get("head"), bulk=d.get("bulk"),
+                                    late=d.get("late"),
+                                    psum32=(e.slice(e.rec.psum).float().clone() if getattr(e.rec, "psum", None) is not None
+                                            else None),  # brief L9: the pure messages' mean
+                                    ms=d.get("ms"))  # brief L14: (S before, S after) of the momentum-slope extrapolation
+            if lk is not None:
+                kind = cdc._link_now()
+                R["ok_kinds"] &= same_on_both(torch.tensor([LINK_KIND_ID[kind]], device=DEV))
+                if kind == "lost":
+                    R["n_lost"] += 1
+                    R["zero_lost"] &= all(int(torch.count_nonzero(v["msg"])) == 0 for v in info.values())
+        dist.all_reduce(grad_data)
+        if lk is not None and t >= 1 and cdc._link_now() == "lost":
+            R["zero_lost"] &= all(int(torch.count_nonzero(mp.main_grad)) == 0 for mp in models)
+        clip = 0.8 if t == 4 else 1.0
+        for mp, main in zip(models, mains):
+            main.grad = mp.main_grad.float() * clip
+        M.before_step(opt)
+        if applied:  # brief L8: what Muon steps on
+            R["applied"].append({name: main.grad.clone() for name, main in zip(names, mains)})
+        if spy and t == 0:  # outer spy: the update the (wrapped) orthogonalize returns
+            mid = muon.orthogonalize
+
+            def uspy(p, g, **kw):
+                u = mid(p, g, **kw)
+                sp["U"][sp_t[0]][byid[id(p)]] = u.detach().clone()
+                return u
+
+            muon.orthogonalize = uspy
+        held = bool(hold_step())  # what LayerWise / DistributedOptimizer.step_with_ready_grads ask
+        R["held"].append(held)
+        if lk is not None and t >= 1:  # bits and delivered bulk counted here from the masks (pkt) or the kind
+            hb, kind = cdc.hb, cdc._link_now()
+            for e in cdc.entries:
+                for p in e.parts:
+                    bm = p.bmap()
+                    allb = X.entropy_bits(p.q, bm, X.NB) + X.SIDE * X.NB
+                    bulk = bm > hb
+                    if kind == "pkt":
+                        npk = -(-p.m * p.n // packet)
+                        okp = X.link_packets(lk, t, e.name, p.idx, RANK, npk)
+                        S = X.packet_mask(okp.to(DEV), packet, p.m, p.n, None if lk["head"] else bm <= hb)
+                        if bool(S.all()):
+                            b = allb
+                        else:  # delivered share per bin; head bins whole without +h (also an empty one: SIDE as B)
+                            ent = X.entropy_per_bin(p.q, bm)
+                            sh = [1.0 if (not lk["head"] and i <= hb) else float((S & (bm == i)).sum()) / max(p.nvals[i], 1)
+                                  for i in range(X.NB)]
+                            b = sum(sh[i] * (ent[i] + X.SIDE) for i in range(X.NB))
+                        b += npk
+                        R["npk"][(100 + t, p.kind)] += npk
+                        R["dlv"][(100 + t, p.kind)] += float((S & bulk).sum())
+                    elif kind == "send":
+                        b = allb
+                        R["dlv"][(100 + t, p.kind)] += float(bulk.sum())
+                    elif kind == "head":
+                        H = bm <= hb
+                        b = X.entropy_bits(p.q[H], bm[H], X.NB) + X.SIDE * (hb + 1)
+                    else:
+                        b = 0.0
+                    R["blk"][(100 + t, p.kind)] += float(bulk.sum())
+                    R["exp_bits"][(100 + t, p.kind)] += b
+        if not held:
+            muon.step()
+        if spy:  # the encode basis of this step (replaced in after_step) and the gap decision
+            sp["G"][t] = bool(getattr(cdc, "gap_now", lambda: False)())
+            for e in cdc.entries:
+                sp["B"][t][e.name] = [(p.basis.U.clone(), p.basis.hh.clone(), p.basis.tau.clone(), p.basis.d.clone(), p.transpose,
+                                       X.cuts_of(p.m)[cdc.hb + 1]) for p in e.parts]
+        if adam:
+            ga.manual_seed(1000 + t)  # the Adam part's (exact) gradient, the same on both datacenters
+            wa.grad = 0.01 * torch.randn(64, 48, generator=ga, device=DEV)
+            if adam_avg:  # brief L8: computed at this rank's own weights, then exchanged exactly (mean of both)
+                wa.grad.add_(0.01 * mains[0].detach()[:64, :48])
+                R["adam_gdiff"] |= not same_on_both(wa.grad)
+                dist.all_reduce(wa.grad)
+                wa.grad.div_(2)
+            if not held:
+                aopt.step()
+            st = aopt.state.get(wa, {})
+            R["adam"].append((wa.detach().clone(), st["exp_avg"].clone() if "exp_avg" in st else None,
+                              st["exp_avg_sq"].clone() if "exp_avg_sq" in st else None,
+                              float(st["step"]) if "step" in st else 0.0))
+        M.after_step(opt)
+        R["ok_sum"] &= same_on_both(grad_data)
+        R["ok_mom"] &= all(same_on_both(muon.state[p]["momentum_buffer"]) for p in mains if "momentum_buffer" in muon.state[p])
+        if adam and R["adam"][-1][1] is not None:
+            R["ok_mom"] &= same_on_both(R["adam"][-1][0]) and same_on_both(R["adam"][-1][1]) and same_on_both(R["adam"][-1][2])
+        bases = [x for e in cdc.entries for p in e.parts for x in (p.basis.U, p.basis.hh)]
+        R["ok_basis"] &= same_on_both(X.int_checksum(bases, DEV))
+        R["rec"].append((grad_data.clone(), [muon.state[p]["momentum_buffer"].clone() for p in mains],
+                         [p.detach().clone() for p in mains]))
+        R["info"].append(info)
+    M.finish()
+    path = os.path.join(out, f"xdc_r{RANK:03d}.csv")
+    R["rows"] = list(csv.DictReader(open(path))) if os.path.exists(path) else []
+    path = os.path.join(out, f"xdc_bins_r{RANK:03d}.csv")
+    R["bins"] = list(csv.DictReader(open(path))) if os.path.exists(path) else []
+    path = os.path.join(out, f"xdc_w_r{RANK:03d}.csv")
+    R["wrows"] = list(csv.DictReader(open(path))) if os.path.exists(path) else []
+    path = os.path.join(out, f"xdc_h_r{RANK:03d}.csv")  # brief L9: ownhead / ownhead2 head-agreement rows
+    R["hrows"] = list(csv.DictReader(open(path))) if os.path.exists(path) else []
+    R["models"], R["mains"] = models, mains
+    flags = [float(r[k]) for r in R["rows"] for k in ("mom_mismatch", "basis_mismatch") if r[k] not in ("", "nan")]
+    R["flags_ok"] = all(f == 0 for f in flags) and len(flags) > 0
+    v = sum(float(r["values"]) for r in R["rows"])
+    R["bits"] = sum(float(r["bits"]) for r in R["rows"]) / max(v, 1)
+    R["caps_ok"] = all(bool(torch.isfinite(p.cap).all()) and bool(torch.isfinite(p.nu2).all()) for e in cdc.entries for p in e.parts)
+    R["spy"] = sp
+    return R
+
+
+def link_common_checks(tag, R, steps):
+    check(f"{tag}: decoded sums bitwise identical on both datacenters (every step)", R["ok_sum"])
+    check(f"{tag}: momenta bitwise identical on both datacenters (every step)", R["ok_mom"])
+    check(f"{tag}: bases bitwise identical on both datacenters (every step)", R["ok_basis"])
+    check(f"{tag}: CSV mom_mismatch / basis_mismatch flags present and 0", R["flags_ok"])
+    check(f"{tag}: log rows for every coded step", {int(r["step"]) for r in R["rows"]} == set(range(101, 100 + steps)))
+    check(f"{tag}: caps and noise estimates finite", R["caps_ok"])
+
+
+def test_link_glue():
+    keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+    # (1) per:2 with acc = the clock 2:5:burst, bitwise over 6 coded steps
+    a, b = run_link("lk-5aper2", 7, link="5:acc:per:2"), run_link("lk-ck25b", 7, clock="2:5:burst")
+    ok = all(torch.equal(x[k], y[k]) for ia, ib in zip(a["info"], b["info"]) for n in ia for x, y in [(ia[n], ib[n])]
+             for k in ("msg", "eps", "acc"))
+    check("link 5:acc:per:2 = clock 2:5:burst: messages, eps, acc bitwise (6 coded steps)", ok and len(a["info"]) == 7)
+    check("link 5:acc:per:2 = clock 2:5:burst: decoded sums, momenta, weights bitwise", same_run(a["rec"], b["rec"]))
+    check("link 5:acc:per:2 = clock 2:5:burst: every CSV column (bits, eps2, acc2, send, drop2, ...) but timings",
+          same_rows(a["rows"], b["rows"], keep), f"{len(a['rows'])} rows")
+    link_common_checks("link 5:acc:per:2", a, 7)
+    # (1b) pkt:0 = plain B + EF (bits: + 1 bit per packet)
+    a, b = run_link("lk-5apkt0", 7, link="5:acc:pkt:0"), run_link("lk-ref-B1.4ef", 7)
+    ok = all(torch.equal(ia[n]["msg"], ib[n]["msg"]) and torch.equal(ia[n]["eps"], ib[n]["eps"])
+             and int(torch.count_nonzero(ia[n]["acc"])) == 0 for ia, ib in zip(a["info"], b["info"]) for n in ia)
+    check("link 5:acc:pkt:0 = B1.4 + EF: messages and eps bitwise, acc 0 (6 coded steps)", ok and len(a["info"]) == 7)
+    check("link 5:acc:pkt:0 = B1.4 + EF: decoded sums, momenta, weights bitwise", same_run(a["rec"], b["rec"]))
+    check("link 5:acc:pkt:0 = B1.4 + EF: every CSV column but bits and timings",
+          same_rows(a["rows"], b["rows"], [f for f in keep if f != "bits"]))
+    berr = max(abs(float(r["bits"]) - a["npk"][(int(r["step"]), r["kind"])] - float(q["bits"])) / float(q["bits"])
+               for r, q in zip(a["rows"], b["rows"]))
+    check("link 5:acc:pkt:0: bits = B1.4 + EF's + 1 bit per packet", berr < 1e-12 and len(a["rows"]) > 0, f"max rel diff {berr:.1e}")
+    link_common_checks("link 5:acc:pkt:0", a, 7)
+    # (2) - (5) every pattern in both modes, 12 coded steps (two windows of out:6:3)
+    steps = 13
+    for spec in ("5:acc:rand:0.5", "5:acc:out:6:3", "5:acc:pkt:0.3", "5:acc:pkt:0.3+h", "5:acc:out:6:3+h", "1:acc:rand:0.5+h",
+                 "5:drop:pkt:0.3", "5:drop:out:6:3", "5:drop:rand:0.5", "5:drop:out:6:3+h", "2:drop:pkt:0.3+h"):
+        tag = "lk-" + X.link_tag(X.parse_link(spec))
+        R = run_link(tag, steps, link=spec, extra=dict(bins_every=1) if spec in ("5:acc:pkt:0.3", "5:acc:out:6:3+h") else None)
+        lk, cdc = X.parse_link(spec), R["cdc"]
+        link_common_checks(spec, R, steps)
+        if lk["kind"] != "pkt":
+            check(f"{spec}: step kinds identical on both datacenters (every step)", R["ok_kinds"])
+        if lk["head"] and lk["kind"] != "pkt":
+            check(f"{spec}: a lost step's messages and decoded Muon sums are exactly 0", R["zero_lost"] and R["n_lost"] > 0,
+                  f"{R['n_lost']} lost steps")
+        tmax = dmax = 0.0
+        drops = defaultdict(float)  # step -> sum over matrices of |dropped|^2
+        for e in cdc.entries:
+            s = sum(st[e.name]["msg"] - st[e.name]["A"] for st in R["info"][1:])
+            D = torch.zeros(e.shape, dtype=torch.float64, device=DEV)
+            for t, st in enumerate(R["info"]):
+                if t >= 1 and st[e.name]["drop"] is not None:
+                    D += st[e.name]["drop"]
+                    drops[100 + t] += float(st[e.name]["drop"].pow(2).sum())
+            eps = R["info"][-1][e.name]["eps"]
+            if lk["mode"] == "acc":
+                tmax = max(tmax, rel(s, -(eps + R["info"][-1][e.name]["acc"])))
+            else:
+                tmax = max(tmax, rel(s, -(eps + D)))
+                dmax = max(dmax, float(R["info"][-1][e.name]["acc"].abs().max()))
+        if lk["mode"] == "acc":
+            check(f"{spec}: telescoping, sum of (message - A) = -(eps_T + acc_T)", tmax < 1e-4, f"max rel diff {tmax:.1e}")
+            check(f"{spec}: drop2 = 0 in mode acc", all(float(r["drop2"]) == 0.0 for r in R["rows"]))
+        else:
+            check(f"{spec}: telescoping, sum of (message - A) = -(eps_T + sum of dropped)", tmax < 1e-4, f"max rel diff {tmax:.1e}")
+            per = defaultdict(float)
+            for r in R["rows"]:
+                per[int(r["step"])] += float(r["drop2"])
+            derr = max(abs(per[s] - drops[s]) / max(drops[s], 1e-30) if drops[s] > 0 else abs(per[s]) for s in per)
+            check(f"{spec}: CSV drop2 = |dropped|^2 (summed over kinds, every step)", derr < 1e-9 and sum(drops.values()) > 0,
+                  f"max rel diff {derr:.1e}")
+            check(f"{spec}: acc stays 0 in mode drop", dmax == 0.0)
+        berr = max(abs(float(r["bits"]) - R["exp_bits"][(int(r["step"]), r["kind"])]) / max(R["exp_bits"][(int(r["step"]), r["kind"])], 1.0)
+                   for r in R["rows"])
+        serr = max(abs(float(r["send"]) - R["dlv"][(int(r["step"]), r["kind"])] / R["blk"][(int(r["step"]), r["kind"])]) for r in R["rows"])
+        check(f"{spec}: CSV bits = own count from the masks / kinds (delivered only, + mask bits)", berr < 1e-9, f"max rel diff {berr:.1e}")
+        if berr >= 1e-9:
+            for r in R["rows"]:
+                print(f"[r{RANK}]   {spec} step {r['step']} {r['kind']}: CSV {float(r['bits']):.3f} own "
+                      f"{R['exp_bits'][(int(r['step']), r['kind'])]:.3f} send {r['send']}", flush=True)
+        check(f"{spec}: CSV send = delivered share of the bulk coefficients", serr < 1e-12, f"max diff {serr:.1e}")
+        sends = [float(r["send"]) for r in R["rows"]]
+        if lk["kind"] == "pkt":
+            ok = 0.4 < sum(sends) / len(sends) < 0.95
+        else:
+            ok = set(sends) == {0.0, 1.0}
+        check(f"{spec}: delivered shares plausible", ok, f"mean send {sum(sends) / len(sends):.3f}")
+        check(f"{spec}: plausible rate", 0.01 < R["bits"] < 8, f"{R['bits']:.3f} bits/value")
+        if R["bins"]:  # per-bin CSV: bits summed over the bins = the main CSV's bits without the mask bits
+            bsum = defaultdict(float)
+            for r in R["bins"]:
+                bsum[(int(r["step"]), r["kind"])] += float(r["bits"])
+            berr = max(abs(bsum[(int(r["step"]), r["kind"])] + R["npk"][(int(r["step"]), r["kind"])] - float(r["bits"]))
+                       / max(float(r["bits"]), 1.0) for r in R["rows"])
+            check(f"{spec}: per-bin CSV bits + mask bits = main CSV bits (every step)", berr < 1e-9, f"max rel diff {berr:.1e}")
+        print(f"[r{RANK}] {spec}: bits/value {R['bits']:.4f}, mean send {sum(sends) / len(sends):.3f}, "
+              f"lost steps {R['n_lost']}", flush=True)
+
+
+# ------------------------------------------------------------------------------------------------
+# 12. Late bulk (lag) and dark-step hold (brief L2, 2026-12-25)
+# ------------------------------------------------------------------------------------------------
+
+# the L1 module (patch sha256 30739e5b...; code snapshot p-3f57c5239cc3 of the L1 jobs): reference for "new options off"
+L1_MODULE = os.environ.get("XDC_L1_MODULE", "/iopsstor/scratch/cscs/yqin/mbcscs/code/mb-c0e164ed2a_mlm-a0f793dfa4_p-3f57c5239cc3/"
+                           "3rdparty/Megatron-LM/megatron/core/optimizer/xdc_codec.py")
+L1_SHA256 = "b1c1b0243681c6bd6cff1bacf926fb029d5f5db517d14a1a21ac3725d8a0c6ce"
+L2_LINKS = {"5:acc:lag:1": "5alag1", "5:acc:lag:2": "5alag2", "5:acc:lag:1+pkt:0.1": "5alag1pkt0.1",
+            "5:drop:lag:3+pkt:0.3+h": "5dlag3pkt0.3h"}
+
+
+def load_l1_module():
+    import hashlib
+
+    if not os.path.exists(L1_MODULE):
+        return None, "missing"
+    sha = hashlib.sha256(open(L1_MODULE, "rb").read()).hexdigest()
+    if sha != L1_SHA256:
+        return None, f"sha256 {sha[:16]}"
+    spec_o = importlib.util.spec_from_file_location("xdc_codec_l1", L1_MODULE)
+    mod = importlib.util.module_from_spec(spec_o)
+    spec_o.loader.exec_module(mod)
+    return mod, sha[:16]
+
+
+def test_lag_pure():
+    ok = all(X.link_tag(X.parse_link(s)) == t for s, t in L2_LINKS.items())
+    lk = X.parse_link("5:acc:lag:2")
+    ok &= (lk["kind"], lk["lag"], lk["p"], lk["head"]) == ("lag", 2, 0.0, False) and X.link_jbar(lk) == 1.0
+    lk = X.parse_link("5:acc:lag:1+pkt:0.1")
+    ok &= (lk["kind"], lk["lag"], lk["p"], lk["head"]) == ("pkt", 1, 0.1, False) and abs(X.link_jbar(lk) - 1 / 0.9) < 1e-12
+    ok &= X.parse_link("5:acc:out:50:5")["lag"] == 0
+    ok &= all(X.link_step(X.parse_link("5:acc:lag:1"), n) == "send" for n in range(1, 9))
+    check("parse_link / link_tag (= launch.sh's) / link_step for lag:d and lag:d+pkt:p", ok)
+    bad = []
+    for s in ("5:acc:lag:0", "5:acc:lag:1+h", "5:acc:lag:x", "5:acc:lag:1+pkt:1", "5:acc:lag:1+rand:0.1", "5:acc:lag",
+              "5:acc:lag:1:2", "5:acc:lag:1+pkt"):
+        try:
+            X.parse_link(s)
+            bad.append(s)
+        except ValueError:
+            pass
+    for kw in (dict(link="5:acc:pkt:0.1", dark="hold"), dict(link="5:acc:out:50:5", dark="hold"), dict(dark="hold"),
+               dict(link="5:acc:out:50:5+h", dark="wait"), dict(link="5:acc:lag:1", dark="hold")):
+        try:
+            X.configure("B", 1.4, None, ef=True, **kw)
+            bad.append(str(kw))
+        except ValueError:
+            pass
+    X._codec = X._cfg = None
+    check("lag specs and dark='hold' without lost steps are refused", not bad, f"accepted {bad}")
+    # encode_link split (lag): the same message, symbols, steps, eps input, undelivered; head piece = inv(C_hat (S) H)
+    m, n, P = 200, 448, 1000
+    pt = X._Part(0, (m, n), "t", "B", DEV)
+    bm = pt.bmap()
+    pt.basis.copy_(X.Basis.build(spectral_matrix(m, n, 31)))
+    pt.cap.copy_(torch.linspace(0.05, 0.2, X.NB, device=DEV))
+    Xm, acc = spectral_matrix(m, n, 32, decay=2), 0.3 * spectral_matrix(m, n, 33, decay=1)
+    H = bm <= 3
+    okp = X.link_packets(X.parse_link("5:acc:pkt:0.3"), 3, "t", 0, 0, -(-m * n // P))
+    S = X.packet_mask(okp.to(DEV), P, m, n, H)
+    args = (pt.basis, bm, pt.gains, pt.gbar, pt.cap, 1.4)
+    ok_same, errs = True, []
+    for kind, ac, mk in (("send", None, None), ("send", acc, None), ("pkt", None, None), ("pkt", acc, S), ("pkt", None, S)):
+        o0 = X.encode_link(Xm, *args, X.make_gen(DEV, "t", kind), 3, kind, ac, mk)
+        o1 = X.encode_link(Xm, *args, X.make_gen(DEV, "t", kind), 3, kind, ac, mk, split=True)
+        ok_same &= all(torch.equal(o0[k], o1[k]) for k in ("msg", "q", "st", "inp"))
+        ok_same &= (o0["und"] is None and o1["und"] is None) or (o0["und"] is not None and torch.equal(o0["und"], o1["und"]))
+        Y = Xm + ac if ac is not None else Xm
+        hbm = torch.arange(X.NB, device=DEV) <= 3
+        stY = torch.where(hbm, X.b_steps(1.4, X.s64(Xm).div(Xm.numel()).sqrt().float(), pt.gains, pt.gbar, pt.cap),
+                          X.b_steps(1.4, X.s64(Y).div(Y.numel()).sqrt().float(), pt.gains, pt.gbar, pt.cap)) if ac is not None else \
+            X.b_steps(1.4, X.s64(Xm).div(Xm.numel()).sqrt().float(), pt.gains, pt.gbar, pt.cap)
+        Ch, _ = X.quantize(pt.basis.fwd(Y), stY[bm], X.make_gen(DEV, "t", kind))
+        Sm = torch.ones_like(H) if mk is None else mk
+        ref_n = (Ch * Sm).double().norm()  # errors against the whole delivered message (the bulk alone may be small)
+        errs.append(max(float((pt.basis.fwd(o1["head"]) - Ch * (Sm & H)).double().norm() / ref_n),
+                        float((pt.basis.fwd(o1["bulkm"]) - Ch * (Sm & ~H)).double().norm() / ref_n),
+                        rel(o1["head"] + o1["bulkm"], o1["msg"])))
+    check("encode_link split: message, symbols, steps, eps input, undelivered = without split bitwise", ok_same)
+    check("encode_link split: head piece = inv(C_hat S H), bulk piece = inv(C_hat S ~H) up to the bf16 pieces, head + bulk = msg",
+          max(errs) < 1e-2, f"max rel {max(errs):.1e}")
+
+
+def lag_checks(tag, R, d, steps):
+    """Lag d: late bulk = the bulk piece of step n - d (bitwise; none for n <= d), view as sent = (head_n + late) / 2 in
+    bf16 bitwise, residual = A + eps_(n-1) - the message as the run without lag sends it (bitwise), head + bulk = message,
+    applied views (fp32) + bulk in flight = sum of messages."""
+    cdc = R["cdc"]
+    ok_late = ok_view = ok_res = True
+    split = 0.0
+    tel = 0.0
+    for e in cdc.entries:
+        for t in range(1, steps):
+            st = R["info"][t][e.name]
+            want = R["info"][t - d][e.name]["bulk"] if t - d >= 1 else None
+            late = st["late"]
+            ok_late &= (late is None) == (want is None) and (want is None or torch.equal(late, want))
+            v = st["head"] + late if late is not None else st["head"]
+            ok_view &= torch.equal(st["view32"], v) and torch.equal(st["view16"], (v / 2).to(st["view16"].dtype))
+            prev = R["info"][t - 1][e.name]["eps32"] if t >= 2 else torch.zeros_like(st["eps32"])
+            ref = (st["msg32"] / 2).to(st["view16"].dtype).float() * 2
+            ok_res &= torch.equal(st["eps32"], st["inp32"] - ref) if "inp32" in st else torch.equal(st["eps32"], (st["A32"] + prev) - ref)
+            split = max(split, rel(st["head"] + st["bulk"], st["msg32"]))
+        sv = sum(R["info"][t][e.name]["view32"].double() for t in range(1, steps))
+        sm = sum(R["info"][t][e.name]["msg32"].double() for t in range(1, steps))
+        fl = sum(R["info"][t][e.name]["bulk"].double() for t in range(max(1, steps - d), steps))
+        tel = max(tel, rel(sv + fl, sm))
+    check(f"{tag}: the bulk applied at n is the bulk piece of n - {d} bitwise, none before step 1 + {d}", ok_late)
+    check(f"{tag}: view = head_n + bulk_(n-{d}) (fp32), as sent = its bf16 / 2, bitwise", ok_view)
+    check(f"{tag}: head piece + bulk piece = message", split < 1e-6, f"max rel {split:.1e}")
+    check(f"{tag}: applied views + bulks in flight = sum of the messages", tel < 1e-5, f"max rel {tel:.1e}")
+    return ok_res
+
+
+def test_lag_glue():
+    keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+    steps = 9
+    ref = run_link("l2-ref-B1.4ef", steps)
+    p1 = run_link("l2-5aper1", steps, link="5:acc:per:1")
+    ok = all(torch.equal(a[n]["msg"], b[n]["msg"]) and torch.equal(a[n]["eps"], b[n]["eps"]) for a, b in zip(p1["info"], ref["info"]) for n in a)
+    check("5:acc:per:1 = B1.4 + EF: messages and eps bitwise every step (8 coded steps)", ok and len(p1["info"]) == steps)
+    check("5:acc:per:1 = B1.4 + EF: decoded sums, momenta, weights bitwise", same_run(p1["rec"], ref["rec"]))
+    check("5:acc:per:1 = B1.4 + EF: every CSV column (bits included) but timings", same_rows(p1["rows"], ref["rows"], keep),
+          f"{len(p1['rows'])} rows")
+    link_common_checks("5:acc:per:1", p1, steps)
+    for d in (1, 2):
+        spec = f"5:acc:lag:{d}"
+        R = run_link(f"l2-5alag{d}", steps, link=spec)
+        link_common_checks(spec, R, steps)
+        ok_res = lag_checks(spec, R, d, steps)
+        check(f"{spec}: residual = A + eps_(n-1) - message as sent without lag (bitwise, every step)", ok_res)
+        first = all(torch.equal(R["info"][1][n]["msg32"], p1["info"][1][n]["msg"].float())
+                    and torch.equal(R["info"][1][n]["eps"], p1["info"][1][n]["eps"]) for n in R["info"][1])
+        rows1 = [r for r in R["rows"] if r["step"] == "101"]
+        rowsp = [r for r in p1["rows"] if r["step"] == "101"]
+        first &= [r["bits"] for r in rows1] == [r["bits"] for r in rowsp] and len(rows1) > 0
+        check(f"{spec}: first coded step (same state) = 5:acc:per:1 bitwise: message, eps, bits", first)
+        berr = max(abs(float(r["bits"]) - R["exp_bits"][(int(r["step"]), r["kind"])]) / R["exp_bits"][(int(r["step"]), r["kind"])]
+                   for r in R["rows"])
+        check(f"{spec}: CSV bits = all bins every step (the message is sent in full)", berr < 1e-9, f"max rel diff {berr:.1e}")
+        check(f"{spec}: CSV send 1, acc2 0, drop2 0, held 0", all(float(r["send"]) == 1.0 and float(r["acc2"]) == 0.0
+                                                                 and float(r["drop2"]) == 0.0 and float(r["held"]) == 0.0 for r in R["rows"]))
+        print(f"[r{RANK}] {spec}: bits/value {R['bits']:.4f}", flush=True)
+    # lag + packet loss: delivered packets d steps later, lost ones in the accumulator
+    spec, steps = "5:acc:lag:1+pkt:0.3", 13
+    R = run_link("l2-5alag1pkt0.3", steps, link=spec)
+    link_common_checks(spec, R, steps)
+    lag_checks(spec, R, 1, steps)
+    ok_res, tmax = True, 0.0
+    for e in R["cdc"].entries:
+        for t in range(1, steps):
+            st = R["info"][t][e.name]
+            prev = R["info"][t - 1][e.name] if t >= 2 else None
+            acc_prev = prev["acc"].float() if prev is not None else torch.zeros_like(st["eps32"])
+            eps_prev = prev["eps32"] if prev is not None else torch.zeros_like(st["eps32"])
+            # pkt + acc: eps_t = Y - und_t - message (as sent), Y = A + eps_(t-1) + acc_(t-1), acc_t = und_t
+            ok_res &= rel(st["eps32"], (st["A32"] + eps_prev + acc_prev) - st["acc"].float() - st["msg32"]) < 1e-5
+        s = sum(R["info"][t][e.name]["msg32"].double() - R["info"][t][e.name]["A"] for t in range(1, steps))
+        tmax = max(tmax, rel(s, -(R["info"][-1][e.name]["eps"] + R["info"][-1][e.name]["acc"])))
+    check(f"{spec}: sender as pkt + acc: eps = A + eps_prev + acc_prev - acc - message", ok_res)
+    check(f"{spec}: telescoping, sum of (message - A) = -(eps_T + acc_T)", tmax < 1e-4, f"max rel diff {tmax:.1e}")
+    berr = max(abs(float(r["bits"]) - R["exp_bits"][(int(r["step"]), r["kind"])]) / max(R["exp_bits"][(int(r["step"]), r["kind"])], 1.0)
+               for r in R["rows"])
+    serr = max(abs(float(r["send"]) - R["dlv"][(int(r["step"]), r["kind"])] / R["blk"][(int(r["step"]), r["kind"])]) for r in R["rows"])
+    check(f"{spec}: CSV bits = own count from the masks (delivered + mask bits), send = delivered bulk share",
+          berr < 1e-9 and serr < 1e-12, f"{berr:.1e} {serr:.1e}")
+    print(f"[r{RANK}] {spec}: bits/value {R['bits']:.4f}", flush=True)
+
+
+def test_hold_glue():
+    # the new options off: dark unset / 'step' = the L1 module bitwise
+    l1, info = load_l1_module()
+    check("L1 module loaded (options-off comparison)", l1 is not None, f"{L1_MODULE}: {info}")
+    steps = 13
+    for spec in ("5:acc:out:6:3+h", "5:acc:pkt:0.3", "5:drop:rand:0.5+h"):
+        tag = X.link_tag(X.parse_link(spec))
+        a = run_link(f"l2-off-{tag}", steps, link=spec)
+        b = run_link(f"l2-step-{tag}", steps, link=spec, extra=dict(dark="step"))
+        check(f"{spec}: dark 'step' = dark unset bitwise (sums, momenta, weights)", same_run(a["rec"], b["rec"]))
+        check(f"{spec}: held column 0, hold_step never true without hold", all(float(r["held"]) == 0.0 for r in a["rows"])
+              and not any(a["held"]) and not any(b["held"]))
+        if l1 is not None:
+            c = run_link(f"l2-l1-{tag}", steps, link=spec, mod=l1)
+            check(f"{spec}: new options off = the L1 module bitwise (sums, momenta, weights every step)", same_run(a["rec"], c["rec"]))
+            check(f"{spec}: every CSV column of the L1 module identical (but timings)", same_rows(a["rows"], c["rows"], l1.LOG_FIELDS)
+                  and tuple(X.LOG_FIELDS) == tuple(l1.LOG_FIELDS) + ("held", "gapn", "gapO2", "gapP2", "catchup"), f"{len(a['rows'])} rows")
+    # hold: total outages 3 of every 6 coded steps (n = 4-6, 10-12 = training steps 104-106, 110-112)
+    spec = "5:acc:out:6:3+h"
+    R = run_link("l2-hold-5aout6x3h", steps, link=spec, extra=dict(dark="hold"), adam=True)
+    link_common_checks(f"{spec} hold", R, steps)
+    lost = [t >= 1 and (t - 1) % 6 >= 3 for t in range(steps)]
+    check(f"{spec} hold: hold_step true exactly on the lost steps, the same on both datacenters",
+          R["held"] == lost and R["ok_kinds"] and same_on_both(torch.tensor([float(h) for h in R["held"]], device=DEV)),
+          f"held {[t for t, h in enumerate(R['held']) if h]}")
+    ok_same = ok_change = True
+    for t in range(1, steps):
+        g0, m0, w0 = R["rec"][t - 1]
+        g1, m1, w1 = R["rec"][t]
+        a0, a1 = R["adam"][t - 1], R["adam"][t]
+        same = (all(torch.equal(x, y) for x, y in zip(m0, m1)) and all(torch.equal(x, y) for x, y in zip(w0, w1))
+                and torch.equal(a0[0], a1[0]) and torch.equal(a0[1], a1[1]) and torch.equal(a0[2], a1[2]) and a0[3] == a1[3])
+        if lost[t]:
+            ok_same &= same
+        else:
+            ok_change &= not same and a1[3] == a0[3] + 1
+    check(f"{spec} hold: over a held step weights, Muon momenta, Adam param / m / v / step count bitwise unchanged", ok_same)
+    check(f"{spec} hold: every other step changes them (Adam step count + 1)", ok_change)
+    held_rows = {int(r["step"]) for r in R["rows"] if float(r["held"]) == 1.0}
+    check(f"{spec} hold: CSV held = 1 exactly on the held steps, {R['cdc'].n_held} held-step lines",
+          held_rows == {100 + t for t in range(steps) if lost[t]} and R["cdc"].n_held == sum(lost))
+    # after an outage: the accumulated message goes out and is applied (acc emptied, telescoping)
+    ok_acc, tmax = True, 0.0
+    for e in R["cdc"].entries:
+        for t in (7,):
+            ok_acc &= float(R["info"][t - 1][e.name]["acc"].norm()) > 0 and float(R["info"][t][e.name]["acc"].norm()) == 0.0
+        s = sum(R["info"][t][e.name]["msg"] - R["info"][t][e.name]["A"] for t in range(1, steps))
+        tmax = max(tmax, rel(s, -(R["info"][-1][e.name]["eps"] + R["info"][-1][e.name]["acc"])))
+    check(f"{spec} hold: the step after the outage sends the accumulated message (acc full before, empty after)", ok_acc)
+    check(f"{spec} hold: telescoping, sum of (message - A) = -(eps_T + acc_T)", tmax < 1e-4, f"max rel diff {tmax:.1e}")
+
+
+def test_hold_wiring():
+    """The optimizer hooks of the patch set: LayerWiseDistributedOptimizer and DistributedOptimizer.step_with_ready_grads
+    skip their inner step (and return success) exactly when xdc_codec.hold_step() is true; the codec hooks run either way.
+    Objects built without __init__, with the attributes the two methods read."""
+    from megatron.core.optimizer.distrib_optimizer import DistributedOptimizer
+    from megatron.core.optimizer.layer_wise_optimizer import LayerWiseDistributedOptimizer
+
+    class Counter:
+        def __init__(self):
+            self.n = 0
+
+        def step_with_ready_grads(self):
+            self.n += 1
+            return True
+
+        def step(self):
+            self.n += 1
+
+    class Stub:  # stands in for the configured codec
+        def __init__(self, flag):
+            self.flag, self.b, self.a = flag, 0, 0
+
+        def before_step(self, o):
+            self.b += 1
+
+        def after_step(self, o):
+            self.a += 1
+
+        def fill_checks(self):
+            pass
+
+        def hold_now(self):
+            return self.flag
+
+    saved = X._codec
+    try:
+        for flag in (False, True):
+            stub = Stub(flag)
+            X._codec = stub
+            lw = object.__new__(LayerWiseDistributedOptimizer)
+            child = Counter()
+            lw.chained_optimizers = [child]
+            lw.config = SimpleNamespace(reuse_grad_buf_for_mxfp8_param_ag=False, overlap_param_gather_with_optimizer_step=False)
+            lw.overlap_param_gather = True
+            r1 = LayerWiseDistributedOptimizer.step_with_ready_grads(lw)
+            do = object.__new__(DistributedOptimizer)
+            inner, copies = Counter(), Counter()
+            do.optimizer, do.is_stub_optimizer = inner, False
+            do.config = SimpleNamespace(timers=None, reuse_grad_buf_for_mxfp8_param_ag=False, overlap_param_gather=True)
+            do.ddp_config = SimpleNamespace(overlap_param_gather=True, use_megatron_fsdp=False)
+            do._copy_main_params_to_model_params = copies.step
+            r2 = DistributedOptimizer.step_with_ready_grads(do)
+            n = 0 if flag else 1
+            ok = r1 is True and r2 is True and child.n == n and inner.n == n and copies.n == n and stub.b == 1 and stub.a == 1
+            check(f"optimizer hooks with hold_step() {flag}: LayerWise child steps {child.n}, DistributedOptimizer inner steps "
+                  f"{inner.n}, both return success, codec hooks ran", ok)
+    finally:
+        X._codec = saved
+
+
+# ------------------------------------------------------------------------------------------------
+# 13. Gap steps restricted to the head directions (brief L3, 2026-12-25)
+# ------------------------------------------------------------------------------------------------
+
+# the L2 module (code snapshot p-3eac97ee0b62 of the L2 screens): reference for "gap unset / full"
+L2_MODULE = os.environ.get("XDC_L2_MODULE", "/iopsstor/scratch/cscs/yqin/mbcscs/code/mb-c0e164ed2a_mlm-a0f793dfa4_p-3eac97ee0b62/"
+                           "3rdparty/Megatron-LM/megatron/core/optimizer/xdc_codec.py")
+L2_SHA256 = "0a6af66c6dfccd53d58fdd5771a650dd0d05148d0392cca09b73483c557a8cea"
+GAP_COLS = ("gapn", "gapO2", "gapP2")
+
+
+def load_l2_module():
+    import hashlib
+
+    if not os.path.exists(L2_MODULE):
+        return None, "missing"
+    sha = hashlib.sha256(open(L2_MODULE, "rb").read()).hexdigest()
+    if sha != L2_SHA256:
+        return None, f"sha256 {sha[:16]}"
+    spec_o = importlib.util.spec_from_file_location("xdc_codec_l2", L2_MODULE)
+    mod = importlib.util.module_from_spec(spec_o)
+    spec_o.loader.exec_module(mod)
+    return mod, sha[:16]
+
+
+def head_projection(Ow, U, hh, tau, d, ch):
+    """P_U O P_V from the basis' raw factors, without Basis.fwd / inv: U_h = U[:, :ch], V_full = Q D (Q = the Householder
+    product of (hh, tau), D = the sign fix d on its first m columns), V_h = its first ch columns."""
+    n = hh.shape[0]
+    Q = torch.ormqr(hh, tau, torch.eye(n, device=hh.device, dtype=hh.dtype), left=True, transpose=False)
+    Vh = Q[:, :ch] * d[:ch]
+    Uh = U[:, :ch]
+    return Uh @ (Uh.T @ Ow @ Vh) @ Vh.T, Uh, Vh
+
+
+def test_gap_pure():
+    bad, okd = [], []
+    for kw in (dict(link="5:acc:pkt:0.1", gap="head"), dict(link="5:acc:per:1", gap="head"), dict(link="5:acc:out:50:5+h", gap="head"),
+               dict(gap="head"), dict(link="5:acc:per:2", gap="half")):
+        try:
+            X.configure("B", 1.4, None, ef=True, **kw)
+            bad.append(str(kw))
+        except ValueError:
+            pass
+    for spec in ("5:acc:per:2", "5:acc:rand:0.5", "5:drop:out:50:5", "5:acc:lag:1", "5:acc:lag:1+pkt:0.1"):
+        try:
+            X.configure("B", 1.4, None, ef=True, link=spec, gap="head")
+            okd.append(spec)
+        except ValueError:
+            pass
+    check("gap='head' refused without steps without bulk (pkt, per:1, +h, no link) and gap='half'; accepted for per:2, rand, "
+          "out, lag, lag+pkt", not bad and len(okd) == 5, f"accepted {bad}, refused {sorted(set(['5:acc:per:2', '5:acc:rand:0.5', '5:drop:out:50:5', '5:acc:lag:1', '5:acc:lag:1+pkt:0.1']) - set(okd))}")
+    # the decision per coded step n, without a model
+    ok = True
+    for spec, want in (("5:acc:per:2", lambda n: n % 2 == 1), ("5:acc:lag:2", lambda n: n <= 2),
+                       ("5:acc:out:6:3", lambda n: (n - 1) % 6 >= 3), ("5:acc:lag:1+pkt:0.3", lambda n: n <= 1)):
+        X.configure("B", 1.4, None, ef=True, link=spec, gap="head")
+        c = X._codec
+        c.ready = True
+        for n in range(1, 13):
+            c.n_coded = n - 1
+            X.set_step(200 + n)
+            ok &= c.gap_now() == want(n)
+        X.configure("B", 1.4, None, ef=True, link=spec)
+        c = X._codec
+        c.ready = True
+        for n in range(1, 13):
+            c.n_coded = n - 1
+            X.set_step(300 + n)
+            ok &= not c.gap_now()
+    X._codec = X._cfg = None
+    check("gap_now: per:2 odd n, lag:2 n <= 2, out:6:3 the outage steps, lag:1+pkt n = 1; never with gap full", ok)
+
+
+def test_gap_glue():
+    keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+    l2, info = load_l2_module()
+    check("L2 module loaded (gap-off comparison)", l2 is not None, f"{L2_MODULE}: {info}")
+    # (a) gap unset / full = the L2 module bitwise
+    for spec, steps in (("5:acc:per:2", 9), ("5:acc:rand:0.5", 13), ("5:acc:out:6:3", 13), ("5:acc:lag:1", 9)):
+        tag = X.link_tag(X.parse_link(spec))
+        a = run_link(f"l3-off-{tag}", steps, link=spec)
+        b = run_link(f"l3-full-{tag}", steps, link=spec, extra=dict(gap="full"))
+        check(f"{spec}: gap 'full' = gap unset bitwise (sums, momenta, weights; every CSV column)",
+              same_run(a["rec"], b["rec"]) and same_rows(a["rows"], b["rows"], keep))
+        check(f"{spec}: gap columns 0 without gap head", all(float(r[c]) == 0.0 for r in a["rows"] for c in GAP_COLS))
+        if l2 is not None:
+            c = run_link(f"l3-l2-{tag}", steps, link=spec, mod=l2)
+            check(f"{spec}: gap unset = the L2 module bitwise (sums, momenta, weights every step)", same_run(a["rec"], c["rec"]))
+            check(f"{spec}: every CSV column of the L2 module identical (but timings)", same_rows(a["rows"], c["rows"], l2.LOG_FIELDS)
+                  and tuple(X.LOG_FIELDS) == tuple(l2.LOG_FIELDS) + GAP_COLS + ("catchup",), f"{len(a['rows'])} rows")
+    # (b) gap head against the same run with gap full (the glue's gradients do not depend on the weights, so the codec's
+    # state, the decoded sums and the momenta of the two runs stay bitwise equal; only the weight updates differ)
+    for spec, steps in (("5:acc:per:2", 9), ("5:acc:out:6:3", 13), ("5:acc:rand:0.5", 13), ("5:acc:lag:2", 9), ("5:drop:out:6:3", 13)):
+        tag = X.link_tag(X.parse_link(spec))
+        F = run_link(f"l3-ref-{tag}", steps, link=spec, spy=True)
+        H = run_link(f"l3-head-{tag}", steps, link=spec, extra=dict(gap="head"), spy=True)
+        link_common_checks(f"{spec} gap head", H, steps)
+        lk = X.parse_link(spec)
+        want = [t >= 1 and (X.link_step(lk, t) == "head" or (lk["lag"] > 0 and t <= lk["lag"])) for t in range(steps)]
+        got = [bool(H["spy"]["G"].get(t, False)) for t in range(steps)]
+        check(f"{spec} gap head: restricted exactly on the steps without bulk, the same on both datacenters",
+              got == want and any(want) and same_on_both(torch.tensor([float(g) for g in got], device=DEV)),
+              f"steps {[t for t in range(steps) if got[t]]}")
+        ok_sum = all(torch.equal(a[0], b[0]) for a, b in zip(H["rec"], F["rec"]))
+        ok_mom = all(torch.equal(x, y) for a, b in zip(H["rec"], F["rec"]) for x, y in zip(a[1], b[1]))
+        ok_o = all(torch.equal(H["spy"]["O"][t][n], F["spy"]["O"][t][n]) for t in range(steps) for n in H["spy"]["O"][t])
+        check(f"{spec} gap head: decoded sums, momenta and Muon's own update O bitwise = the gap-full run (every step)",
+              ok_sum and ok_mom and ok_o)
+        check(f"{spec} gap head: weights differ from the gap-full run after the restricted steps",
+              not all(torch.equal(x, y) for x, y in zip(H["rec"][-1][2], F["rec"][-1][2])))
+        check(f"{spec} gap head: every CSV column = the gap-full run's but the gap columns (and timings)",
+              same_rows(H["rows"], F["rows"], [f for f in keep if f not in GAP_COLS]))
+        perr = oerr = 0.0
+        ok_deliv = ok_both = True
+        exp = defaultdict(lambda: [0.0, 0.0, 0.0])
+        for t in range(1, steps):
+            for e in H["cdc"].entries:
+                O, Uf = H["spy"]["O"][t][e.name], H["spy"]["U"][t][e.name]
+                ok_both &= same_on_both(Uf)
+                if not want[t]:
+                    ok_deliv &= torch.equal(Uf, O)
+                    continue
+                parts = []
+                for p, Op, Fp, (Ub, hh, tau, d, T, ch) in zip(e.parts, X.split_parts(O.contiguous(), e.qkv),
+                                                              X.split_parts(Uf.contiguous(), e.qkv), H["spy"]["B"][t][e.name]):
+                    Ow = X.wide(Op, T).float()
+                    Pw, Uh, Vh = head_projection(Ow, Ub, hh, tau, d, ch)
+                    parts.append(X.wide(Pw, T))
+                    Fw = X.wide(Fp, T).float()
+                    oerr = max(oerr, float((Fw - Uh @ (Uh.T @ Fw @ Vh) @ Vh.T).norm() / Ow.norm()))
+                    s = exp[(100 + t, p.kind)]
+                    s[0] += 1
+                    s[1] += float(X.s64(Ow))
+                    s[2] += float(X.s64(Pw))
+                perr = max(perr, rel(Uf, X.merge_parts(parts, e.qkv, e.shape)))
+        check(f"{spec} gap head: applied update = P_U O P_V computed from the basis factors (restricted steps)", perr < 1e-5,
+              f"max rel {perr:.1e}")
+        check(f"{spec} gap head: applied update has no component outside the head subspace (to rounding)", oerr < 1e-5,
+              f"max rel {oerr:.1e}")
+        check(f"{spec} gap head: applied update identical on both datacenters (every step)", ok_both)
+        check(f"{spec} gap head: steps with bulk apply Muon's update O bitwise", ok_deliv)
+        cerr, ok_n = 0.0, True
+        for r in H["rows"]:
+            s = exp.get((int(r["step"]), r["kind"]), [0.0, 0.0, 0.0])
+            ok_n &= float(r["gapn"]) == s[0]
+            for j, c in ((1, "gapO2"), (2, "gapP2")):
+                cerr = max(cerr, abs(float(r[c]) - s[j]) / max(s[j], 1e-30) if s[j] > 0 else abs(float(r[c])))
+        check(f"{spec} gap head: CSV gapn = restricted parts, gapO2 / gapP2 = |O|^2 / |P O|^2 (own count)", ok_n and cerr < 1e-5,
+              f"max rel {cerr:.1e}")
+        check(f"{spec} gap head: one gap-step line per restricted step", H["cdc"].n_gap == sum(want), f"{H['cdc'].n_gap}")
+        kept = [float(r["gapP2"]) / float(r["gapO2"]) for r in H["rows"] if float(r["gapO2"]) > 0]
+        print(f"[r{RANK}] {spec} gap head: {sum(want)} restricted steps, kept energy share {min(kept):.3f} … {max(kept):.3f}", flush=True)
+
+
+# ------------------------------------------------------------------------------------------------
+# 14. Slow-link mode: per:k+lag:d (brief L4, 2026-12-25)
+# ------------------------------------------------------------------------------------------------
+
+# the L3 module (code snapshot p-dd72c4b0fde9 of the J screens): reference for "per:k without lag unchanged"
+L3_MODULE = os.environ.get("XDC_L3_MODULE", "/iopsstor/scratch/cscs/yqin/mbcscs/code/mb-c0e164ed2a_mlm-a0f793dfa4_p-dd72c4b0fde9/"
+                           "3rdparty/Megatron-LM/megatron/core/optimizer/xdc_codec.py")
+L3_SHA256 = "954d9a1f09b991cfb3ae84d615f1b1a8ebb64a1ac5de89e7bea8aeda8897e25a"
+L4_LINKS = {"5:acc:per:2+lag:1": "5aper2lag1", "5:acc:per:2+lag:2": "5aper2lag2", "5:acc:per:4+lag:1": "5aper4lag1",
+            "10:drop:per:3+lag:2": "10dper3lag2"}
+
+
+def load_l3_module():
+    import hashlib
+
+    if not os.path.exists(L3_MODULE):
+        return None, "missing"
+    sha = hashlib.sha256(open(L3_MODULE, "rb").read()).hexdigest()
+    if sha != L3_SHA256:
+        return None, f"sha256 {sha[:16]}"
+    spec_o = importlib.util.spec_from_file_location("xdc_codec_l3", L3_MODULE)
+    mod = importlib.util.module_from_spec(spec_o)
+    spec_o.loader.exec_module(mod)
+    return mod, sha[:16]
+
+
+def applied_bulk(k, d, n):
+    """per:k+lag:d: coded step n applies the bulk sent at n - d (send steps: n % k == 0)."""
+    return n > d and (n - d) % k == 0
+
+
+def test_perlag_pure():
+    lk = X.parse_link("5:acc:per:2+lag:1")
+    ok = (lk["kind"], lk["k"], lk["lag"], lk["head"]) == ("per", 2, 1, False) and X.link_jbar(lk) == 2.0
+    ok &= all(X.link_tag(X.parse_link(s)) == t for s, t in L4_LINKS.items())
+    ok &= X.parse_link("5:acc:per:2")["lag"] == 0 and X.link_tag(X.parse_link("5:acc:per:2")) == "5aper2"
+    ok &= [X.link_step(lk, n) for n in range(1, 7)] == ["head", "send"] * 3
+    check("parse_link / link_tag (= launch.sh's) / link_step for per:k+lag:d; per:k unchanged", ok)
+    bad = []
+    for s in ("5:acc:per:2+lag:0", "5:acc:per:0+lag:1", "5:acc:per:2+lag:1+h", "5:acc:per:2+lag", "5:acc:per:2+lag:1:3",
+              "5:acc:per:2+pkt:0.1"):
+        try:
+            X.parse_link(s)
+            bad.append(s)
+        except ValueError:
+            pass
+    try:
+        X.configure("B", 1.4, None, ef=True, link="5:acc:per:1+lag:1", gap="head")
+    except ValueError:
+        bad.append("per:1+lag:1 with gap head refused")
+    check("malformed per:k+lag:d specs refused; per:1+lag:1 takes gap head (steps n <= d have no bulk)", not bad, f"{bad}")
+    ok = True
+    for k, d in ((2, 1), (2, 2), (4, 1), (3, 2)):
+        X.configure("B", 1.4, None, ef=True, link=f"5:acc:per:{k}+lag:{d}", gap="head")
+        c = X._codec
+        c.ready = True
+        for n in range(1, 17):
+            c.n_coded = n - 1
+            X.set_step(400 + 20 * k + 5 * d + n)
+            ok &= c.gap_now() == (not applied_bulk(k, d, n))
+    X._codec = X._cfg = None
+    check("gap_now for per:k+lag:d: restricted iff no bulk applied (n <= d or step n - d sent none)", ok)
+
+
+def perlag_checks(tag, R, k, d, steps):
+    """The sender is per:k's (send iff n % k == 0, bulk piece only then, head piece = message on a head step); the view of
+    step n = head_n + the bulk piece of n - d if that step sent one (bitwise), its bf16 as sent bitwise; head + bulk piece
+    = message; applied views + bulks in flight = sum of messages; sender telescoping (acc)."""
+    ok_kind = ok_late = ok_view = True
+    split = tel = tels = 0.0
+    for e in R["cdc"].entries:
+        for t in range(1, steps):
+            st = R["info"][t][e.name]
+            send = t % k == 0
+            ok_kind &= st["kind"] == ("send" if send else "head") and ((st["bulk"] is not None) == send)
+            if not send:
+                ok_kind &= torch.equal(st["head"], st["msg32"])
+            else:
+                split = max(split, rel(st["head"] + st["bulk"], st["msg32"]))
+            want = R["info"][t - d][e.name]["bulk"] if applied_bulk(k, d, t) else None
+            late = st["late"]
+            ok_late &= (late is None) == (want is None) and (want is None or torch.equal(late, want))
+            v = st["head"] + late if late is not None else st["head"]
+            ok_view &= torch.equal(st["view32"], v) and torch.equal(st["view16"], (v / 2).to(st["view16"].dtype))
+        sv = sum(R["info"][t][e.name]["view32"].double() for t in range(1, steps))
+        sm = sum(R["info"][t][e.name]["msg32"].double() for t in range(1, steps))
+        fl = sum((R["info"][t][e.name]["bulk"].double() for t in range(max(1, steps - d), steps)
+                  if R["info"][t][e.name]["bulk"] is not None), torch.zeros(e.shape, dtype=torch.float64, device=DEV))
+        tel = max(tel, rel(sv + fl, sm))
+        s = sum(R["info"][t][e.name]["msg32"].double() - R["info"][t][e.name]["A"] for t in range(1, steps))
+        tels = max(tels, rel(s, -(R["info"][-1][e.name]["eps"] + R["info"][-1][e.name]["acc"])))
+    check(f"{tag}: sender = per:{k} (send iff n % {k} == 0; bulk piece only then; head-only message = head piece)", ok_kind)
+    check(f"{tag}: bulk applied at n = the bulk piece sent at n - {d} bitwise (none if that step sent none or n <= {d})", ok_late)
+    check(f"{tag}: view = head_n + late bulk (fp32), as sent = its bf16 / 2, bitwise", ok_view)
+    check(f"{tag}: head piece + bulk piece = message (send steps)", split < 1e-6, f"max rel {split:.1e}")
+    check(f"{tag}: applied views + bulks in flight = sum of the messages", tel < 1e-5, f"max rel {tel:.1e}")
+    check(f"{tag}: sender telescoping, sum of (message - A) = -(eps_T + acc_T)", tels < 1e-4, f"max rel {tels:.1e}")
+
+
+def test_perlag_glue():
+    keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+    # per:k without lag (and lag alone with gap head, whose rule was rewritten) = the L3 module bitwise
+    l3, info = load_l3_module()
+    check("L3 module loaded (per:k-unchanged comparison)", l3 is not None, f"{L3_MODULE}: {info}")
+    if l3 is not None:
+        for spec, extra, steps in (("5:acc:per:2", None, 13), ("5:acc:per:4", dict(gap="head"), 13), ("5:acc:lag:2", dict(gap="head"), 9),
+                                   ("5:acc:lag:1+pkt:0.3", dict(gap="head"), 9)):
+            tag = X.link_tag(X.parse_link(spec)) + ("-gap" if extra else "")
+            a = run_link(f"l4-new-{tag}", steps, link=spec, extra=extra)
+            c = run_link(f"l4-l3-{tag}", steps, link=spec, extra=extra, mod=l3)
+            check(f"{spec}{' gap head' if extra else ''}: = the L3 module bitwise (sums, momenta, weights every step; every CSV column)",
+                  same_run(a["rec"], c["rec"]) and same_rows(a["rows"], c["rows"], [f for f in l3.LOG_FIELDS if f not in ("sec_hook", "sec_opt")])
+                  and tuple(X.LOG_FIELDS) == tuple(l3.LOG_FIELDS) + ("catchup",),
+                  f"{len(a['rows'])} rows")
+    steps = 13
+    refs = {k: run_link(f"l4-ref-per{k}", steps, link=f"5:acc:per:{k}") for k in (2, 4)}
+    for k, d, gap in ((2, 1, False), (2, 1, True), (2, 2, True), (4, 1, True), (3, 2, False)):
+        spec = f"5:acc:per:{k}+lag:{d}"
+        tag = spec + (" gap head" if gap else "")
+        R = run_link(f"l4-{X.link_tag(X.parse_link(spec))}{'-gap' if gap else ''}", steps, link=spec,
+                     extra=dict(gap="head") if gap else None, spy=gap)
+        link_common_checks(tag, R, steps)
+        perlag_checks(tag, R, k, d, steps)
+        berr = max(abs(float(r["bits"]) - R["exp_bits"][(int(r["step"]), r["kind"])]) / max(R["exp_bits"][(int(r["step"]), r["kind"])], 1.0)
+                   for r in R["rows"])
+        sends = {int(r["step"]): float(r["send"]) for r in R["rows"]}
+        check(f"{tag}: CSV bits = per:{k}'s own count (send steps all bins, others the head bins), send = 1 exactly on send steps",
+              berr < 1e-9 and all(v == (1.0 if (s - 100) % k == 0 else 0.0) for s, v in sends.items()), f"max rel {berr:.1e}")
+        if k in refs:  # same state until the first send step: messages, eps, bits bitwise per:k's
+            P = refs[k]
+            ok = all(torch.equal(R["info"][t][n]["msg32"], P["info"][t][n]["msg"].float()) and torch.equal(R["info"][t][n]["eps"], P["info"][t][n]["eps"])
+                     for t in range(1, k + 1) for n in R["info"][t])
+            rows_r = [r["bits"] for r in R["rows"] if int(r["step"]) <= 100 + k]
+            rows_p = [r["bits"] for r in P["rows"] if int(r["step"]) <= 100 + k]
+            check(f"{tag}: coded steps 1-{k} (same state as per:{k} without lag) bitwise per:{k}'s: messages, eps, bits",
+                  ok and rows_r == rows_p and len(rows_r) > 0)
+        if gap:
+            want = [t >= 1 and not applied_bulk(k, d, t) for t in range(steps)]
+            got = [bool(R["spy"]["G"].get(t, False)) for t in range(steps)]
+            check(f"{tag}: restricted exactly on the steps without an applied bulk, the same on both datacenters",
+                  got == want and same_on_both(torch.tensor([float(g) for g in got], device=DEV)),
+                  f"restricted {[t for t in range(steps) if got[t]]}")
+            perr, ok_deliv = 0.0, True
+            for t in range(1, steps):
+                for e in R["cdc"].entries:
+                    O, Uf = R["spy"]["O"][t][e.name], R["spy"]["U"][t][e.name]
+                    if not want[t]:
+                        ok_deliv &= torch.equal(Uf, O)
+                        continue
+                    parts = []
+                    for p, Op, (Ub, hh, tau, dd, T, ch) in zip(e.parts, X.split_parts(O.contiguous(), e.qkv), R["spy"]["B"][t][e.name]):
+                        parts.append(X.wide(head_projection(X.wide(Op, T).float(), Ub, hh, tau, dd, ch)[0], T))
+                    perr = max(perr, rel(Uf, X.merge_parts(parts, e.qkv, e.shape)))
+            check(f"{tag}: restricted steps apply P_U O P_V, steps with an applied bulk apply O bitwise", perr < 1e-5 and ok_deliv,
+                  f"max rel {perr:.1e}")
+        print(f"[r{RANK}] {tag}: bits/value {R['bits']:.4f}", flush=True)
+
+
+# ------------------------------------------------------------------------------------------------
+# 15. Catch-up on bulk steps (brief L5, 2026-12-25)
+# ------------------------------------------------------------------------------------------------
+
+# the L4 module (code snapshot p-42ff3364a411 of the M screens): reference for "no catch-up knob = today's path"
+L4_MODULE = os.environ.get("XDC_L4_MODULE", "/iopsstor/scratch/cscs/yqin/mbcscs/code/mb-c0e164ed2a_mlm-a0f793dfa4_p-42ff3364a411/"
+                           "3rdparty/Megatron-LM/megatron/core/optimizer/xdc_codec.py")
+L4_SHA256 = "801985afb4112678a804ea225d9f6f6b0cb8e78a8e6236d182c0286dac0a593c"
+
+
+def load_l4_module():
+    import hashlib
+
+    if not os.path.exists(L4_MODULE):
+        return None, "missing"
+    sha = hashlib.sha256(open(L4_MODULE, "rb").read()).hexdigest()
+    if sha != L4_SHA256:
+        return None, f"sha256 {sha[:16]}"
+    spec_o = importlib.util.spec_from_file_location("xdc_codec_l4", L4_MODULE)
+    mod = importlib.util.module_from_spec(spec_o)
+    spec_o.loader.exec_module(mod)
+    return mod, sha[:16]
+
+
+def bulk_applied(lk, n):
+    """Whether coded step n applies a bulk (the complement of the gap-step rule)."""
+    if lk["lag"]:
+        return n > lk["lag"] and X.link_step(lk, n - lk["lag"]) in ("send", "pkt")
+    return X.link_step(lk, n) in ("send", "pkt")
+
+
+def expected_catchup(spec, cu, steps):
+    """The catch-up factor per coded step t (index = t; 0 on gap steps): fixed c, or auto = steps since the previous bulk
+    step (1 for the first), capped."""
+    lk, out, last = X.parse_link(spec), [0.0], None
+    for t in range(1, steps):
+        if not bulk_applied(lk, t):
+            out.append(0.0)
+            continue
+        if cu.startswith("auto"):
+            cap = float(cu[5:]) if ":" in cu else float("inf")
+            out.append(float(min(1 if last is None else t - last, cap)))
+        else:
+            out.append(float(cu))
+        last = t
+    return out
+
+
+def test_catchup_pure():
+    # brief L6 changed the rules: any c > 0, a link pattern instead of gap head (parse_catchup(spec, parsed link))
+    lk = X.parse_link("5:acc:per:2")
+    ok = (X.parse_catchup("2", lk) == ("fixed", 2.0) and X.parse_catchup("1.5", lk) == ("fixed", 1.5)
+          and X.parse_catchup("0.5", lk) == ("fixed", 0.5)
+          and X.parse_catchup("auto", lk) == ("auto", float("inf")) and X.parse_catchup("auto:4", lk) == ("auto", 4.0)
+          and X.parse_catchup(None, None) is None and X.parse_catchup("", lk) is None)
+    check("parse_catchup: numbers > 0 (0.5 since brief L6), auto, auto:<max>; off when unset", ok)
+    bad = []
+    for s, g in (("0", lk), ("-1", lk), ("auto:0", lk), ("foo", lk), ("auto:x", lk), ("inf", lk), ("2", None)):
+        try:
+            X.parse_catchup(s, g)
+            bad.append((s, g))
+        except ValueError:
+            pass
+    try:
+        X.configure("B", 1.4, None, ef=True, catchup="2")
+        bad.append("configure without a link")
+    except ValueError:
+        pass
+    try:
+        X.configure("B", 1.4, None, ef=True, link="5:acc:per:2", catchup="2")
+    except ValueError:
+        bad.append("configure with a link but no gap head refused")
+    X._codec = X._cfg = None
+    check("catchup refused at <= 0, with a bad cap, non-numeric, infinite, and without a link; accepted without gap head",
+          not bad, f"{bad}")
+    # the per-step factor without a model (after_step's bookkeeping mimicked: cu_last = n after a bulk step)
+    ok = True
+    for spec, cu in (("5:acc:per:2+lag:1", "auto"), ("5:acc:per:4", "auto:2"), ("5:acc:per:4+lag:1", "auto"),
+                     ("5:acc:rand:0.5", "auto:4"), ("5:acc:per:2+lag:1", "2")):
+        X.configure("B", 1.4, None, ef=True, link=spec, gap="head", catchup=cu)
+        c = X._codec
+        c.ready = True
+        want = expected_catchup(spec, cu, 25)
+        for n in range(1, 25):
+            c.n_coded = n - 1
+            X.set_step(700 + n)
+            v = c.catchup_now()
+            ok &= v == want[n]
+            if v > 0:
+                c.cu_last = n
+    X._codec = X._cfg = None
+    check("catchup_now: fixed c on bulk steps, auto = steps since the previous bulk step (k for per:k with and without lag, "
+          "the run rule for rand), capped, 1 on the first bulk step, 0 on gap steps", ok)
+
+
+def test_catchup_glue():
+    keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+    steps = 13
+    base = "5:acc:per:2+lag:1"
+    F = run_link("l5-ref-per2lag1", steps, link=base, extra=dict(gap="head"), spy=True)
+    l4, info = load_l4_module()
+    check("L4 module loaded (no-knob comparison)", l4 is not None, f"{L4_MODULE}: {info}")
+    if l4 is not None:
+        c = run_link("l5-l4-per2lag1", steps, link=base, extra=dict(gap="head"), mod=l4)
+        check(f"{base} gap head, no catch-up knob = the L4 module bitwise (sums, momenta, weights; every L4 CSV column)",
+              same_run(F["rec"], c["rec"]) and same_rows(F["rows"], c["rows"], [f for f in l4.LOG_FIELDS if f not in ("sec_hook", "sec_opt")])
+              and tuple(X.LOG_FIELDS) == tuple(l4.LOG_FIELDS) + ("catchup",))
+    one = run_link("l5-cu1-per2lag1", steps, link=base, extra=dict(gap="head", catchup="1"))
+    check(f"{base} catch-up 1 = no knob bitwise (sums, momenta, weights; every CSV column but catchup)",
+          same_run(one["rec"], F["rec"]) and same_rows(one["rows"], F["rows"], [f for f in keep if f != "catchup"]))
+    for spec, cu, spy in ((base, "2", True), ("5:acc:per:2", "auto", False), ("5:acc:per:4+lag:1", "auto", True),
+                          ("5:acc:per:4", "auto:2", False), ("5:acc:rand:0.5", "auto:4", True)):
+        tag = f"{spec} catch-up {cu}"
+        R = run_link(f"l5-{X.link_tag(X.parse_link(spec))}-cu{cu.replace(':', '')}", steps, link=spec,
+                     extra=dict(gap="head", catchup=cu), spy=spy)
+        link_common_checks(tag, R, steps)
+        want = expected_catchup(spec, cu, steps)
+        col = defaultdict(set)
+        for r in R["rows"]:
+            col[int(r["step"]) - 100].add(float(r["catchup"]))
+        check(f"{tag}: CSV catchup = the expected factor every step (0 on gap steps)",
+              all(col[t] == {want[t]} for t in range(1, steps)), f"{[want[t] for t in range(1, steps)]}")
+        if not spy:
+            continue
+        lk = X.parse_link(spec)
+        if spec == base:  # same codec state as the run without catch-up (the glue's gradients do not depend on weights)
+            ok = all(torch.equal(a[0], b[0]) and all(torch.equal(x, y) for x, y in zip(a[1], b[1])) for a, b in zip(R["rec"], F["rec"]))
+            ok &= all(torch.equal(R["spy"]["O"][t][n], F["spy"]["O"][t][n]) for t in range(steps) for n in R["spy"]["O"][t])
+            check(f"{tag}: decoded sums, momenta and Muon's O bitwise = the run without catch-up; every CSV column but catchup",
+                  ok and same_rows(R["rows"], F["rows"], [f for f in keep if f != "catchup"]))
+        cerr = herr = 0.0
+        ok_one = ok_both = True
+        for t in range(1, steps):
+            for e in R["cdc"].entries:
+                O, Uf = R["spy"]["O"][t][e.name], R["spy"]["U"][t][e.name]
+                ok_both &= same_on_both(Uf)
+                if want[t] == 1.0:
+                    ok_one &= torch.equal(Uf, O)
+                    continue
+                parts = []
+                for p, Op, (Ub, hh, tau, dd, T, ch) in zip(e.parts, X.split_parts(O.contiguous(), e.qkv), R["spy"]["B"][t][e.name]):
+                    Ow = X.wide(Op, T).float()
+                    H = head_projection(Ow, Ub, hh, tau, dd, ch)[0]
+                    parts.append(X.wide(H + want[t] * (Ow - H) if want[t] > 0 else H, T))
+                err = rel(Uf, X.merge_parts(parts, e.qkv, e.shape))
+                if want[t] > 0:
+                    cerr = max(cerr, err)
+                else:
+                    herr = max(herr, err)
+        check(f"{tag}: bulk steps apply H + c (O - H) (c from the rule), gap steps H, c = 1 steps O bitwise",
+              cerr < 1e-5 and herr < 1e-5 and ok_one, f"max rel {cerr:.1e} / {herr:.1e}")
+        check(f"{tag}: applied update identical on both datacenters (every step)", ok_both)
+        print(f"[r{RANK}] {tag}: factors {[want[t] for t in range(1, steps)]}", flush=True)
+
+
+# ------------------------------------------------------------------------------------------------
+# 16. Delay tests: whole message late, head late, damped bulk step (brief L6, 2026-12-25)
+# ------------------------------------------------------------------------------------------------
+
+# the L5 module (code snapshot p-23adf5abf58c of the N screens): reference for "everything existing unchanged"
+L5_MODULE = os.environ.get("XDC_L5_MODULE", "/iopsstor/scratch/cscs/yqin/mbcscs/code/mb-c0e164ed2a_mlm-a0f793dfa4_p-23adf5abf58c/"
+                           "3rdparty/Megatron-LM/megatron/core/optimizer/xdc_codec.py")
+L5_SHA256 = "e204703b0e7cf41511118e6beba927916d41e881f02ea443fa7c2fc526e0dd06"
+L6_LINKS = {"5:acc:alllag:1": "5aalllag1", "5:acc:alllag:2": "5aalllag2", "5:acc:headlag:1": "5aheadlag1",
+            "10:drop:headlag:3": "10dheadlag3"}
+
+
+def load_l5_module():
+    import hashlib
+
+    if not os.path.exists(L5_MODULE):
+        return None, "missing"
+    sha = hashlib.sha256(open(L5_MODULE, "rb").read()).hexdigest()
+    if sha != L5_SHA256:
+        return None, f"sha256 {sha[:16]}"
+    spec_o = importlib.util.spec_from_file_location("xdc_codec_l5", L5_MODULE)
+    mod = importlib.util.module_from_spec(spec_o)
+    spec_o.loader.exec_module(mod)
+    return mod, sha[:16]
+
+
+def test_delay_pure():
+    a, h, b = X.parse_link("5:acc:alllag:2"), X.parse_link("5:acc:headlag:1"), X.parse_link("5:acc:lag:1")
+    ok = ((a["kind"], a["lag"], a.get("late"), a["head"]) == ("lag", 2, "all", False)
+          and (h["kind"], h["lag"], h.get("late")) == ("lag", 1, "head") and b.get("late", "bulk") == "bulk")
+    ok &= all(X.link_tag(X.parse_link(s)) == t for s, t in L6_LINKS.items()) and X.link_tag(b) == "5alag1"
+    ok &= all(X.link_step(a, n) == "send" and X.link_step(h, n) == "send" for n in range(1, 6))
+    check("parse_link / link_tag (= launch.sh's) / link_step for alllag:d and headlag:d; lag:d unchanged", ok)
+    bad = []
+    for s in ("5:acc:alllag:0", "5:acc:headlag:1+h", "5:acc:alllag:1+pkt:0.1", "5:acc:headlag", "5:acc:alllag:1:2"):
+        try:
+            X.parse_link(s)
+            bad.append(s)
+        except ValueError:
+            pass
+    try:
+        X.configure("B", 1.4, None, ef=True, link="5:acc:headlag:1", gap="head")
+        bad.append("gap head with headlag accepted")
+    except ValueError:
+        pass
+    try:
+        X.configure("B", 1.4, None, ef=True, link="5:acc:alllag:1", gap="head")
+        X.configure("B", 1.4, None, ef=True, link="5:acc:headlag:1", catchup="0.5")
+    except ValueError as err:
+        bad.append(f"refused: {err}")
+    check("malformed alllag / headlag specs and gap head with headlag refused; gap head with alllag and catch-up with "
+          "headlag accepted", not bad, f"{bad}")
+    ok = True
+    for spec, want in (("5:acc:alllag:2", lambda n: n <= 2), ("5:acc:headlag:2", lambda n: False), ("5:acc:lag:2", lambda n: n <= 2)):
+        X.configure("B", 1.4, None, ef=True, link=spec, catchup="0.5")
+        c = X._codec
+        c.ready = True
+        for n in range(1, 9):
+            c.n_coded = n - 1
+            X.set_step(900 + n)
+            ok &= c._no_bulk_now() == want(n) and c.catchup_now() == (0.0 if want(n) else 0.5)
+    X._codec = X._cfg = None
+    check("bulk steps: alllag:2 and lag:2 from n = 3 on, headlag:2 every step; catch-up 0.5 exactly there", ok)
+
+
+def delay_checks(tag, R, d, mode, steps, P):
+    """alllag (mode all): view_n = message_(n-d) bitwise, 0 for n <= d (decoded sum 0, momentum only decays); headlag
+    (mode head): view_n = head_(n-d) + bulk_n bitwise, bulk_n for n <= d. Sender = per:1's: residual formula bitwise,
+    first coded step bitwise per:1, bits all bins; applied views + pieces in flight = sum of messages."""
+    ok_late = ok_view = ok_res = ok_zero = True
+    tel = mom = 0.0
+    for e in R["cdc"].entries:
+        for t in range(1, steps):
+            st = R["info"][t][e.name]
+            key = "msg32" if mode == "all" else "head"
+            want = R["info"][t - d][e.name][key] if t > d else None
+            late = st["late"]
+            ok_late &= (late is None) == (want is None) and (want is None or torch.equal(late, want))
+            if mode == "all":
+                v = late if late is not None else torch.zeros_like(st["msg32"])
+            else:
+                v = late + st["bulk"] if late is not None else st["bulk"]
+            ok_view &= torch.equal(st["view32"], v) and torch.equal(st["view16"], (v / 2).to(st["view16"].dtype))
+            prev = R["info"][t - 1][e.name]["eps32"] if t >= 2 else torch.zeros_like(st["eps32"])
+            ref = (st["msg32"] / 2).to(st["view16"].dtype).float() * 2
+            ok_res &= torch.equal(st["eps32"], (st["A32"] + prev) - ref)
+        key = "msg32" if mode == "all" else "head"
+        sv = sum(R["info"][t][e.name]["view32"].double() for t in range(1, steps))
+        sm = sum(R["info"][t][e.name]["msg32"].double() for t in range(1, steps))
+        fl = sum(R["info"][t][e.name][key].double() for t in range(max(1, steps - d), steps))
+        tel = max(tel, rel(sv + fl, sm))
+    if mode == "all":  # the first d coded steps: nothing applied, Muon on its momentum alone
+        for t in range(1, d + 1):
+            ok_zero &= int(torch.count_nonzero(R["rec"][t][0])) == 0
+            mom = max(mom, max(rel(m1, 0.95 * m0) for m0, m1 in zip(R["rec"][t - 1][1], R["rec"][t][1])))
+        check(f"{tag}: coded steps 1-{d}: decoded sums exactly 0, momenta = 0.95 x the previous (Muon on momentum alone)",
+              ok_zero and mom < 1e-6, f"max rel {mom:.1e}")
+    what = "message" if mode == "all" else "head piece"
+    check(f"{tag}: the {what} applied at n is that of n - {d} bitwise, none before step 1 + {d}", ok_late)
+    check(f"{tag}: view = {'message_(n-d)' if mode == 'all' else 'head_(n-d) + bulk_n'} (fp32), as sent = its bf16 / 2, bitwise", ok_view)
+    check(f"{tag}: residual = A + eps_(n-1) - message as sent without lag (bitwise, every step)", ok_res)
+    check(f"{tag}: applied views + pieces in flight = sum of the messages", tel < 1e-5, f"max rel {tel:.1e}")
+    first = all(torch.equal(R["info"][1][n]["msg32"], P["info"][1][n]["msg"].float()) and torch.equal(R["info"][1][n]["eps"], P["info"][1][n]["eps"])
+                for n in R["info"][1])
+    first &= [r["bits"] for r in R["rows"] if r["step"] == "101"] == [r["bits"] for r in P["rows"] if r["step"] == "101"]
+    check(f"{tag}: first coded step (same state) = 5:acc:per:1 bitwise: message, eps, bits", first)
+    berr = max(abs(float(r["bits"]) - R["exp_bits"][(int(r["step"]), r["kind"])]) / R["exp_bits"][(int(r["step"]), r["kind"])] for r in R["rows"])
+    check(f"{tag}: CSV bits = all bins every step, send 1", berr < 1e-9 and all(float(r["send"]) == 1.0 for r in R["rows"]),
+          f"max rel {berr:.1e}")
+
+
+def catchup_spy_checks(tag, R, want):
+    """With the spies: steps with want[t] = c > 0 apply H + c (O - H), steps with 0 apply O bitwise (no gap head here)."""
+    cerr, ok_o, ok_both = 0.0, True, True
+    for t in range(1, len(want)):
+        for e in R["cdc"].entries:
+            O, Uf = R["spy"]["O"][t][e.name], R["spy"]["U"][t][e.name]
+            ok_both &= same_on_both(Uf)
+            if want[t] == 0.0:
+                ok_o &= torch.equal(Uf, O)
+                continue
+            parts = []
+            for p, Op, (Ub, hh, tau, dd, T, ch) in zip(e.parts, X.split_parts(O.contiguous(), e.qkv), R["spy"]["B"][t][e.name]):
+                Ow = X.wide(Op, T).float()
+                H = head_projection(Ow, Ub, hh, tau, dd, ch)[0]
+                parts.append(X.wide(H + want[t] * (Ow - H), T))
+            cerr = max(cerr, rel(Uf, X.merge_parts(parts, e.qkv, e.shape)))
+    col = defaultdict(set)
+    for r in R["rows"]:
+        col[int(r["step"]) - 100].add(float(r["catchup"]))
+    check(f"{tag}: bulk steps apply H + c (O - H), steps without a bulk apply O bitwise", cerr < 1e-5 and ok_o, f"max rel {cerr:.1e}")
+    check(f"{tag}: applied update identical on both datacenters; CSV catchup = c on bulk steps, 0 otherwise",
+          ok_both and all(col[t] == {want[t]} for t in range(1, len(want))))
+
+
+def test_delay_glue():
+    keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+    steps = 9
+    P = run_link("l6-per1", steps, link="5:acc:per:1", spy=True)
+    for spec, d, mode in (("5:acc:alllag:1", 1, "all"), ("5:acc:alllag:2", 2, "all"), ("5:acc:headlag:1", 1, "head"),
+                          ("5:acc:headlag:2", 2, "head")):
+        R = run_link(f"l6-{X.link_tag(X.parse_link(spec))}", steps, link=spec)
+        link_common_checks(spec, R, steps)
+        delay_checks(spec, R, d, mode, steps, P)
+        print(f"[r{RANK}] {spec}: bits/value {R['bits']:.4f}", flush=True)
+    # damped bulk step on a link without impairment (per:1 = plain B + EF) and with the bulk two steps late
+    C = run_link("l6-per1-cu0.5", steps, link="5:acc:per:1", extra=dict(catchup="0.5"), spy=True)
+    link_common_checks("5:acc:per:1 catch-up 0.5", C, steps)
+    ok = all(torch.equal(a[0], b[0]) and all(torch.equal(x, y) for x, y in zip(a[1], b[1])) for a, b in zip(C["rec"], P["rec"]))
+    ok &= all(torch.equal(C["spy"]["O"][t][n], P["spy"]["O"][t][n]) for t in range(steps) for n in C["spy"]["O"][t])
+    check("5:acc:per:1 catch-up 0.5: decoded sums, momenta and Muon's O bitwise = per:1 without the knob; every CSV column "
+          "but catchup", ok and same_rows(C["rows"], P["rows"], [f for f in keep if f != "catchup"]))
+    catchup_spy_checks("5:acc:per:1 catch-up 0.5", C, [0.0] + [0.5] * (steps - 1))
+    one = run_link("l6-per1-cu1", steps, link="5:acc:per:1", extra=dict(catchup="1"))
+    check("5:acc:per:1 catch-up 1 = no knob bitwise (sums, momenta, weights; every CSV column but catchup)",
+          same_run(one["rec"], P["rec"]) and same_rows(one["rows"], P["rows"], [f for f in keep if f != "catchup"]))
+    G = run_link("l6-lag2-cu0.5", steps, link="5:acc:lag:2", extra=dict(catchup="0.5"), spy=True)
+    link_common_checks("5:acc:lag:2 catch-up 0.5", G, steps)
+    catchup_spy_checks("5:acc:lag:2 catch-up 0.5", G, [0.0, 0.0, 0.0] + [0.5] * (steps - 3))
+    # everything that existed: the L5 module bitwise
+    l5, info = load_l5_module()
+    check("L5 module loaded (unchanged-paths comparison)", l5 is not None, f"{L5_MODULE}: {info}")
+    if l5 is not None:
+        check("LOG_FIELDS unchanged since L5", tuple(X.LOG_FIELDS) == tuple(l5.LOG_FIELDS))
+        for spec, extra in (("5:acc:lag:1", None), ("5:acc:per:2+lag:1", dict(gap="head", catchup="2")),
+                            ("5:acc:per:2", dict(gap="head", catchup="auto")), ("5:acc:lag:1+pkt:0.3+h", None)):
+            tag = X.link_tag(X.parse_link(spec)) + ("-" + "-".join(f"{k}{v}" for k, v in extra.items()) if extra else "")
+            a = run_link(f"l6-new-{tag}", steps, link=spec, extra=extra)
+            c = run_link(f"l6-l5-{tag}", steps, link=spec, extra=extra, mod=l5)
+            check(f"{spec} {extra or ''}: = the L5 module bitwise (sums, momenta, weights every step; every CSV column)",
+                  same_run(a["rec"], c["rec"]) and same_rows(a["rows"], c["rows"], keep), f"{len(a['rows'])} rows")
+
+
+# ------------------------------------------------------------------------------------------------
+# 17. Own gradient now, the other datacenter's part late (brief L7, 2026-12-25)
+# ------------------------------------------------------------------------------------------------
+
+# the L6 module (code snapshot p-09fc15b2feeb of the Q screens, capstor build): reference for "everything existing unchanged"
+L6_MODULE = os.environ.get("XDC_L6_MODULE", "/capstor/scratch/cscs/yqin/mbcscs/code-l6/mb-c0e164ed2a_mlm-a0f793dfa4_p-09fc15b2feeb/"
+                           "3rdparty/Megatron-LM/megatron/core/optimizer/xdc_codec.py")
+L6_SHA256 = "11ac98554884dcbb8c93a6c32262ce6297fb99da6f5822dd7b6b5294a0471106"
+L7_LINKS = {"5:acc:own:1": "5aown1", "5:acc:own:8": "5aown8", "5:acc:own:inf": "5aowninf", "10:drop:own:2": "10down2"}
+
+
+def load_l6_module():
+    import hashlib
+
+    if not os.path.exists(L6_MODULE):
+        return None, "missing"
+    sha = hashlib.sha256(open(L6_MODULE, "rb").read()).hexdigest()
+    if sha != L6_SHA256:
+        return None, f"sha256 {sha[:16]}"
+    spec_o = importlib.util.spec_from_file_location("xdc_codec_l6", L6_MODULE)
+    mod = importlib.util.module_from_spec(spec_o)
+    spec_o.loader.exec_module(mod)
+    return mod, sha[:16]
+
+
+def gather2(x):
+    xs = [torch.empty_like(x) for _ in range(WORLD)]
+    dist.all_gather(xs, x.contiguous())
+    return xs
+
+
+def test_own_pure():
+    o, i = X.parse_link("5:acc:own:2"), X.parse_link("5:acc:own:inf")
+    ok = ((o["kind"], o.get("late"), o["own"], o["lag"], o["head"]) == ("lag", "own", 2, 2, False)
+          and (i["kind"], i.get("late"), i["own"], i["lag"]) == ("lag", "own", "inf", 0))
+    ok &= all(X.link_tag(X.parse_link(s)) == t for s, t in L7_LINKS.items())
+    ok &= all(X.link_step(o, n) == "send" and X.link_step(i, n) == "send" for n in range(1, 5))
+    check("parse_link / link_tag (= launch.sh's) / link_step for own:d and own:inf", ok)
+    bad = []
+    for s in ("5:acc:own:0", "5:acc:own:x", "5:acc:own:1+h", "5:acc:own:1+pkt:0.1", "5:acc:own", "5:acc:own:1:2"):
+        try:
+            X.parse_link(s)
+            bad.append(s)
+        except ValueError:
+            pass
+    for kw in (dict(gap="head"), dict(catchup="0.5"), dict(dark="hold")):
+        try:
+            X.configure("B", 1.4, None, ef=True, link="5:acc:own:1", **kw)
+            bad.append(str(kw))
+        except ValueError:
+            pass
+    X._codec = X._cfg = None
+    check("malformed own specs refused; own with gap head, catch-up or dark hold refused", not bad, f"{bad}")
+
+
+def own_checks(tag, R, d, steps, P):
+    """own:d (d None = inf). Rank 0 = A puts a_n - a_(n-d)/2 (a_n for n <= d), rank 1 = B puts b_hat_(n-d)/2 (0): the views
+    bitwise against independent copies (gathered from both ranks); the decoded sum = a_n + (b_hat_(n-d) - a_(n-d))/2 to
+    the buffer's rounding; the total over the run = sum (a + b_hat)/2 up to the last d steps; the sender is per:1's."""
+    ok_view = ok_res = ok_inf = True
+    gerr = terr = 0.0
+    for e in R["cdc"].entries:
+        a, b, S = {}, {}, {}
+        for t in range(1, steps):
+            st = R["info"][t][e.name]
+            a[t] = gather2(st["A32"])[0]
+            b[t] = gather2(st["msg32"])[1]
+            S[t] = e.slice(R["rec"][t][0]).float()
+        for t in range(1, steps):
+            st = R["info"][t][e.name]
+            late = d is not None and t > d
+            if RANK == 0:
+                want = a[t] - 0.5 * a[t - d] if late else a[t]
+            else:
+                want = 0.5 * b[t - d] if late else torch.zeros_like(st["msg32"])
+            ok_view &= torch.equal(st["view32"], want) and torch.equal(st["view16"], want.to(st["view16"].dtype))
+            G = a[t].double() + (0.5 * (b[t - d].double() - a[t - d].double()) if late else 0.0)
+            gerr = max(gerr, rel(S[t].double(), G))
+            if d is None:
+                ok_inf &= torch.equal(S[t], a[t])
+            prev = R["info"][t - 1][e.name]["eps32"] if t >= 2 else torch.zeros_like(st["eps32"])
+            ref = (st["msg32"] / 2).to(st["view16"].dtype).float() * 2
+            ok_res &= torch.equal(st["eps32"], (st["A32"] + prev) - ref)
+        T = steps - 1
+        tot = sum(S[t].double() for t in range(1, steps))
+        if d is None:
+            want_tot = sum(a[t].double() for t in range(1, steps))
+        else:
+            want_tot = sum(0.5 * (a[t].double() + b[t].double()) for t in range(1, steps))
+            want_tot = want_tot + sum(0.5 * (a[t].double() - b[t].double()) for t in range(max(1, T - d + 1), steps))
+        terr = max(terr, rel(tot, want_tot))
+    dd = "inf" if d is None else d
+    check(f"{tag}: views bitwise: A (rank 0) a_n - a_(n-{dd})/2, B (rank 1) b_hat_(n-{dd})/2; a_n alone and 0 before step 1 + d",
+          ok_view)
+    check(f"{tag}: decoded sum = a_n + (b_hat_(n-d) - a_(n-d))/2 (from independent copies, to the bf16 buffer's rounding)",
+          gerr < 1e-2, f"max rel {gerr:.1e}")
+    check(f"{tag}: total over the run = sum (a + b_hat)/2 up to the last d steps in flight (own:inf: sum a)", terr < 1e-2,
+          f"max rel {terr:.1e}")
+    if d is None:
+        check(f"{tag}: never corrected: decoded sum = A's own gradient exactly, every step", ok_inf)
+    check(f"{tag}: residual = A + eps_(n-1) - message as sent (per:1's formula, bitwise, every step)", ok_res)
+    first = all(torch.equal(R["info"][1][n]["msg32"], P["info"][1][n]["msg"].float()) and torch.equal(R["info"][1][n]["eps"], P["info"][1][n]["eps"])
+                for n in R["info"][1])
+    first &= [r["bits"] for r in R["rows"] if r["step"] == "101"] == [r["bits"] for r in P["rows"] if r["step"] == "101"]
+    check(f"{tag}: first coded step (same state) = 5:acc:per:1 bitwise: message, eps, bits", first)
+    berr = max(abs(float(r["bits"]) - R["exp_bits"][(int(r["step"]), r["kind"])]) / R["exp_bits"][(int(r["step"]), r["kind"])] for r in R["rows"])
+    check(f"{tag}: CSV bits = all bins every step (both instances' messages), send 1",
+          berr < 1e-9 and all(float(r["send"]) == 1.0 for r in R["rows"]), f"max rel {berr:.1e}")
+
+
+def test_own_glue():
+    keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+    P = run_link("l7-per1", 3, link="5:acc:per:1")
+    for spec, d, steps in (("5:acc:own:1", 1, 13), ("5:acc:own:2", 2, 13), ("5:acc:own:8", 8, 13), ("5:acc:own:inf", None, 9)):
+        R = run_link(f"l7-{X.link_tag(X.parse_link(spec))}", steps, link=spec)
+        link_common_checks(spec, R, steps)
+        own_checks(spec, R, d, steps, P)
+        print(f"[r{RANK}] {spec}: bits/value {R['bits']:.4f}", flush=True)
+    l6, info = load_l6_module()
+    check("L6 module loaded (unchanged-paths comparison)", l6 is not None, f"{L6_MODULE}: {info}")
+    if l6 is not None:
+        check("LOG_FIELDS unchanged since L6", tuple(X.LOG_FIELDS) == tuple(l6.LOG_FIELDS))
+        for spec, extra in (("5:acc:lag:1", None), ("5:acc:alllag:1", None), ("5:acc:per:1", dict(catchup="0.5"))):
+            tag = X.link_tag(X.parse_link(spec)) + ("-cu0.5" if extra else "")
+            a = run_link(f"l7-new-{tag}", 7, link=spec, extra=extra)
+            c = run_link(f"l7-l6-{tag}", 7, link=spec, extra=extra, mod=l6)
+            check(f"{spec} {extra or ''}: = the L6 module bitwise (sums, momenta, weights every step; every CSV column)",
+                  same_run(a["rec"], c["rec"]) and same_rows(a["rows"], c["rows"], keep), f"{len(a['rows'])} rows")
+
+
+# ------------------------------------------------------------------------------------------------
+# 18. Two weight sets (brief L8)
+# ------------------------------------------------------------------------------------------------
+
+# the L7 module (capstor code snapshot of brief L7, p-c611ca2b34cb): reference for "everything else unchanged"
+L7_MODULE = os.environ.get("XDC_L7_MODULE", "/capstor/scratch/cscs/yqin/mbcscs/code-l7/mb-c0e164ed2a_mlm-a0f793dfa4_p-c611ca2b34cb/"
+                           "3rdparty/Megatron-LM/megatron/core/optimizer/xdc_codec.py")
+L7_SHA256 = "2c12925957ace428cc6caa95ba2f14f51d654f75851737e80305a9649c0c8220"
+L8_LINKS = {"5:acc:own2:1": "5aown2d1", "5:acc:own2:8": "5aown2d8", "5:acc:own2:12": "5aown2d12", "10:drop:own2:2": "10down2d2"}
+CLIP = {4: 0.8}  # run_link's clip factor per glue step (1 elsewhere)
+
+
+def load_l7_module():
+    import hashlib
+
+    if not os.path.exists(L7_MODULE):
+        return None, "missing"
+    sha = hashlib.sha256(open(L7_MODULE, "rb").read()).hexdigest()
+    if sha != L7_SHA256:
+        return None, f"sha256 {sha[:16]}"
+    spec_o = importlib.util.spec_from_file_location("xdc_codec_l7", L7_MODULE)
+    mod = importlib.util.module_from_spec(spec_o)
+    spec_o.loader.exec_module(mod)
+    return mod, sha[:16]
+
+
+def test_own2_pure():
+    o = X.parse_link("5:acc:own2:2")
+    ok = (o["kind"], o["k"], o.get("late"), o.get("own2"), o["lag"], o["head"]) == ("per", 1, "own2", 2, 0, False)
+    ok &= all(X.link_tag(X.parse_link(s)) == t for s, t in L8_LINKS.items())
+    ok &= all(X.link_step(o, n) == "send" for n in range(1, 5)) and X.link_jbar(o) == 1.0
+    check("parse_link / link_tag (= launch.sh's) / link_step for own2:d (the exchange is per:1's)", ok, f"{o}")
+    bad = []
+    for s in ("5:acc:own2:0", "5:acc:own2:x", "5:acc:own2:1+h", "5:acc:own2:inf", "5:acc:own2", "5:acc:own2:1:2",
+              "5:acc:own2:1+lag:1"):
+        try:
+            X.parse_link(s)
+            bad.append(s)
+        except ValueError:
+            pass
+    for kw in (dict(link="5:acc:own2:1", gap="head"), dict(link="5:acc:own2:1", catchup="0.5"),
+               dict(link="5:acc:own2:1", dark="hold"), dict(link="5:acc:per:1", avg=25), dict(avg=25),
+               dict(link="5:acc:own:2", avg=25), dict(link="5:acc:own2:1", avg=-1), dict(link="5:acc:own2:1", avg=True),
+               dict(link="5:acc:own2:1", avg=2.5)):
+        try:
+            X.configure("B", 1.4, None, ef=True, **kw)
+            bad.append(str(kw))
+        except ValueError:
+            pass
+    X.configure("B", 1.4, None, ef=True, link="5:acc:own2:4", avg=25)
+    acc = X._codec.own2 == 4 and X._codec.avg == 25 and X._cfg.get("avg") == 25
+    X.configure("B", 1.4, None, ef=True, link="5:acc:own2:4")
+    acc &= X._codec.own2 == 4 and X._codec.avg == 0 and "avg" not in X._cfg
+    X.configure("B", 1.4, None, ef=True, link="5:acc:per:1")
+    acc &= X._codec.own2 == 0 and X._codec.avg == 0 and "avg" not in X._cfg
+    X._codec = X._cfg = None
+    check("malformed own2 specs refused; own2 with gap head, catch-up or dark hold refused; avg without own2 or not an "
+          "integer >= 0 refused", not bad, f"{bad}")
+    check("configure: own2:4 with avg 25 -> own2 4, avg 25; without avg 0 (no avg key in the config then)", acc)
+
+
+def own2_weight_rows(R, t, avg_steps=()):
+    """Expected xdc_w columns of glue step t (coded step t) per part kind from the recorded weights (fp32 as the module:
+    W - W_other = 2 W - (W^A + W^B)); None on an averaging step (the recorded weights are after the averaging)."""
+    if t in avg_steps:
+        return None
+    names = list(SHAPES)
+    exp = defaultdict(lambda: [0.0, 0.0, 0.0])
+    for e in R["cdc"].entries:
+        i = names.index(e.name)
+        W, Wp = R["rec"][t][2][i], R["rec"][t - 1][2][i]
+        Wo = gather2(W)[1 - RANK]
+        D = 2.0 * W - (W + Wo)
+        for p, a, b, c in zip(e.parts, X.split_parts(W, e.qkv), X.split_parts(D, e.qkv), X.split_parts(W - Wp, e.qkv)):
+            s = exp[p.kind]
+            s[0] += float(X.s64(a))
+            s[1] += float(X.s64(b))
+            s[2] += float(X.s64(c))
+    return exp
+
+
+def own2_checks(tag, R, P, d, steps):
+    """own2:d against per:1 (P, the same gradients; the glue's gradients do not depend on the weights)."""
+    T = steps - 1
+    names = list(SHAPES)
+    keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+    ex = all(torch.equal(R["rec"][t][0], P["rec"][t][0]) for t in range(steps))
+    ex &= all(torch.equal(R["info"][t][n]["msg32"], P["info"][t][n]["msg32"]) and torch.equal(R["info"][t][n]["eps32"], P["info"][t][n]["eps32"])
+              for t in range(1, steps) for n in R["info"][t])
+    check(f"{tag}: exchange = 5:acc:per:1 bitwise (decoded sums every step, messages, residuals)", ex)
+    check(f"{tag}: main CSV = 5:acc:per:1's bitwise, every column but timings (bits, errors, shadow diagnostics, flags 0)",
+          same_rows(R["rows"], P["rows"], keep) and R["flags_ok"], f"{len(R['rows'])} rows")
+    check(f"{tag}: bases bitwise identical on both datacenters, decoded sums and uncoded gradient values too (every step)",
+          R["ok_basis"] and R["ok_sum"])
+    prox = all(torch.equal(e.mprox, P["rec"][-1][1][names.index(e.name)]) for e in R["cdc"].entries)
+    check(f"{tag}: shared proxy momentum = per:1's Muon momentum bitwise (end of run)", prox)
+    ok_bit = ok_mom = True
+    aerr = terr = derr = 0.0
+    for e in R["cdc"].entries:
+        i = names.index(e.name)
+        x = {t: R["info"][t][e.name]["A32"] for t in range(1, steps)}  # own uncoded gradient (units of the mean)
+        g = {t: e.slice(R["rec"][t][0]).float() for t in range(1, steps)}  # decoded mean
+        for t in range(1, steps):
+            app = R["applied"][t][e.name]
+            late = t > d
+            c = CLIP.get(t, 1.0)
+            if c == 1.0:
+                ok_bit &= torch.equal(app, x[t] + (g[t - d] - x[t - d]) if late else x[t])
+            G64 = x[t].double() + ((g[t - d].double() - x[t - d].double()) if late else 0.0)
+            aerr = max(aerr, rel(app.double(), c * G64))
+            ok_mom &= torch.equal(R["rec"][t][1][i], torch.lerp(R["rec"][t - 1][1][i], app, 1 - 0.95))
+        tot = sum(R["applied"][t][e.name].double() / CLIP.get(t, 1.0) for t in range(1, steps))
+        last = sum(x[t].double() for t in range(max(1, T - d + 1), steps))
+        want = sum(g[t].double() for t in range(1, T - d + 1)) + last if T > d else last
+        terr = max(terr, rel(tot, want))
+        ta, la = gather2(tot), gather2(last)
+        derr = max(derr, rel(ta[0] - ta[1], la[0] - la[1]))
+    check(f"{tag}: applied = x_n - x_(n-{d}) + g_hat_(n-{d}) (x_n for n <= {d}) bitwise from independent copies (fp32), "
+          f"times the clip factor", ok_bit and aerr < 1e-6, f"max rel {aerr:.1e} against float64")
+    check(f"{tag}: each datacenter's Muon momentum = lerp(M, applied, 1 - mu) bitwise (its own state, every step)", ok_mom)
+    check(f"{tag}: applied total = sum g_hat up to n - {d} + the last {d} own gradients; the two datacenters' totals differ "
+          f"by their last {d} own gradients (fp32 rounding)", terr < 1e-6 and derr < 1e-5, f"rel {terr:.1e}, {derr:.1e}")
+    werr, wpos = 0.0, True
+    for t in range(1, steps):
+        exp = own2_weight_rows(R, t)
+        rows = {r["kind"]: r for r in R["wrows"] if int(r["step"]) == 100 + t}
+        wpos &= set(rows) == set(exp) and all(float(r["wd2"]) > 0 and float(r["avg"]) == 0.0 for r in rows.values())
+        for k, (w2, wd2, wm2) in exp.items():
+            r = rows.get(k)
+            if r is None:
+                werr = float("inf")
+                continue
+            for col, v in (("w2", w2), ("wd2", wd2), ("wm2", wm2)):
+                werr = max(werr, abs(float(r[col]) - v) / max(abs(v), 1e-300))
+            werr = max(werr, abs(float(r["wdist"]) - math.sqrt(wd2 / w2)) / math.sqrt(wd2 / w2),
+                       abs(float(r["wmove"]) - math.sqrt(wm2 / w2)) / math.sqrt(wm2 / w2))
+    check(f"{tag}: xdc_w rows every coded step and part kind: w2, wd2 = |W^A - W^B|^2, wm2 = |W_n - W_(n-1)|^2, wdist, wmove "
+          f"= own count from the recorded weights", werr < 1e-6, f"max rel {werr:.1e}")
+    differ = not all(same_on_both(w) for w in R["rec"][-1][2]) and not all(same_on_both(m) for m in R["rec"][-1][1])
+    check(f"{tag}: weights differ between the datacenters (wd2 > 0 from the first coded step, avg 0), Muon momenta differ too",
+          wpos and differ)
+    adam = all(same_on_both(a[0]) and same_on_both(a[1]) and same_on_both(a[2]) for a in R["adam"])
+    check(f"{tag}: Adam parameter and state bitwise equal on both datacenters every step (its gradient, computed at each "
+          f"datacenter's own weights, differed and was averaged)", adam and R["adam_gdiff"])
+
+
+def own2_avg_checks(tag, A, R2, P, avg, steps):
+    """own2:2 with averaging every avg coded steps against own2:2 without (R2) and per:1 (P)."""
+    names = list(SHAPES)
+    keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+    avg_steps = {t for t in range(1, steps) if t % avg == 0}
+    ex = all(torch.equal(A["rec"][t][0], P["rec"][t][0]) for t in range(steps)) and same_rows(A["rows"], P["rows"], keep)
+    check(f"{tag}: exchange and main CSV = 5:acc:per:1's bitwise (averaging touches the weights only)", ex and A["ok_basis"])
+    eq = [all(same_on_both(w) for w in A["rec"][t][2]) == (t in avg_steps) for t in range(1, steps)]
+    check(f"{tag}: weights bitwise equal on both datacenters exactly right after the averaging steps (n = "
+          f"{sorted(avg_steps)}), different after every other coded step", all(eq), f"{eq}")
+    t = avg
+    pre = all(torch.equal(a, b) for s in range(t) for a, b in zip(A["rec"][s][2], R2["rec"][s][2]))
+    mean = True
+    for i in range(len(names)):
+        ws = gather2(R2["rec"][t][2][i])
+        mean &= torch.equal(A["rec"][t][2][i], (ws[0] + ws[1]) * 0.5)
+    check(f"{tag}: before the first averaging the weights are those of the run without it; right after it they are the "
+          f"mean of that run's two weight sets bitwise", pre and mean)
+    mom = all(torch.equal(a, b) for s in range(steps) for a, b in zip(A["rec"][s][1], R2["rec"][s][1]))
+    mom_diff = not all(same_on_both(m) for m in A["rec"][-1][1])
+    check(f"{tag}: Muon momenta not averaged: bitwise those of the run without averaging every step, different on the two "
+          f"datacenters", mom and mom_diff)
+    av = {int(r["step"]) - 100 for r in A["wrows"] if float(r["avg"]) == 1.0}
+    got = {int(r["step"]) - 100 for r in A["wrows"]}
+    check(f"{tag}: xdc_w avg = 1 exactly on the averaging steps, rows every coded step, wd2 > 0 on every step (before the "
+          f"averaging)", av == avg_steps and got == set(range(1, steps)) and all(float(r["wd2"]) > 0 for r in A["wrows"]))
+    werr = 0.0
+    for t in range(1, steps):
+        exp = own2_weight_rows(A, t, avg_steps)
+        if exp is None:
+            continue
+        rows = {r["kind"]: r for r in A["wrows"] if int(r["step"]) == 100 + t}
+        for k, (w2, wd2, wm2) in exp.items():
+            for col, v in (("w2", w2), ("wd2", wd2), ("wm2", wm2)):
+                werr = max(werr, abs(float(rows[k][col]) - v) / max(abs(v), 1e-300))
+    check(f"{tag}: on the other steps w2, wd2 and wm2 = own count (wm2 of the step after an averaging from the averaged "
+          f"weights)", werr < 1e-6, f"max rel {werr:.1e}")
+    if (steps - 1) in avg_steps:
+        both = [same_on_both(m.detach()) for m in A["models"]]  # every collective on both ranks, no short cut
+        mp = all(both) and all(torch.equal(m.detach(), w.detach().to(m.dtype)) for m, w in zip(A["models"], A["mains"]))
+        check(f"{tag}: model params = the averaged main params (bf16) on both datacenters after an averaging step", mp)
+    adam = all(same_on_both(a[0]) and same_on_both(a[1]) and same_on_both(a[2]) for a in A["adam"])
+    check(f"{tag}: Adam parameter and state bitwise equal on both datacenters every step", adam and A["adam_gdiff"])
+
+
+def test_own2_glue():
+    steps = 13
+    P = run_link("l8-per1", steps, link="5:acc:per:1", adam=True, adam_avg=True, applied=True)
+    runs = {}
+    for d in (1, 2, 8):
+        spec = f"5:acc:own2:{d}"
+        R = runs[d] = run_link(f"l8-{X.link_tag(X.parse_link(spec))}", steps, link=spec, adam=True, adam_avg=True, applied=True)
+        own2_checks(spec, R, P, d, steps)
+        if RANK == 0:
+            w = [float(r["wdist"]) for r in R["wrows"]]
+            print(f"[r{RANK}] {spec}: bits/value {R['bits']:.4f}, wdist first {w[0]:.2e} last {w[-1]:.2e}", flush=True)
+    A = run_link("l8-own2d2-avg3", steps, link="5:acc:own2:2", extra=dict(avg=3), adam=True, adam_avg=True, applied=True)
+    own2_avg_checks("5:acc:own2:2 avg 3", A, runs[2], P, 3, steps)
+    l7, info = load_l7_module()
+    check("L7 module loaded (unchanged-paths comparison)", l7 is not None, f"{L7_MODULE}: {info}")
+    if l7 is not None:
+        keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+        check("LOG_FIELDS unchanged since L7", tuple(X.LOG_FIELDS) == tuple(l7.LOG_FIELDS))
+        for spec, extra in (("5:acc:per:1", None), ("5:acc:own:2", None), ("5:acc:per:2+lag:1", dict(gap="head", catchup="2"))):
+            tag = X.link_tag(X.parse_link(spec)) + ("-gh-cu2" if extra else "")
+            a = run_link(f"l8-new-{tag}", 7, link=spec, extra=extra, adam=True)
+            c = run_link(f"l8-l7-{tag}", 7, link=spec, extra=extra, adam=True, mod=l7)
+            same_adam = all(torch.equal(x[0], y[0]) for x, y in zip(a["adam"], c["adam"]))
+            check(f"{spec} {extra or ''}: = the L7 module bitwise (sums, momenta, weights, Adam every step; every CSV column; "
+                  f"no xdc_w CSV)", same_run(a["rec"], c["rec"]) and same_rows(a["rows"], c["rows"], keep) and same_adam
+                  and not a["wrows"], f"{len(a['rows'])} rows")
+
+
+# ------------------------------------------------------------------------------------------------
+# 19. Own head now (brief L9)
+# ------------------------------------------------------------------------------------------------
+
+# the L8 module (capstor code snapshot of brief L8, p-b26b3d14e72d): reference for "everything else unchanged"
+L8_MODULE = os.environ.get("XDC_L8_MODULE", "/capstor/scratch/cscs/yqin/mbcscs/code-l8/mb-c0e164ed2a_mlm-a0f793dfa4_p-b26b3d14e72d/"
+                           "3rdparty/Megatron-LM/megatron/core/optimizer/xdc_codec.py")
+L8_SHA256 = "7c60a5c4cc46924587b23c0f9d8ee13d6f998dc1d8a459118d1e8d7419581d5a"
+L9_LINKS = {"5:acc:ownhead:1": "5aownhead1", "5:acc:ownhead:2": "5aownhead2", "5:acc:ownhead2:1": "5aownhead2d1",
+            "25:acc:ownhead2:2": "25aownhead2d2", "10:drop:ownhead:3": "10downhead3"}
+L9_STEPS = 10
+
+
+def load_l8_module():
+    import hashlib
+
+    if not os.path.exists(L8_MODULE):
+        return None, "missing"
+    sha = hashlib.sha256(open(L8_MODULE, "rb").read()).hexdigest()
+    if sha != L8_SHA256:
+        return None, f"sha256 {sha[:16]}"
+    spec_o = importlib.util.spec_from_file_location("xdc_codec_l8", L8_MODULE)
+    mod = importlib.util.module_from_spec(spec_o)
+    spec_o.loader.exec_module(mod)
+    return mod, sha[:16]
+
+
+def head_parts64(e, Xfull, factors):
+    """The head piece of every part of a matrix in float64 from the basis' raw factors of one step (the spy's (U, hh, tau,
+    d, transpose, ch)), not Basis.fwd / inv: V_full = Q D (Q = the Householder product of (hh, tau) applied to the
+    identity, D = the sign fix on its first m columns), C = U^T X V_full, kept where min(i, j) < ch, back = U C V_full^T.
+    Returns the wide head pieces (one per part)."""
+    out = []
+    for p, Xp, (U, hh, tau, d, T, ch) in zip(e.parts, X.split_parts(Xfull.double(), e.qkv), factors):
+        Xw = Xp.T if T else Xp
+        m, n = Xw.shape
+        Q = torch.ormqr(hh.double(), tau.double(), torch.eye(n, dtype=torch.float64, device=DEV), left=True, transpose=False)
+        V = Q.clone()
+        V[:, :m] *= d.double()
+        Ud = U.double()
+        L = (torch.minimum(torch.arange(m, device=DEV)[:, None], torch.arange(n, device=DEV)[None, :]) < ch).double()
+        out.append(Ud @ ((Ud.T @ Xw @ V) * L) @ V.T)
+    return out
+
+
+def head64(e, Xfull, factors):
+    """H(X) of a whole matrix (entry space, float64), head_parts64 merged back."""
+    return X.merge_parts([w.T if f[4] else w for w, f in zip(head_parts64(e, Xfull, factors), factors)], e.qkv, e.shape)
+
+
+def head_count(m, n, ch):
+    return m * n - (m - ch) * (n - ch)
+
+
+def test_ownhead_pure():
+    o, t = X.parse_link("5:acc:ownhead:2"), X.parse_link("25:acc:ownhead2:3")
+    ok = ((o["kind"], o.get("late"), o.get("ownhead"), o["lag"], o["head"], o.get("own2", 0)) == ("lag", "ownhead", 2, 2, False, 0)
+          and (t["kind"], t["k"], t.get("late"), t.get("ownhead"), t.get("own2"), t["lag"], t["hb"]) == ("per", 1, "ownhead2", 3, 3, 0, 5))
+    ok &= all(X.link_tag(X.parse_link(s)) == g for s, g in L9_LINKS.items())
+    ok &= all(X.link_step(o, n) == "send" and X.link_step(t, n) == "send" for n in range(1, 5))
+    check("parse_link / link_tag (= launch.sh's) / link_step for ownhead:d (kind lag as own:d) and ownhead2:d (as own2:d)", ok,
+          f"{o} {t}")
+    bad = []
+    for s in ("5:acc:ownhead:0", "5:acc:ownhead:x", "5:acc:ownhead:1+h", "5:acc:ownhead:inf", "5:acc:ownhead",
+              "5:acc:ownhead:1:2", "5:acc:ownhead2:0", "5:acc:ownhead2:1+h", "5:acc:ownhead2:inf", "5:acc:ownhead2:1+lag:1"):
+        try:
+            X.parse_link(s)
+            bad.append(s)
+        except ValueError:
+            pass
+    for lk in ("5:acc:ownhead:1", "5:acc:ownhead2:1"):
+        for kw in (dict(gap="head"), dict(catchup="0.5"), dict(dark="hold")):
+            try:
+                X.configure("B", 1.4, None, ef=True, link=lk, **kw)
+                bad.append(f"{lk} {kw}")
+            except ValueError:
+                pass
+    try:
+        X.configure("B", 1.4, None, ef=True, link="5:acc:ownhead:1", avg=25)
+        bad.append("ownhead avg 25")
+    except ValueError:
+        pass
+    X.configure("B", 1.4, None, ef=True, link="5:acc:ownhead2:2", avg=25)
+    acc = X._codec.own2 == 2 and X._codec.oh2 and not X._codec.ownhead and X._codec.avg == 25 and X._codec.lag == 0
+    X.configure("B", 1.4, None, ef=True, link="5:acc:ownhead:2")
+    acc &= X._codec.ownhead and not X._codec.oh2 and X._codec.own2 == 0 and X._codec.lag == 2 and not X._codec.own
+    X.configure("B", 1.4, None, ef=True, link="5:acc:own2:2")
+    acc &= not X._codec.ownhead and not X._codec.oh2
+    X._codec = X._cfg = None
+    check("malformed ownhead / ownhead2 specs refused; both with gap head, catch-up or dark hold refused; avg with ownhead "
+          "(one weight set) refused", not bad, f"{bad}")
+    check("configure: ownhead2:2 avg 25 -> own2 2 (two weight sets), lag 0; ownhead:2 -> lag 2 (as own:2), not own2", acc)
+
+
+def head_rows_checks(tag, R, steps, gsrc):
+    """xdc_h rows against an own count from the spy's basis factors (float64): head coefficients, |x|^2, |H(x)|^2,
+    |H(a) - H(b)|^2, |H(g_hat)|^2, hdiff; g_hat = the pure messages' mean (gsrc 'psum') or the decoded sum ('sum')."""
+    sp = R["spy"]
+    err, cnt_ok = 0.0, True
+    for t in range(1, steps):
+        exp = defaultdict(lambda: [0, 0.0, 0.0, 0.0, 0.0])
+        for e in R["cdc"].entries:
+            st = R["info"][t][e.name]
+            x = st["A32"]
+            xs = gather2(x)
+            g = st["psum32"] if gsrc == "psum" else e.slice(R["rec"][t][0]).float()
+            f = sp["B"][t][e.name]
+            hx, ha, hb, hg = (head_parts64(e, v, f) for v in (x, xs[0], xs[1], g))
+            for p, a, b, c, dd, gg, fac in zip(e.parts, hx, ha, hb, X.split_parts(x.double(), e.qkv), hg, f):
+                s = exp[p.kind]
+                s[0] += head_count(p.m, p.n, fac[5])
+                s[1] += float(X.s64(dd))
+                s[2] += float(X.s64(a))
+                s[3] += float(X.s64(b - c))
+                s[4] += float(X.s64(gg))
+        rows = {r["kind"]: r for r in R["hrows"] if int(r["step"]) == 100 + t}
+        cnt_ok &= set(rows) == set(exp)
+        for k, (nh, x2, hx2, hd2, hg2) in exp.items():
+            r = rows.get(k)
+            if r is None:
+                continue
+            cnt_ok &= int(r["head_values"]) == nh
+            for col, v in (("x2", x2), ("hx2", hx2), ("hd2", hd2), ("hg2", hg2)):
+                err = max(err, abs(float(r[col]) - v) / max(abs(v), 1e-300))
+            err = max(err, abs(float(r["hdiff"]) - math.sqrt(hd2 / hg2)) / math.sqrt(hd2 / hg2))
+    check(f"{tag}: xdc_h rows every coded step and part kind: head coefficients = the L-shaped count, |x|^2, |H(x)|^2, "
+          f"|H(a) - H(b)|^2, |H(g_hat)|^2, hdiff = own count from the basis factors (float64)", cnt_ok and err < 1e-3,
+          f"max rel {err:.1e}")
+
+
+def ownhead_checks(tag, R, P, d, steps):
+    """ownhead:d (one weight set). Rank 0 = A puts H_n(a_n) + a_hat_(n-d)/2 - H_(n-d)(a_(n-d)) (H_n(a_n) for n <= d), rank 1
+    = B puts b_hat_(n-d)/2 (0); H from the spy's basis factors in float64, messages gathered from both ranks."""
+    sp = R["spy"]
+    ok_b = ok_16 = ok_res = True
+    aerr = herr = gerr = terr = 0.0
+    T = steps - 1
+    for e in R["cdc"].entries:
+        a, mA, mB, S, Ha = {}, {}, {}, {}, {}
+        for t in range(1, steps):
+            st = R["info"][t][e.name]
+            a[t] = gather2(st["A32"])[0]
+            ms = gather2(st["msg32"])
+            mA[t], mB[t] = ms[0], ms[1]
+            S[t] = e.slice(R["rec"][t][0]).double()
+            Ha[t] = head64(e, a[t], sp["B"][t][e.name])
+        for t in range(1, steps):
+            st = R["info"][t][e.name]
+            late = t > d
+            if RANK == 0:
+                want = Ha[t] + ((0.5 * mA[t - d].double() - Ha[t - d]) if late else 0.0)
+                aerr = max(aerr, rel(st["view32"].double(), want))
+                herr = max(herr, rel(st["head"].double(), Ha[t]))
+            else:
+                want = 0.5 * mB[t - d] if late else torch.zeros_like(st["msg32"])
+                ok_b &= torch.equal(st["view32"], want)
+            ok_16 &= torch.equal(st["view16"], st["view32"].to(st["view16"].dtype))
+            G = Ha[t] + ((0.5 * (mA[t - d].double() + mB[t - d].double()) - Ha[t - d]) if late else 0.0)
+            gerr = max(gerr, rel(S[t], G))
+            prev = R["info"][t - 1][e.name]["eps32"] if t >= 2 else torch.zeros_like(st["eps32"])
+            ref = (st["msg32"] / 2).to(st["view16"].dtype).float() * 2
+            ok_res &= torch.equal(st["eps32"], (st["A32"] + prev) - ref)
+        tot = sum(S[t] for t in range(1, steps))
+        want_tot = sum(0.5 * (mA[t].double() + mB[t].double()) for t in range(1, T - d + 1)) + sum(Ha[t] for t in range(T - d + 1, steps))
+        terr = max(terr, rel(tot, want_tot))
+    check(f"{tag}: A (rank 0) puts H_n(a_n) + a_hat_(n-{d})/2 - H_(n-{d})(a_(n-{d})) (H_n(a_n) for n <= {d}) against H from the "
+          f"basis factors in float64; its head piece = H_n(a_n)", aerr < 1e-4 and herr < 1e-4, f"max rel {aerr:.1e}, {herr:.1e}")
+    check(f"{tag}: B (rank 1) puts b_hat_(n-{d})/2 bitwise (0 for n <= {d}); both views go out as their bf16 bitwise", ok_b and ok_16)
+    check(f"{tag}: decoded sum = H_n(a_n) - H_(n-{d})(a_(n-{d})) + g_hat_(n-{d}) (H_n(a_n) for n <= {d}) to the bf16 buffer's "
+          f"rounding", gerr < 1e-2, f"max rel {gerr:.1e}")
+    check(f"{tag}: total over the run = sum g_hat up to n - {d} + the last {d} own heads", terr < 1e-2, f"rel {terr:.1e}")
+    check(f"{tag}: residual = A + eps_(n-1) - message as sent (per:1's formula, bitwise, every step)", ok_res)
+    first = all(torch.equal(R["info"][1][n]["msg32"], P["info"][1][n]["msg32"]) and torch.equal(R["info"][1][n]["eps32"], P["info"][1][n]["eps32"])
+                for n in R["info"][1])
+    first &= [r["bits"] for r in R["rows"] if r["step"] == "101"] == [r["bits"] for r in P["rows"] if r["step"] == "101"]
+    check(f"{tag}: first coded step (same state) = 5:acc:per:1 bitwise: message, eps, bits", first)
+    berr = max(abs(float(r["bits"]) - R["exp_bits"][(int(r["step"]), r["kind"])]) / R["exp_bits"][(int(r["step"]), r["kind"])] for r in R["rows"])
+    check(f"{tag}: CSV bits = all bins every step, send 1", berr < 1e-9 and all(float(r["send"]) == 1.0 for r in R["rows"]),
+          f"max rel {berr:.1e}")
+    head_rows_checks(tag, R, steps, "psum")
+
+
+def ownhead2_checks(tag, R, P, d, steps):
+    """ownhead2:d against per:1 (P): Muon's input = H_n(x_n) - H_(n-d)(x_(n-d)) + g_hat_(n-d) (H from the spy's factors)."""
+    sp = R["spy"]
+    T = steps - 1
+    names = list(SHAPES)
+    keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+    ex = all(torch.equal(R["rec"][t][0], P["rec"][t][0]) for t in range(steps))
+    ex &= all(torch.equal(R["info"][t][n]["msg32"], P["info"][t][n]["msg32"]) and torch.equal(R["info"][t][n]["eps32"], P["info"][t][n]["eps32"])
+              for t in range(1, steps) for n in R["info"][t])
+    check(f"{tag}: exchange = 5:acc:per:1 bitwise (decoded sums every step, messages, residuals)", ex)
+    check(f"{tag}: main CSV = 5:acc:per:1's bitwise, every column but timings (flags 0)",
+          same_rows(R["rows"], P["rows"], keep) and R["flags_ok"], f"{len(R['rows'])} rows")
+    prox = all(torch.equal(e.mprox, P["rec"][-1][1][names.index(e.name)]) for e in R["cdc"].entries)
+    check(f"{tag}: bases identical on both datacenters, decoded sums too; shared proxy = per:1's Muon momentum bitwise",
+          R["ok_basis"] and R["ok_sum"] and prox)
+    ok_mom = True
+    aerr = terr = derr = 0.0
+    for e in R["cdc"].entries:
+        i = names.index(e.name)
+        x = {t: R["info"][t][e.name]["A32"] for t in range(1, steps)}
+        g = {t: e.slice(R["rec"][t][0]).double() for t in range(1, steps)}
+        h = {t: head64(e, x[t], sp["B"][t][e.name]) for t in range(1, steps)}
+        for t in range(1, steps):
+            app = R["applied"][t][e.name]
+            c = CLIP.get(t, 1.0)
+            G = h[t] + ((g[t - d] - h[t - d]) if t > d else 0.0)
+            aerr = max(aerr, rel(app.double(), c * G))
+            ok_mom &= torch.equal(R["rec"][t][1][i], torch.lerp(R["rec"][t - 1][1][i], app, 1 - 0.95))
+        tot = sum(R["applied"][t][e.name].double() / CLIP.get(t, 1.0) for t in range(1, steps))
+        last = sum(h[t] for t in range(T - d + 1, steps))
+        want = sum(g[t] for t in range(1, T - d + 1)) + last
+        terr = max(terr, rel(tot, want))
+        ta, la = gather2(tot), gather2(last)
+        derr = max(derr, rel(ta[0] - ta[1], la[0] - la[1]))
+    check(f"{tag}: Muon's input = H_n(x_n) - H_(n-{d})(x_(n-{d})) + g_hat_(n-{d}) (H_n(x_n) for n <= {d}) times the clip factor, "
+          f"against independent copies (H from the basis factors in float64)", aerr < 1e-4, f"max rel {aerr:.1e}")
+    check(f"{tag}: each datacenter's Muon momentum = lerp(M, its input, 1 - mu) bitwise", ok_mom)
+    check(f"{tag}: total = sum g_hat up to n - {d} + the last {d} own heads; the datacenters' totals differ by their last {d} "
+          f"own heads", terr < 1e-4 and derr < 1e-3, f"rel {terr:.1e}, {derr:.1e}")
+    werr, wpos = 0.0, True
+    for t in range(1, steps):
+        exp = own2_weight_rows(R, t)
+        rows = {r["kind"]: r for r in R["wrows"] if int(r["step"]) == 100 + t}
+        wpos &= set(rows) == set(exp) and all(float(r["wd2"]) > 0 for r in rows.values())
+        for k, (w2, wd2, wm2) in exp.items():
+            for col, v in (("w2", w2), ("wd2", wd2), ("wm2", wm2)):
+                werr = max(werr, abs(float(rows[k][col]) - v) / max(abs(v), 1e-300)) if k in rows else float("inf")
+    differ = not all(same_on_both(w) for w in R["rec"][-1][2]) and not all(same_on_both(m) for m in R["rec"][-1][1])
+    check(f"{tag}: xdc_w rows = own count, weights and momenta differ between the datacenters", wpos and differ and werr < 1e-6,
+          f"max rel {werr:.1e}")
+    adam = all(same_on_both(a[0]) and same_on_both(a[1]) and same_on_both(a[2]) for a in R["adam"])
+    check(f"{tag}: Adam parameter and state bitwise equal on both datacenters every step (its gradient differed and was "
+          f"averaged); uncoded gradient values identical", adam and R["adam_gdiff"] and R["ok_sum"])
+    head_rows_checks(tag, R, steps, "sum")
+
+
+def test_ownhead_glue():
+    steps = L9_STEPS
+    P = run_link("l9-per1", steps, link="5:acc:per:1", adam=True, adam_avg=True, applied=True)
+    for d in (1, 2):
+        spec = f"5:acc:ownhead:{d}"
+        R = run_link(f"l9-{X.link_tag(X.parse_link(spec))}", steps, link=spec, spy=True)
+        link_common_checks(spec, R, steps)
+        ownhead_checks(spec, R, P, d, steps)
+        if RANK == 0:
+            print(f"[r{RANK}] {spec}: bits/value {R['bits']:.4f}, hdiff {[round(float(r['hdiff']), 3) for r in R['hrows']][:6]}", flush=True)
+    runs = {}
+    for d in (1, 2):
+        spec = f"5:acc:ownhead2:{d}"
+        R = runs[d] = run_link(f"l9-{X.link_tag(X.parse_link(spec))}", steps, link=spec, adam=True, adam_avg=True,
+                               applied=True, spy=True)
+        ownhead2_checks(spec, R, P, d, steps)
+    A = run_link("l9-ownhead2d1-avg3", steps, link="5:acc:ownhead2:1", extra=dict(avg=3), adam=True, adam_avg=True,
+                 applied=True)
+    own2_avg_checks("5:acc:ownhead2:1 avg 3", A, runs[1], P, 3, steps)
+    # head size: h = 50 against h = 5 (the head coefficients per part kind in the xdc_h rows)
+    B50 = run_link("l9-50ownhead2d1", 4, link="50:acc:ownhead2:1", spy=True)
+    n5, n50, ok = defaultdict(int), defaultdict(int), True
+    for R, n, h in ((runs[1], n5, 5), (B50, n50, 50)):
+        hb = X.CLOCK_HEAD_BINS[h]
+        want = defaultdict(int)
+        for e in R["cdc"].entries:
+            for p in e.parts:
+                want[p.kind] += head_count(p.m, p.n, X.cuts_of(p.m)[hb + 1])
+        for r in R["hrows"]:
+            if int(r["step"]) == 101:
+                n[r["kind"]] = int(r["head_values"])
+        ok &= dict(n) == dict(want)
+    check("head set: h = 50 holds more coefficients than h = 5 for every part kind; both = the L-shaped counts (m n - (m - c)"
+          " (n - c), c = the cut of h)", ok and all(n50[k] > n5[k] for k in n5) and set(n5) == set(n50), f"{dict(n5)} {dict(n50)}")
+    l8, info = load_l8_module()
+    check("L8 module loaded (unchanged-paths comparison)", l8 is not None, f"{L8_MODULE}: {info}")
+    if l8 is not None:
+        keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+        check("LOG_FIELDS and W_FIELDS unchanged since L8", tuple(X.LOG_FIELDS) == tuple(l8.LOG_FIELDS)
+              and tuple(X.W_FIELDS) == tuple(l8.W_FIELDS))
+        for spec in ("5:acc:own:1", "5:acc:own2:1", "5:acc:alllag:1"):
+            tag = X.link_tag(X.parse_link(spec))
+            a = run_link(f"l9-new-{tag}", 6, link=spec, adam=True)
+            c = run_link(f"l9-l8-{tag}", 6, link=spec, adam=True, mod=l8)
+            same_adam = all(torch.equal(x[0], y[0]) for x, y in zip(a["adam"], c["adam"]))
+            wsame = len(a["wrows"]) == len(c["wrows"]) and all(r == q for r, q in zip(a["wrows"], c["wrows"]))
+            check(f"{spec}: = the L8 module bitwise (sums, momenta, weights, Adam every step; every CSV column; xdc_w rows; no "
+                  f"xdc_h CSV)", same_run(a["rec"], c["rec"]) and same_rows(a["rows"], c["rows"], keep) and same_adam and wsame
+                  and not a["hrows"], f"{len(a['rows'])} rows, {len(a['wrows'])} xdc_w rows")
+
+
+# ------------------------------------------------------------------------------------------------
+# 20. Later tail by rank (brief L10)
+# ------------------------------------------------------------------------------------------------
+
+# the L9 module (capstor code snapshot of brief L9, p-febaa92fa550): reference for "without +tail unchanged"
+L9_MODULE = os.environ.get("XDC_L9_MODULE", "/capstor/scratch/cscs/yqin/mbcscs/code-l9/mb-c0e164ed2a_mlm-a0f793dfa4_p-febaa92fa550/"
+                           "3rdparty/Megatron-LM/megatron/core/optimizer/xdc_codec.py")
+L9_SHA256 = "b99fbd77bee53e8367d142fcb78cb67ad9bf5c7acc2b3ed60cc307f9f48370bb"
+L10_LINKS = {"5:acc:ownhead:1+tail:25:2": "5aownhead1tail25d2", "5:acc:ownhead2:1+tail:50:8": "5aownhead2d1tail50d8",
+             "10:drop:ownhead:2+tail:25:3": "10downhead2tail25d3"}
+L10_CASES = ((1, 25, 2, 8), (1, 25, 8, 12), (1, 50, 4, 9))  # (d1, t, d2, glue steps)
+
+
+def load_l9_module():
+    import hashlib
+
+    if not os.path.exists(L9_MODULE):
+        return None, "missing"
+    sha = hashlib.sha256(open(L9_MODULE, "rb").read()).hexdigest()
+    if sha != L9_SHA256:
+        return None, f"sha256 {sha[:16]}"
+    spec_o = importlib.util.spec_from_file_location("xdc_codec_l9", L9_MODULE)
+    mod = importlib.util.module_from_spec(spec_o)
+    spec_o.loader.exec_module(mod)
+    return mod, sha[:16]
+
+
+def tail64(e, Xfull, factors, t):
+    """T(X) of a whole matrix (entry space, float64) from the spy's basis factors of one step (as head_parts64): the
+    coefficients with min(i, j) >= cuts_of(m)[CLOCK_HEAD_BINS[t] + 1]."""
+    tb = X.CLOCK_HEAD_BINS[t]
+    out = []
+    for p, Xp, (U, hh, tau, d, T, ch) in zip(e.parts, X.split_parts(Xfull.double(), e.qkv), factors):
+        Xw = Xp.T if T else Xp
+        m, n = Xw.shape
+        Q = torch.ormqr(hh.double(), tau.double(), torch.eye(n, dtype=torch.float64, device=DEV), left=True, transpose=False)
+        V = Q.clone()
+        V[:, :m] *= d.double()
+        Ud = U.double()
+        ct = X.cuts_of(m)[tb + 1]
+        L = (torch.minimum(torch.arange(m, device=DEV)[:, None], torch.arange(n, device=DEV)[None, :]) >= ct).double()
+        w = Ud @ ((Ud.T @ Xw @ V) * L) @ V.T
+        out.append(w.T if T else w)
+    return X.merge_parts(out, e.qkv, e.shape)
+
+
+def test_tail_pure():
+    o, t = X.parse_link("5:acc:ownhead:1+tail:25:2"), X.parse_link("5:acc:ownhead2:2+tail:50:4")
+    ok = ((o["kind"], o["lag"], o.get("late"), o.get("ownhead"), o.get("tail")) == ("lag", 1, "ownhead", 1, (25, 2))
+          and (t["kind"], t["k"], t.get("own2"), t["lag"], t.get("late"), t.get("tail")) == ("per", 1, 2, 0, "ownhead2", (50, 4)))
+    ok &= all(X.link_tag(X.parse_link(s)) == g for s, g in L10_LINKS.items())
+    ok &= all(X.link_tag(X.parse_link(s)) == g for s, g in L9_LINKS.items()) and "tail" not in X.parse_link("5:acc:ownhead:1")
+    check("parse_link / link_tag (= launch.sh's) for ownhead[2]:d1+tail:t:d2; without +tail as brief L9", ok, f"{o} {t}")
+    l9, _ = load_l9_module()
+    if l9 is not None:
+        same = all(X.parse_link(s) == l9.parse_link(s) and X.link_tag(X.parse_link(s)) == l9.link_tag(l9.parse_link(s))
+                   for s in list(L9_LINKS) + ["5:acc:own2:2", "5:acc:own:1", "5:acc:alllag:1", "5:acc:per:2+lag:1",
+                                              "5:acc:lag:1+pkt:0.3+h", "5:acc:out:6:3+h"])
+        check("parse_link / link_tag of the L9 patterns = the L9 module's", same)
+    bad = []
+    for s in ("5:acc:ownhead:1+tail:5:2", "25:acc:ownhead:1+tail:10:2", "5:acc:ownhead:2+tail:25:2", "5:acc:ownhead:2+tail:25:1",
+              "5:acc:ownhead:1+tail:30:2", "5:acc:ownhead:1+tail:25", "5:acc:ownhead:1+tail:25:2:3", "5:acc:ownhead:1+tail::2",
+              "5:acc:ownhead:1+tail:25:2+h", "5:acc:own2:1+tail:25:2", "5:acc:lag:1+tail:25:2", "5:acc:ownhead:0+tail:25:2",
+              "5:acc:ownhead2:1+tail:5:3"):
+        try:
+            X.parse_link(s)
+            bad.append(s)
+        except ValueError:
+            pass
+    for lk in ("5:acc:ownhead:1+tail:25:2", "5:acc:ownhead2:1+tail:25:2"):
+        for kw in (dict(gap="head"), dict(catchup="0.5"), dict(dark="hold")):
+            try:
+                X.configure("B", 1.4, None, ef=True, link=lk, **kw)
+                bad.append(f"{lk} {kw}")
+            except ValueError:
+                pass
+    X.configure("B", 1.4, None, ef=True, link="5:acc:ownhead2:1+tail:50:8", avg=25)
+    acc = X._codec.tail == (50, 8) and X._codec.tb == 6 and X._codec.oh2 and X._codec.own2 == 1 and X._codec.avg == 25
+    X.configure("B", 1.4, None, ef=True, link="5:acc:ownhead:1")
+    acc &= X._codec.tail is None and X._codec.tb is None
+    X._codec = X._cfg = None
+    check("malformed tails refused (t <= h, d2 <= d1, t not a head size, wrong fields, +h, on other modes); gap head, catch-up,"
+          " dark hold refused with a tail", not bad, f"{bad}")
+    check("configure: ownhead2:1+tail:50:8 avg 25 -> tail (50, 8), last tail-free bin 6; no tail without +tail", acc)
+
+
+def tail_ownhead_checks(tag, R, P, d1, tt, d2, steps):
+    """ownhead:d1+tail:t:d2 (one weight set): A puts H_n(a_n) + [a_hat/2 - T(a_hat)/2 - H(a)]_(n-d1) + [T(a_hat)/2]_(n-d2),
+    B puts [b_hat/2 - T(b_hat)/2]_(n-d1) + [T(b_hat)/2]_(n-d2); H, T from the spy's basis factors in float64."""
+    sp = R["spy"]
+    T = steps - 1
+    ok_16 = ok_res = True
+    verr = gerr = terr = 0.0
+    for e in R["cdc"].entries:
+        a, mA, mB, S, Ha, TA, TB = {}, {}, {}, {}, {}, {}, {}
+        for t in range(1, steps):
+            st = R["info"][t][e.name]
+            f = sp["B"][t][e.name]
+            a[t] = gather2(st["A32"])[0]
+            ms = gather2(st["msg32"])
+            mA[t], mB[t] = ms[0].double(), ms[1].double()
+            S[t] = e.slice(R["rec"][t][0]).double()
+            Ha[t] = head64(e, a[t], f)
+            TA[t], TB[t] = tail64(e, mA[t], f, tt), tail64(e, mB[t], f, tt)
+        for t in range(1, steps):
+            st = R["info"][t][e.name]
+            want = torch.zeros(e.shape, dtype=torch.float64, device=DEV)
+            if RANK == 0:
+                want = want + Ha[t]
+                if t > d1:
+                    want = want + 0.5 * mA[t - d1] - 0.5 * TA[t - d1] - Ha[t - d1]
+                if t > d2:
+                    want = want + 0.5 * TA[t - d2]
+            else:
+                if t > d1:
+                    want = want + 0.5 * mB[t - d1] - 0.5 * TB[t - d1]
+                if t > d2:
+                    want = want + 0.5 * TB[t - d2]
+            verr = max(verr, rel(st["view32"].double(), want) if float(want.norm()) > 0 else float(st["view32"].norm()))
+            ok_16 &= torch.equal(st["view16"], st["view32"].to(st["view16"].dtype))
+            G = Ha[t].clone()
+            if t > d1:
+                G = G - Ha[t - d1] + 0.5 * (mA[t - d1] + mB[t - d1]) - 0.5 * (TA[t - d1] + TB[t - d1])
+            if t > d2:
+                G = G + 0.5 * (TA[t - d2] + TB[t - d2])
+            gerr = max(gerr, rel(S[t], G))
+            prev = R["info"][t - 1][e.name]["eps32"] if t >= 2 else torch.zeros_like(st["eps32"])
+            ref = (st["msg32"] / 2).to(st["view16"].dtype).float() * 2
+            ok_res &= torch.equal(st["eps32"], (st["A32"] + prev) - ref)
+        g = {s: 0.5 * (mA[s] + mB[s]) for s in range(1, steps)}
+        tg = {s: 0.5 * (TA[s] + TB[s]) for s in range(1, steps)}
+        want = sum(g[s] for s in range(1, T - d2 + 1)) + sum(g[s] - tg[s] for s in range(max(1, T - d2 + 1), T - d1 + 1)) \
+            + sum(Ha[s] for s in range(T - d1 + 1, steps))
+        terr = max(terr, rel(sum(S[s] for s in range(1, steps)), want))
+    check(f"{tag}: views: A = H_n(a_n) + [a_hat/2 - T(a_hat)/2 - H(a)]_(n-{d1}) + [T(a_hat)/2]_(n-{d2}), B = [b_hat/2 - "
+          f"T(b_hat)/2]_(n-{d1}) + [T(b_hat)/2]_(n-{d2}) (pieces not yet arrived: nothing), against H and T from the basis "
+          f"factors in float64; both go out as their bf16", verr < 1e-4 and ok_16, f"max rel {verr:.1e}")
+    check(f"{tag}: decoded sum = H_n(a_n) - H_(n-{d1})(a) + [g_hat - T(g_hat)]_(n-{d1}) + T_(n-{d2})(g_hat) to the bf16 "
+          f"buffer's rounding", gerr < 1e-2, f"max rel {gerr:.1e}")
+    check(f"{tag}: total = sum g_hat up to the pieces in flight (the last {d2} tails, the last {d1} middle bands, the last {d1} "
+          f"own heads)", terr < 1e-2, f"rel {terr:.1e}")
+    check(f"{tag}: residual = A + eps_(n-1) - message as sent (per:1's formula, bitwise, every step)", ok_res)
+    first = all(torch.equal(R["info"][1][n]["msg32"], P["info"][1][n]["msg32"]) and torch.equal(R["info"][1][n]["eps32"], P["info"][1][n]["eps32"])
+                for n in R["info"][1])
+    first &= [r["bits"] for r in R["rows"] if r["step"] == "101"] == [r["bits"] for r in P["rows"] if r["step"] == "101"]
+    berr = max(abs(float(r["bits"]) - R["exp_bits"][(int(r["step"]), r["kind"])]) / R["exp_bits"][(int(r["step"]), r["kind"])] for r in R["rows"])
+    check(f"{tag}: first coded step = 5:acc:per:1 bitwise (message, eps, bits); CSV bits = all bins every step", first and berr < 1e-9)
+
+
+def tail_ownhead2_checks(tag, R, P, d1, tt, d2, steps):
+    """ownhead2:d1+tail:t:d2 against per:1 (P, more steps: its first ones): Muon's input = H_n(x_n) + [g_hat - T(g_hat) -
+    H(x)]_(n-d1) + [T(g_hat)]_(n-d2)."""
+    sp = R["spy"]
+    T = steps - 1
+    names = list(SHAPES)
+    keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+    prow = [r for r in P["rows"] if int(r["step"]) < 100 + steps]
+    ex = all(torch.equal(R["rec"][t][0], P["rec"][t][0]) for t in range(steps)) and same_rows(R["rows"], prow, keep)
+    prox = all(torch.equal(e.mprox, P["rec"][steps - 1][1][names.index(e.name)]) for e in R["cdc"].entries)
+    check(f"{tag}: exchange and main CSV = 5:acc:per:1's bitwise, bases identical on both, proxy = per:1's momentum, flags 0",
+          ex and prox and R["ok_basis"] and R["flags_ok"])
+    ok_mom = True
+    aerr = terr = derr = 0.0
+    for e in R["cdc"].entries:
+        i = names.index(e.name)
+        g, h, tg = {}, {}, {}
+        for t in range(1, steps):
+            f = sp["B"][t][e.name]
+            g[t] = e.slice(R["rec"][t][0]).double()
+            h[t] = head64(e, R["info"][t][e.name]["A32"], f)
+            tg[t] = tail64(e, g[t], f, tt)
+        for t in range(1, steps):
+            app = R["applied"][t][e.name]
+            G = h[t].clone()
+            if t > d1:
+                G = G + g[t - d1] - tg[t - d1] - h[t - d1]
+            if t > d2:
+                G = G + tg[t - d2]
+            aerr = max(aerr, rel(app.double(), CLIP.get(t, 1.0) * G))
+            ok_mom &= torch.equal(R["rec"][t][1][i], torch.lerp(R["rec"][t - 1][1][i], app, 1 - 0.95))
+        tot = sum(R["applied"][t][e.name].double() / CLIP.get(t, 1.0) for t in range(1, steps))
+        last = sum(h[s] for s in range(T - d1 + 1, steps))
+        want = sum(g[s] for s in range(1, T - d2 + 1)) + sum(g[s] - tg[s] for s in range(max(1, T - d2 + 1), T - d1 + 1)) + last
+        terr = max(terr, rel(tot, want))
+        ta, la = gather2(tot), gather2(last)
+        derr = max(derr, rel(ta[0] - ta[1], la[0] - la[1]))
+    check(f"{tag}: Muon's input = H_n(x_n) + [g_hat - T(g_hat) - H(x)]_(n-{d1}) + [T(g_hat)]_(n-{d2}) times the clip factor, "
+          f"against H and T from the basis factors in float64", aerr < 1e-4, f"max rel {aerr:.1e}")
+    check(f"{tag}: each datacenter's momentum = lerp(M, its input, 1 - mu) bitwise", ok_mom)
+    check(f"{tag}: total = sum g_hat up to the pieces in flight; the datacenters' totals differ by their last {d1} own heads",
+          terr < 1e-4 and derr < 1e-3, f"rel {terr:.1e}, {derr:.1e}")
+    adam = all(same_on_both(a[0]) and same_on_both(a[1]) and same_on_both(a[2]) for a in R["adam"])
+    differ = not all(same_on_both(w) for w in R["rec"][-1][2])
+    check(f"{tag}: weights differ, xdc_w rows every coded step, Adam parameter bitwise equal on both, uncoded values identical",
+          differ and adam and R["adam_gdiff"] and R["ok_sum"] and {int(r["step"]) for r in R["wrows"]} == set(range(101, 100 + steps)))
+
+
+def test_tail_glue():
+    P = run_link("l10-per1", max(c[3] for c in L10_CASES), link="5:acc:per:1", adam=True, adam_avg=True, applied=True)
+    for d1, tt, d2, steps in L10_CASES:
+        spec = f"5:acc:ownhead:{d1}+tail:{tt}:{d2}"
+        R = run_link(f"l10-{X.link_tag(X.parse_link(spec))}", steps, link=spec, spy=True)
+        link_common_checks(spec, R, steps)
+        tail_ownhead_checks(spec, R, P, d1, tt, d2, steps)
+        spec = f"5:acc:ownhead2:{d1}+tail:{tt}:{d2}"
+        R = run_link(f"l10-{X.link_tag(X.parse_link(spec))}", steps, link=spec, adam=True, adam_avg=True, applied=True, spy=True)
+        tail_ownhead2_checks(spec, R, P, d1, tt, d2, steps)
+    l9, info = load_l9_module()
+    check("L9 module loaded (unchanged-paths comparison)", l9 is not None, f"{L9_MODULE}: {info}")
+    if l9 is not None:
+        keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+        check("LOG_FIELDS, W_FIELDS and H_FIELDS unchanged since L9", tuple(X.LOG_FIELDS) == tuple(l9.LOG_FIELDS)
+              and tuple(X.W_FIELDS) == tuple(l9.W_FIELDS) and tuple(X.H_FIELDS) == tuple(l9.H_FIELDS))
+        for spec in ("5:acc:ownhead:1", "5:acc:ownhead2:1"):
+            tag = X.link_tag(X.parse_link(spec))
+            a = run_link(f"l10-new-{tag}", 6, link=spec, adam=True)
+            c = run_link(f"l10-l9-{tag}", 6, link=spec, adam=True, mod=l9)
+            same_adam = all(torch.equal(x[0], y[0]) for x, y in zip(a["adam"], c["adam"]))
+            extra = a["wrows"] == c["wrows"] and a["hrows"] == c["hrows"] and len(a["hrows"]) > 0
+            check(f"{spec}: = the L9 module bitwise (sums, momenta, weights, Adam every step; every CSV column; xdc_w and "
+                  f"xdc_h rows)", same_run(a["rec"], c["rec"]) and same_rows(a["rows"], c["rows"], keep) and same_adam and extra,
+                  f"{len(a['rows'])} rows, {len(a['hrows'])} xdc_h rows")
+
+
+# ------------------------------------------------------------------------------------------------
+# 21. Extrapolated late piece (brief L12)
+# ------------------------------------------------------------------------------------------------
+
+# the L10 module (capstor code snapshot of brief L10, p-d3d51f0ec7df; the L11 snapshot carries the same codec)
+L10_MODULE = os.environ.get("XDC_L10_MODULE", "/capstor/scratch/cscs/yqin/mbcscs/code-l10/mb-c0e164ed2a_mlm-a0f793dfa4_p-d3d51f0ec7df/"
+                            "3rdparty/Megatron-LM/megatron/core/optimizer/xdc_codec.py")
+L10_SHA256 = "145df124ddcb58d5e9fb76cc57698a78a61432139e7dbe4d572ac02f6497607d"
+L12_STEPS = 8
+
+
+def load_l10_module():
+    import hashlib
+
+    if not os.path.exists(L10_MODULE):
+        return None, "missing"
+    sha = hashlib.sha256(open(L10_MODULE, "rb").read()).hexdigest()
+    if sha != L10_SHA256:
+        return None, f"sha256 {sha[:16]}"
+    spec_o = importlib.util.spec_from_file_location("xdc_codec_l10", L10_MODULE)
+    mod = importlib.util.module_from_spec(spec_o)
+    spec_o.loader.exec_module(mod)
+    return mod, sha[:16]
+
+
+def xtrap(late, prev, k):
+    """The extrapolated late piece as the module forms it (the same operations): late + k (late - prev)."""
+    if late is None or prev is None:
+        return late
+    return late + k * (late - prev)
+
+
+def test_extrap_pure():
+    bad = []
+    for lk in (None, "5:acc:per:1", "5:acc:own:1", "5:acc:alllag:1", "5:acc:headlag:1", "5:acc:lag:1+pkt:0.3", "5:acc:per:2+lag:1",
+               "5:acc:ownhead:1", "5:acc:own2:1", "5:acc:ownhead2:1"):
+        try:
+            X.configure("B", 1.4, None, ef=True, link=lk, extrap=1.0)
+            bad.append(str(lk))
+        except ValueError:
+            pass
+    for k in (-1.0, float("nan"), float("inf"), True, "1"):
+        try:
+            X.configure("B", 1.4, None, ef=True, link="5:acc:lag:2", extrap=k)
+            bad.append(repr(k))
+        except ValueError:
+            pass
+    for kw in (dict(link="5:acc:lag:1", gap="head"), dict(link="5:acc:lag:2", catchup="2"),
+               dict(link="5:acc:ownhead:1+tail:25:2", catchup="0.5")):
+        try:
+            X.configure("B", 1.4, None, ef=True, extrap=1.0, **kw)
+            bad.append(str(kw))
+        except ValueError:
+            pass
+    X.configure("B", 1.4, None, ef=True, link="5:acc:lag:2", extrap=2)
+    acc = X._codec.ex_lag and not X._codec.ex_tail and X._codec.extrap == 2.0 and X._cfg.get("extrap") == 2.0
+    X.configure("B", 1.4, None, ef=True, link="5:acc:ownhead:1+tail:25:2", extrap=1.0)
+    acc &= X._codec.ex_tail and not X._codec.ex_lag
+    X.configure("B", 1.4, None, ef=True, link="5:acc:ownhead2:1+tail:50:4", extrap=0.5)
+    acc &= X._codec.ex_tail and X._codec.extrap == 0.5
+    X.configure("B", 1.4, None, ef=True, link="5:acc:lag:2", extrap=0.0)
+    acc &= not X._codec.ex_lag and X._codec.extrap == 0.0 and "extrap" not in X._cfg
+    X._codec = X._cfg = None
+    check("extrap refused without lag:d / +tail (per, own, alllag, headlag, lag+pkt, per+lag, ownhead without tail, own2, no "
+          "link), for negative / nan / inf / non-numbers, with gap head or catch-up", not bad, f"{bad}")
+    check("configure: extrap on lag:d -> the bulk, on +tail -> the tail; extrap 0 = off (no key in the config)", acc)
+
+
+def extrap_lag_checks(tag, R, d, k, steps):
+    """lag:d with extrap k: view = head_n + x, x = B_(n-d) + k (B_(n-d) - B_(n-d-1)) (B_(n-d) alone for n = d + 1, nothing
+    before), bitwise from the recorded bulk pieces; as sent its bf16 / 2; decoded sum to bf16 rounding; total = today's
+    total + k (B_last - B_first) per instance; per:1's residual formula."""
+    T = steps - 1
+    ok_view = ok_res = True
+    serr = terr = 0.0
+    for e in R["cdc"].entries:
+        hd = {t: R["info"][t][e.name]["head"] for t in range(1, steps)}
+        bk = {t: R["info"][t][e.name]["bulk"] for t in range(1, steps)}
+        hd2 = {t: gather2(hd[t]) for t in range(1, steps)}
+        bk2 = {t: gather2(bk[t]) for t in range(1, steps)}
+        for t in range(1, steps):
+            st = R["info"][t][e.name]
+            x = xtrap(bk[t - d] if t > d else None, bk[t - d - 1] if t > d + 1 else None, k)
+            v = hd[t] + x if x is not None else hd[t]
+            ok_view &= torch.equal(st["view32"], v) and torch.equal(st["view16"], (v / 2).to(st["view16"].dtype))
+            G = torch.zeros(e.shape, dtype=torch.float64, device=DEV)
+            for r in range(2):
+                xr = xtrap(bk2[t - d][r].double() if t > d else None, bk2[t - d - 1][r].double() if t > d + 1 else None, k)
+                G = G + 0.5 * (hd2[t][r].double() + (xr if xr is not None else 0.0))
+            serr = max(serr, rel(e.slice(R["rec"][t][0]).double(), G))
+            prev = R["info"][t - 1][e.name]["eps32"] if t >= 2 else torch.zeros_like(st["eps32"])
+            ref = (st["msg32"] / 2).to(st["view16"].dtype).float() * 2
+            ok_res &= torch.equal(st["eps32"], (st["A32"] + prev) - ref)
+        tot = sum(e.slice(R["rec"][t][0]).double() for t in range(1, steps))
+        want = torch.zeros(e.shape, dtype=torch.float64, device=DEV)
+        for r in range(2):
+            today = sum(hd2[t][r].double() for t in range(1, steps)) + sum(bk2[s][r].double() for s in range(1, T - d + 1))
+            want = want + 0.5 * (today + (k * (bk2[T - d][r].double() - bk2[1][r].double()) if T - d >= 2 else 0.0))
+        terr = max(terr, rel(tot, want))
+    check(f"{tag}: view = head_n + B_(n-{d}) + {k:g} (B_(n-{d}) - B_(n-{d + 1})) (B_(n-{d}) alone at n = {d + 1}, head alone "
+          f"before), bitwise from the recorded bulk pieces; as sent its bf16 / 2", ok_view)
+    check(f"{tag}: decoded sum = the extrapolated formula of both datacenters to bf16 rounding; total = today's total + "
+          f"{k:g} (B_last - B_first) (telescoped)", serr < 1e-2 and terr < 1e-2, f"max rel {serr:.1e}, total {terr:.1e}")
+    check(f"{tag}: residual = A + eps_(n-1) - message as sent (the sender unchanged, bitwise)", ok_res)
+
+
+def extrap_tail_checks(tag, R, d1, tt, d2, k, steps):
+    """ownhead:d1+tail:t:d2 with extrap k (one weight set): A puts H_n(a_n) + [a_hat/2 - T(a_hat)/2 - H(a)]_(n-d1) + x_A, B
+    puts [b_hat/2 - T(b_hat)/2]_(n-d1) + x_B, x = Th_(n-d2) + k (Th_(n-d2) - Th_(n-d2-1)), Th = T(own message)/2; H, T from
+    the spy's basis factors in float64."""
+    sp = R["spy"]
+    T = steps - 1
+    verr = gerr = terr = 0.0
+    for e in R["cdc"].entries:
+        a, m2, S, Ha, Th = {}, {}, {}, {}, {}
+        for t in range(1, steps):
+            st = R["info"][t][e.name]
+            f = sp["B"][t][e.name]
+            a[t] = gather2(st["A32"])[0]
+            ms = gather2(st["msg32"])
+            m2[t] = (ms[0].double(), ms[1].double())
+            S[t] = e.slice(R["rec"][t][0]).double()
+            Ha[t] = head64(e, a[t], f)
+            Th[t] = (0.5 * tail64(e, m2[t][0], f, tt), 0.5 * tail64(e, m2[t][1], f, tt))
+        for t in range(1, steps):
+            st = R["info"][t][e.name]
+            want = torch.zeros(e.shape, dtype=torch.float64, device=DEV)
+            G = torch.zeros(e.shape, dtype=torch.float64, device=DEV)
+            for r in range(2):
+                c = Ha[t].clone() if r == 0 else torch.zeros_like(want)
+                if t > d1:
+                    c = c + 0.5 * m2[t - d1][r] - Th[t - d1][r] - (Ha[t - d1] if r == 0 else 0.0)
+                x = xtrap(Th[t - d2][r] if t > d2 else None, Th[t - d2 - 1][r] if t > d2 + 1 else None, k)
+                if x is not None:
+                    c = c + x
+                G = G + c
+                if r == RANK:
+                    want = c
+            verr = max(verr, rel(st["view32"].double(), want) if float(want.norm()) > 0 else float(st["view32"].norm()))
+            gerr = max(gerr, rel(S[t], G))
+        today = sum(0.5 * (m2[s][0] + m2[s][1]) for s in range(1, T - d2 + 1)) \
+            + sum(0.5 * (m2[s][0] + m2[s][1]) - (Th[s][0] + Th[s][1]) for s in range(T - d2 + 1, T - d1 + 1)) \
+            + sum(Ha[s] for s in range(T - d1 + 1, steps))
+        want = today + k * ((Th[T - d2][0] + Th[T - d2][1]) - (Th[1][0] + Th[1][1]))
+        terr = max(terr, rel(sum(S[t] for t in range(1, steps)), want))
+    check(f"{tag}: views = L10's with the late tail extrapolated, Th_(n-{d2}) + {k:g} (Th_(n-{d2}) - Th_(n-{d2 + 1})) (Th_(n-{d2}) "
+          f"alone at n = {d2 + 1}), against H and T from the basis factors in float64", verr < 1e-4, f"max rel {verr:.1e}")
+    check(f"{tag}: decoded sum = the formula to bf16 rounding; total = today's + {k:g} (T(g_hat)_last - T(g_hat)_first)",
+          gerr < 1e-2 and terr < 1e-2, f"max rel {gerr:.1e}, total {terr:.1e}")
+
+
+def extrap_tail2_checks(tag, R, P, d1, tt, d2, k, steps):
+    """ownhead2:d1+tail:t:d2 with extrap k: Muon's input = H_n(x_n) + [g - T(g) - H(x)]_(n-d1) + T(g)_(n-d2) + k (T(g)_(n-d2)
+    - T(g)_(n-d2-1)); exchange = per:1's."""
+    sp = R["spy"]
+    keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+    prow = [r for r in P["rows"] if int(r["step"]) < 100 + steps]
+    ex = all(torch.equal(R["rec"][t][0], P["rec"][t][0]) for t in range(steps)) and same_rows(R["rows"], prow, keep)
+    check(f"{tag}: exchange and main CSV = 5:acc:per:1's bitwise, flags 0", ex and R["flags_ok"] and R["ok_basis"])
+    aerr = 0.0
+    for e in R["cdc"].entries:
+        g, h, tg = {}, {}, {}
+        for t in range(1, steps):
+            f = sp["B"][t][e.name]
+            g[t] = e.slice(R["rec"][t][0]).double()
+            h[t] = head64(e, R["info"][t][e.name]["A32"], f)
+            tg[t] = tail64(e, g[t], f, tt)
+        for t in range(1, steps):
+            G = h[t].clone()
+            if t > d1:
+                G = G + g[t - d1] - tg[t - d1] - h[t - d1]
+            x = xtrap(tg[t - d2] if t > d2 else None, tg[t - d2 - 1] if t > d2 + 1 else None, k)
+            if x is not None:
+                G = G + x
+            aerr = max(aerr, rel(R["applied"][t][e.name].double(), CLIP.get(t, 1.0) * G))
+    check(f"{tag}: Muon's input = L10's with the late tail extrapolated by {k:g}, against H and T from the basis factors in "
+          f"float64", aerr < 1e-4, f"max rel {aerr:.1e}")
+
+
+def test_extrap_glue():
+    steps = L12_STEPS
+    for d in (1, 2, 3):
+        for k in (1.0, 2.0):
+            spec = f"5:acc:lag:{d}"
+            R = run_link(f"l12-lag{d}-ex{k:g}", steps, link=spec, extra=dict(extrap=k))
+            tag = f"{spec} extrap {k:g}"
+            link_common_checks(tag, R, steps)
+            extrap_lag_checks(tag, R, d, k, steps)
+    spec = "5:acc:ownhead:1+tail:25:2"
+    R = run_link("l12-ownhead1tail25d2-ex1", steps, link=spec, extra=dict(extrap=1.0), spy=True)
+    link_common_checks(f"{spec} extrap 1", R, steps)
+    extrap_tail_checks(f"{spec} extrap 1", R, 1, 25, 2, 1.0, steps)
+    P = run_link("l12-per1", steps, link="5:acc:per:1", adam=True, adam_avg=True, applied=True)
+    spec = "5:acc:ownhead2:1+tail:25:2"
+    R = run_link("l12-ownhead2d1tail25d2-ex1", steps, link=spec, extra=dict(extrap=1.0), adam=True, adam_avg=True,
+                 applied=True, spy=True)
+    extrap_tail2_checks(f"{spec} extrap 1", R, P, 1, 25, 2, 1.0, steps)
+    l10, info = load_l10_module()
+    check("L10 module loaded (unchanged-paths comparison)", l10 is not None, f"{L10_MODULE}: {info}")
+    if l10 is not None:
+        keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+        for spec, extra in (("5:acc:lag:2", dict(extrap=0.0)), ("5:acc:ownhead:1+tail:25:2", None),
+                            ("5:acc:ownhead2:1+tail:25:2", dict(extrap=0.0))):
+            tag = X.link_tag(X.parse_link(spec)) + ("-ex0" if extra else "")
+            a = run_link(f"l12-new-{tag}", 6, link=spec, extra=extra, adam=True)
+            c = run_link(f"l12-l10-{tag}", 6, link=spec, adam=True, mod=l10)
+            same_adam = all(torch.equal(x[0], y[0]) for x, y in zip(a["adam"], c["adam"]))
+            extra_rows = a["wrows"] == c["wrows"] and a["hrows"] == c["hrows"]
+            check(f"{spec}{' extrap 0' if extra else ''}: = the L10 module bitwise (sums, momenta, weights, Adam every step; "
+                  f"every CSV column; xdc_w / xdc_h rows)", same_run(a["rec"], c["rec"]) and same_rows(a["rows"], c["rows"], keep)
+                  and same_adam and extra_rows, f"{len(a['rows'])} rows")
+
+
+# ------------------------------------------------------------------------------------------------
+# 22. Head and bulk late by different amounts (brief L13)
+# ------------------------------------------------------------------------------------------------
+
+# the L12 module (capstor code snapshot of brief L12, p-b025a4ba8f50): reference for "existing patterns unchanged"
+L12_MODULE = os.environ.get("XDC_L12_MODULE", "/capstor/scratch/cscs/yqin/mbcscs/code-l12/mb-c0e164ed2a_mlm-a0f793dfa4_p-b025a4ba8f50/"
+                            "3rdparty/Megatron-LM/megatron/core/optimizer/xdc_codec.py")
+L12_SHA256 = "a1a3c5f72e550f487f3cff3bec0860acd8c7c5125c9fff85e9274bb95b7da149"
+L13_STEPS = 9
+L13_LINKS = {"5:acc:headlag:2+lag:1": "5aheadlag2lag1", "25:acc:headlag:4+lag:2": "25aheadlag4lag2",
+             "2:drop:headlag:3+lag:1": "2dheadlag3lag1"}
+
+
+def load_l12_module():
+    import hashlib
+
+    if not os.path.exists(L12_MODULE):
+        return None, "missing"
+    sha = hashlib.sha256(open(L12_MODULE, "rb").read()).hexdigest()
+    if sha != L12_SHA256:
+        return None, f"sha256 {sha[:16]}"
+    spec_o = importlib.util.spec_from_file_location("xdc_codec_l12", L12_MODULE)
+    mod = importlib.util.module_from_spec(spec_o)
+    spec_o.loader.exec_module(mod)
+    return mod, sha[:16]
+
+
+def test_headdelay_pure():
+    o = X.parse_link("5:acc:headlag:2+lag:1")
+    ok = (o["kind"], o.get("late"), o.get("hlag"), o.get("blag"), o["lag"], o["head"]) == ("lag", "split", 2, 1, 2, False)
+    ok &= all(X.link_tag(X.parse_link(s)) == g for s, g in L13_LINKS.items())
+    ok &= all(X.link_step(o, n) == "send" for n in range(1, 5))
+    l12, _ = load_l12_module()
+    if l12 is not None:
+        ok &= all(X.parse_link(s) == l12.parse_link(s) and X.link_tag(X.parse_link(s)) == l12.link_tag(l12.parse_link(s))
+                  for s in ("5:acc:headlag:2", "5:acc:lag:1", "5:acc:alllag:2", "5:acc:per:2+lag:1", "5:acc:lag:1+pkt:0.3",
+                            "5:acc:ownhead:1+tail:25:2", "5:acc:own2:1"))
+    check("parse_link / link_tag (= launch.sh's) / link_step for headlag:dh+lag:db; the other patterns parse as in L12", ok,
+          f"{o}")
+    bad = []
+    for s in ("5:acc:headlag:0+lag:1", "5:acc:headlag:2+lag:0", "5:acc:headlag:2+lag:1+h", "5:acc:headlag:2+lag",
+              "5:acc:headlag:2+lag:1:3", "5:acc:headlag:2+pkt:0.1", "5:acc:alllag:2+lag:1", "5:acc:headlag:x+lag:1"):
+        try:
+            X.parse_link(s)
+            bad.append(s)
+        except ValueError:
+            pass
+    for kw in (dict(link="5:acc:headlag:2+lag:1", gap="head"), dict(link="5:acc:headlag:2+lag:1", catchup="2"),
+               dict(link="5:acc:lag:1", hextrap=1.0), dict(link="5:acc:alllag:2", hextrap=1.0), dict(link="5:acc:per:1", hextrap=1.0),
+               dict(link=None, hextrap=1.0), dict(link="5:acc:ownhead:1+tail:25:2", hextrap=1.0),
+               dict(link="5:acc:headlag:2+lag:1", hextrap=-1.0), dict(link="5:acc:headlag:2+lag:1", hextrap=float("nan")),
+               dict(link="5:acc:headlag:2", hextrap=1.0, catchup="2"), dict(link="5:acc:headlag:2", extrap=1.0)):
+        try:
+            X.configure("B", 1.4, None, ef=True, **kw)
+            bad.append(str(kw))
+        except ValueError:
+            pass
+    X.configure("B", 1.4, None, ef=True, link="5:acc:headlag:2+lag:1", hextrap=1.0, extrap=1.0)
+    c = X._codec
+    acc = c.split and (c.dh, c.db, c.hextrap, c.extrap) == (2, 1, 1.0, 1.0) and not c.ex_lag and X._cfg.get("hextrap") == 1.0
+    X.configure("B", 1.4, None, ef=True, link="5:acc:headlag:2", hextrap=0.5)
+    c = X._codec
+    acc &= c.split and (c.dh, c.db) == (2, 0)
+    X.configure("B", 1.4, None, ef=True, link="5:acc:headlag:2+lag:2")
+    c = X._codec
+    acc &= not c.split and c.late_mode == "all" and c.lag == 2
+    X.configure("B", 1.4, None, ef=True, link="5:acc:headlag:2+lag:2", extrap=1.0)
+    acc &= X._codec.split
+    X.configure("B", 1.4, None, ef=True, link="5:acc:headlag:2")
+    acc &= not X._codec.split and X._codec.late_mode == "head" and "hextrap" not in X._cfg
+    X._codec = X._cfg = None
+    check("malformed headlag:dh+lag:db refused; with gap head / catch-up refused; hextrap only with headlag:d or "
+          "headlag:dh+lag:db, a number >= 0, not with catch-up; extrap not on headlag:d (its bulk is on time)", not bad, f"{bad}")
+    check("configure: split path for headlag:2+lag:1 (and headlag:2 with kappa_h, bulk on time); headlag:2+lag:2 without "
+          "extrapolation takes alllag's path; headlag:2 without the knob as before", acc)
+
+
+def headdelay_checks(tag, R, dh, db, kh, kb, steps, A=None):
+    """headlag:dh+lag:db (db 0: headlag:dh, bulk on time) with kappa_h kh and kappa kb: view = Hx + Bx, Hx = H_(n-dh) + kh
+    (H_(n-dh) - H_(n-dh-2)), Bx = B_(n-db) + kb (B_(n-db) - B_(n-db-1)) (pieces not yet arrived: nothing; no older piece:
+    kappa 0), bitwise from the recorded head / bulk pieces (dh = db without extrapolation: the message of n - d, alllag);
+    as sent its bf16 / 2; decoded sum and telescoped total to bf16 rounding; per:1's residual formula. A: an alllag run of
+    the same lateness that must be bitwise this one."""
+    T = steps - 1
+    all_path = dh == db and kh == 0 and kb == 0
+    ok_view = ok_res = True
+    serr = terr = 0.0
+    for e in R["cdc"].entries:
+        hd = {t: R["info"][t][e.name]["head"] for t in range(1, steps)}
+        bk = {t: R["info"][t][e.name]["bulk"] for t in range(1, steps)}
+        ms = {t: R["info"][t][e.name]["msg32"] for t in range(1, steps)}
+        hd2 = {t: gather2(hd[t]) for t in range(1, steps)}
+        bk2 = {t: gather2(bk[t]) for t in range(1, steps)}
+
+        def pieces(t, H, B, cast=lambda x: x):
+            hx = xtrap(cast(H[t - dh]) if t > dh else None, cast(H[t - dh - 2]) if (kh and t > dh + 2) else None, kh)
+            if db:
+                bx = xtrap(cast(B[t - db]) if t > db else None, cast(B[t - db - 1]) if (kb and t > db + 1) else None, kb)
+            else:
+                bx = cast(B[t])
+            return hx, bx
+
+        for t in range(1, steps):
+            st = R["info"][t][e.name]
+            if all_path:
+                v = ms[t - dh] if t > dh else torch.zeros_like(st["view32"])
+            else:
+                hx, bx = pieces(t, hd, bk)
+                v = hx + bx if (hx is not None and bx is not None) else (hx if hx is not None else (bx if bx is not None else
+                                                                                                torch.zeros_like(st["view32"])))
+            ok_view &= torch.equal(st["view32"], v) and torch.equal(st["view16"], (v / 2).to(st["view16"].dtype))
+            G = torch.zeros(e.shape, dtype=torch.float64, device=DEV)
+            for r in range(2):
+                hx, bx = pieces(t, {s: hd2[s][r] for s in hd2}, {s: bk2[s][r] for s in bk2}, cast=lambda x: x.double())
+                G = G + 0.5 * ((hx if hx is not None else 0.0) + (bx if bx is not None else 0.0))
+            serr = max(serr, rel(e.slice(R["rec"][t][0]).double(), G) if float(G.norm()) > 0
+                       else float(e.slice(R["rec"][t][0]).double().norm()))
+            prev = R["info"][t - 1][e.name]["eps32"] if t >= 2 else torch.zeros_like(st["eps32"])
+            ref = (st["msg32"] / 2).to(st["view16"].dtype).float() * 2
+            ok_res &= torch.equal(st["eps32"], (st["A32"] + prev) - ref)
+        tot = sum(e.slice(R["rec"][t][0]).double() for t in range(1, steps))
+        want = torch.zeros(e.shape, dtype=torch.float64, device=DEV)
+        Sh, Sb = T - dh, (T - db if db else T)
+        for r in range(2):
+            H = {s: hd2[s][r].double() for s in hd2}
+            B = {s: bk2[s][r].double() for s in bk2}
+            w = sum(H[s] for s in range(1, Sh + 1)) + sum(B[s] for s in range(1, Sb + 1))
+            if kh and Sh >= 3:  # sum over s = 3..Sh of (H_s - H_(s-2)) = H_Sh + H_(Sh-1) - H_2 - H_1
+                w = w + kh * (H[Sh] + H[Sh - 1] - H[2] - H[1])
+            if kb and db and Sb >= 2:
+                w = w + kb * (B[Sb] - B[1])
+            want = want + 0.5 * w
+        terr = max(terr, rel(tot, want))
+    what = ("the message of step n - d bitwise (alllag's path)" if all_path else
+            f"H_(n-{dh})" + (f" + {kh:g} (H_(n-{dh}) - H_(n-{dh + 2}))" if kh else "") + " + "
+            + (f"B_(n-{db})" + (f" + {kb:g} (B_(n-{db}) - B_(n-{db + 1}))" if kb else "") if db else "B_n (on time)"))
+    check(f"{tag}: view = {what}, pieces not yet arrived nothing, bitwise from the recorded pieces; as sent its bf16 / 2",
+          ok_view)
+    check(f"{tag}: decoded sum = the formula of both datacenters to bf16 rounding; total = the applied pieces telescoped",
+          serr < 1e-2 and terr < 1e-2, f"max rel {serr:.1e}, total {terr:.1e}")
+    check(f"{tag}: residual = A + eps_(n-1) - message as sent (the sender unchanged, bitwise)", ok_res)
+    if A is not None:
+        keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+        check(f"{tag}: = alllag:{dh} bitwise (sums, momenta, weights every step; every CSV column)",
+              same_run(R["rec"], A["rec"]) and same_rows(R["rows"], A["rows"], keep))
+
+
+def test_headdelay_glue():
+    steps = L13_STEPS
+    A = run_link("l13-alllag2", steps, link="5:acc:alllag:2")
+    for dh, db in ((2, 1), (2, 2), (4, 1), (3, 1)):
+        for kh in (0.0, 1.0):
+            spec = f"5:acc:headlag:{dh}+lag:{db}"
+            extra = dict(hextrap=kh) if kh else None
+            R = run_link(f"l13-headlag{dh}lag{db}-hx{kh:g}", steps, link=spec, extra=extra)
+            tag = f"{spec}" + (f" hextrap {kh:g}" if kh else "")
+            link_common_checks(tag, R, steps)
+            headdelay_checks(tag, R, dh, db, kh, 0.0, steps, A if (dh, db, kh) == (2, 2, 0.0) else None)
+    spec = "5:acc:headlag:2+lag:1"
+    R = run_link("l13-headlag2lag1-hx1-ex1", steps, link=spec, extra=dict(hextrap=1.0, extrap=1.0))
+    link_common_checks(f"{spec} hextrap 1 extrap 1", R, steps)
+    headdelay_checks(f"{spec} hextrap 1 extrap 1", R, 2, 1, 1.0, 1.0, steps)
+    R = run_link("l13-headlag2-hx1", steps, link="5:acc:headlag:2", extra=dict(hextrap=1.0))
+    link_common_checks("5:acc:headlag:2 hextrap 1", R, steps)
+    headdelay_checks("5:acc:headlag:2 hextrap 1", R, 2, 0, 1.0, 0.0, steps)
+    l12, info = load_l12_module()
+    check("L12 module loaded (unchanged-paths comparison)", l12 is not None, f"{L12_MODULE}: {info}")
+    if l12 is not None:
+        keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+        for spec in ("5:acc:headlag:2", "5:acc:lag:1", "5:acc:alllag:2"):
+            tag = X.link_tag(X.parse_link(spec))
+            a = run_link(f"l13-new-{tag}", 6, link=spec, adam=True)
+            c = run_link(f"l13-l12-{tag}", 6, link=spec, adam=True, mod=l12)
+            same_adam = all(torch.equal(x[0], y[0]) for x, y in zip(a["adam"], c["adam"]))
+            check(f"{spec}: = the L12 module bitwise (sums, momenta, weights, Adam every step; every CSV column)",
+                  same_run(a["rec"], c["rec"]) and same_rows(a["rows"], c["rows"], keep) and same_adam, f"{len(a['rows'])} rows")
+
+
+# ------------------------------------------------------------------------------------------------
+# 23. Momentum-slope extrapolation and the raw difference over two steps (brief L14)
+# ------------------------------------------------------------------------------------------------
+
+# the L13 module (capstor code snapshot of brief L13, p-a7c74e4388c8): reference for "without the knobs unchanged"
+L13_MODULE = os.environ.get("XDC_L13_MODULE", "/capstor/scratch/cscs/yqin/mbcscs/code-l13/mb-c0e164ed2a_mlm-a0f793dfa4_p-a7c74e4388c8/"
+                            "3rdparty/Megatron-LM/megatron/core/optimizer/xdc_codec.py")
+L13_SHA256 = "fa7137db194528d7e28d6b3c7c083125ee43053ced3d5c4d0e9431eab2019c28"
+L14_STEPS = 9
+MU = 0.95  # make_muon's momentum
+
+
+def load_l13_module():
+    import hashlib
+
+    if not os.path.exists(L13_MODULE):
+        return None, "missing"
+    sha = hashlib.sha256(open(L13_MODULE, "rb").read()).hexdigest()
+    if sha != L13_SHA256:
+        return None, f"sha256 {sha[:16]}"
+    spec_o = importlib.util.spec_from_file_location("xdc_codec_l13", L13_MODULE)
+    mod = importlib.util.module_from_spec(spec_o)
+    spec_o.loader.exec_module(mod)
+    return mod, sha[:16]
+
+
+def mx_step(S, P, k):
+    """The module's momentum-slope step: S_new = lerp(S, P, 1 - mu), x = P + k (S_new - S) (the same operations)."""
+    S_new = torch.lerp(S, P, 1 - MU)
+    return P + k * (S_new - S), S_new
+
+
+def test_mextrap_pure():
+    bad = []
+    for lk in (None, "5:acc:per:1", "5:acc:own:1", "5:acc:alllag:2", "5:acc:headlag:2", "5:acc:ownhead:1", "5:acc:own2:1",
+               "5:acc:lag:1+pkt:0.3", "5:acc:per:2+lag:1"):
+        try:
+            X.configure("B", 1.4, None, ef=True, link=lk, mextrap=1.0)
+            bad.append(str(lk))
+        except ValueError:
+            pass
+    for kw in (dict(mextrap=1.0, extrap=1.0), dict(mextrap=-1.0), dict(mextrap=float("nan")), dict(mextrap=True),
+               dict(mextrap=1.0, gap="head"), dict(mextrap=1.0, catchup="2"), dict(extrap_gap=2), dict(extrap=1.0, extrap_gap=3),
+               dict(extrap=1.0, extrap_gap=True)):
+        try:
+            X.configure("B", 1.4, None, ef=True, link="5:acc:lag:2", **kw)
+            bad.append(str(kw))
+        except ValueError:
+            pass
+    X.configure("B", 1.4, None, ef=True, link="5:acc:lag:2", mextrap=3)
+    c = X._codec
+    acc = c.mx_lag and not c.mx_tail and c.mextrap == 3.0 and not c.ex_lag and X._cfg.get("mextrap") == 3.0
+    X.configure("B", 1.4, None, ef=True, link="5:acc:ownhead:1+tail:25:4", mextrap=3.0)
+    acc &= X._codec.mx_tail and not X._codec.mx_lag
+    X.configure("B", 1.4, None, ef=True, link="5:acc:headlag:2+lag:2", mextrap=1.0)
+    acc &= X._codec.split and (X._codec.dh, X._codec.db) == (2, 2)
+    X.configure("B", 1.4, None, ef=True, link="5:acc:lag:2", extrap=0.5, extrap_gap=2)
+    acc &= X._codec.ex_lag and X._codec.ex_gap == 2 and X._cfg.get("extrap_gap") == 2
+    X.configure("B", 1.4, None, ef=True, link="5:acc:lag:2", extrap=0.5, mextrap=0.0)
+    acc &= X._codec.ex_gap == 1 and X._codec.mextrap == 0.0 and "mextrap" not in X._cfg and "extrap_gap" not in X._cfg
+    X._codec = X._cfg = None
+    check("mextrap refused without lag:d / headlag:dh+lag:db / +tail, with extrap, negative / nan / non-numbers, with gap head "
+          "or catch-up; extrap_gap only 1 or 2 and only with extrap", not bad, f"{bad}")
+    check("configure: mextrap on lag -> the bulk, on +tail -> the tail, on headlag:2+lag:2 -> the split path; extrap 0.5 gap 2; "
+          "mextrap 0 = off (no key in the config)", acc)
+
+
+def mx_bulk_checks(tag, R, dh, db, k, steps, gap2=None):
+    """The late bulk with the momentum slope (k > 0) or the raw difference over two steps (gap2 = kappa): lag:db (dh None,
+    head on time) or headlag:dh+lag:db. View bitwise from the recorded pieces and an EMA computed here from the module's
+    starting S; S's start = the bulk of Muon's momentum after the warm-up step in the basis of step 1 (float64, from the
+    spy's factors); S bitwise the independent EMA; decoded sum to bf16 rounding; per:1's residual formula."""
+    sp = R["spy"]
+    names = list(SHAPES)
+    ok_view = ok_S = ok_res = True
+    s0err = serr = 0.0
+    for e in R["cdc"].entries:
+        i = names.index(e.name)
+        hd = {t: R["info"][t][e.name]["head"] for t in range(1, steps)}
+        bk = {t: R["info"][t][e.name]["bulk"] for t in range(1, steps)}
+        if not gap2:
+            M0 = R["rec"][0][1][i]
+            S0 = R["info"][1][e.name]["ms"][0]  # the module's start (before the first update)
+            s0err = max(s0err, rel(S0.double(), M0.double() - head64(e, M0, sp["B"][1][e.name])))
+            S = S0.clone()
+        Sd = {}
+        for t in range(1, steps):
+            st = R["info"][t][e.name]
+            P = bk[t - db] if t > db else None
+            if gap2:
+                x = xtrap(P, bk[t - db - 2] if t > db + 2 else None, gap2)
+            elif P is not None:
+                x, S_new = mx_step(S, P, k)
+                ms = st["ms"]
+                ok_S &= ms is not None and torch.equal(ms[0], S) and torch.equal(ms[1], S_new)
+                S = S_new
+            else:
+                x = None
+                ok_S &= st["ms"] is not None and torch.equal(st["ms"][0], S) and st["ms"][1] is None
+            Sd[t] = x
+            if dh is None:  # lag: head on time
+                v = hd[t] + x if x is not None else hd[t]
+            else:
+                hx = hd[t - dh] if t > dh else None
+                v = hx + x if (hx is not None and x is not None) else (hx if hx is not None else (x if x is not None else
+                                                                                               torch.zeros_like(st["view32"])))
+            ok_view &= torch.equal(st["view32"], v) and torch.equal(st["view16"], (v / 2).to(st["view16"].dtype))
+            prev = R["info"][t - 1][e.name]["eps32"] if t >= 2 else torch.zeros_like(st["eps32"])
+            ref = (st["msg32"] / 2).to(st["view16"].dtype).float() * 2
+            ok_res &= torch.equal(st["eps32"], (st["A32"] + prev) - ref)
+        for t in range(1, steps):  # decoded sum: the two instances' views summed / 2
+            vs = gather2(R["info"][t][e.name]["view32"])
+            G = 0.5 * (vs[0].double() + vs[1].double())
+            serr = max(serr, rel(e.slice(R["rec"][t][0]).double(), G) if float(G.norm()) > 0
+                       else float(e.slice(R["rec"][t][0]).double().norm()))
+    if gap2:
+        what = f"B_(n-{db}) + {gap2:g} (B_(n-{db}) - B_(n-{db + 2})) (kappa as 0 before B_(n-{db + 2}) exists)"
+    else:
+        what = f"B_(n-{db}) + {k:g} (S_n - S_(n-1)), S_n = lerp(S_(n-1), B_(n-{db}), 1 - mu)"
+    head = "head on time" if dh is None else f"H_(n-{dh})"
+    check(f"{tag}: view = {head} + {what}, bitwise from the recorded pieces; as sent its bf16 / 2", ok_view)
+    if not gap2:
+        check(f"{tag}: S starts at the bulk of Muon's momentum after the warm-up step (basis of step 1, float64 from the basis "
+              f"factors) and is bitwise the EMA of the raw late bulks computed here (unchanged on steps without a piece)",
+              ok_S and s0err < 1e-5, f"start rel {s0err:.1e}")
+    check(f"{tag}: decoded sum = the mean of both views to bf16 rounding; residual = per:1's formula bitwise",
+          serr < 1e-2 and ok_res, f"max rel {serr:.1e}")
+
+
+def mx_tail_checks(tag, R, k, steps):
+    """ownhead:1+tail:25:2 with the momentum slope k: A puts H_n(a_n) + [a_hat/2 - Th_A - H(a)]_(n-1) + x_A, B puts [b_hat/2
+    - Th_B]_(n-1) + x_B, x = Th_(n-2) + k (S_n - S_(n-1)), S the EMA of the half tails Th = T(own message)/2 started at
+    T(M_0)/2; H, T and the EMA in float64 from the basis factors."""
+    sp = R["spy"]
+    names = list(SHAPES)
+    verr = s0err = gerr = 0.0
+    for e in R["cdc"].entries:
+        i = names.index(e.name)
+        M0 = R["rec"][0][1][i].double()
+        f1 = sp["B"][1][e.name]
+        S0e = 0.5 * tail64(e, M0, f1, 25)
+        s0err = max(s0err, rel(R["info"][1][e.name]["ms"][0].double(), S0e))
+        a, m2, Ha, Th = {}, {}, {}, {}
+        for t in range(1, steps):
+            st = R["info"][t][e.name]
+            f = sp["B"][t][e.name]
+            a[t] = gather2(st["A32"])[0]
+            ms = gather2(st["msg32"])
+            m2[t] = (ms[0].double(), ms[1].double())
+            Ha[t] = head64(e, a[t], f)
+            Th[t] = (0.5 * tail64(e, m2[t][0], f, 25), 0.5 * tail64(e, m2[t][1], f, 25))
+        S = [S0e.clone(), S0e.clone()]
+        for t in range(1, steps):
+            st = R["info"][t][e.name]
+            G = torch.zeros(e.shape, dtype=torch.float64, device=DEV)
+            want = None
+            for r in range(2):
+                c = Ha[t].clone() if r == 0 else torch.zeros_like(G)
+                if t > 1:
+                    c = c + 0.5 * m2[t - 1][r] - Th[t - 1][r] - (Ha[t - 1] if r == 0 else 0.0)
+                if t > 2:
+                    S_new = torch.lerp(S[r], Th[t - 2][r], 1 - MU)
+                    c = c + Th[t - 2][r] + k * (S_new - S[r])
+                    S[r] = S_new
+                G = G + c
+                if r == RANK:
+                    want = c
+            verr = max(verr, rel(st["view32"].double(), want))
+            gerr = max(gerr, rel(e.slice(R["rec"][t][0]).double(), G))
+    check(f"{tag}: S starts at half the tail of Muon's momentum after the warm-up step (basis of step 1)", s0err < 1e-5,
+          f"rel {s0err:.1e}")
+    check(f"{tag}: views = L10's with the late half tail + {k:g} (S_n - S_(n-1)), against H, T and the EMA in float64",
+          verr < 1e-4, f"max rel {verr:.1e}")
+    check(f"{tag}: decoded sum = the formula to bf16 rounding", gerr < 1e-2, f"max rel {gerr:.1e}")
+
+
+def mx_tail2_checks(tag, R, P, k, steps):
+    """ownhead2:1+tail:25:2 with the momentum slope k: Muon's input = H_n(x_n) + [g - T(g) - H(x)]_(n-1) + T(g)_(n-2) + k
+    (S_n - S_(n-1)), S the EMA of T(g) started at the tail of the shared proxy (= Muon's momentum after the warm-up step)."""
+    sp = R["spy"]
+    names = list(SHAPES)
+    keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+    prow = [r for r in P["rows"] if int(r["step"]) < 100 + steps]
+    ex = all(torch.equal(R["rec"][t][0], P["rec"][t][0]) for t in range(steps)) and same_rows(R["rows"], prow, keep)
+    check(f"{tag}: exchange and main CSV = 5:acc:per:1's bitwise, flags 0", ex and R["flags_ok"])
+    aerr = 0.0
+    for e in R["cdc"].entries:
+        i = names.index(e.name)
+        g, h, tg = {}, {}, {}
+        for t in range(1, steps):
+            f = sp["B"][t][e.name]
+            g[t] = e.slice(R["rec"][t][0]).double()
+            h[t] = head64(e, R["info"][t][e.name]["A32"], f)
+            tg[t] = tail64(e, g[t], f, 25)
+        S = tail64(e, R["rec"][0][1][i].double(), sp["B"][1][e.name], 25)
+        for t in range(1, steps):
+            G = h[t].clone()
+            if t > 1:
+                G = G + g[t - 1] - tg[t - 1] - h[t - 1]
+            if t > 2:
+                S_new = torch.lerp(S, tg[t - 2], 1 - MU)
+                G = G + tg[t - 2] + k * (S_new - S)
+                S = S_new
+            aerr = max(aerr, rel(R["applied"][t][e.name].double(), CLIP.get(t, 1.0) * G))
+    check(f"{tag}: Muon's input = L10's with the late tail + {k:g} (S_n - S_(n-1)), S started at the proxy's tail, against "
+          f"H, T and the EMA in float64", aerr < 1e-4, f"max rel {aerr:.1e}")
+
+
+def test_mextrap_glue():
+    steps = L14_STEPS
+    for d in (2, 4):
+        for k in (1.0, 3.0):
+            spec = f"5:acc:lag:{d}"
+            R = run_link(f"l14-lag{d}-mx{k:g}", steps, link=spec, extra=dict(mextrap=k), spy=True)
+            tag = f"{spec} mextrap {k:g}"
+            link_common_checks(tag, R, steps)
+            mx_bulk_checks(tag, R, None, d, k, steps)
+    R = run_link("l14-lag2-ex0.5g2", steps, link="5:acc:lag:2", extra=dict(extrap=0.5, extrap_gap=2))
+    link_common_checks("5:acc:lag:2 extrap 0.5:2", R, steps)
+    mx_bulk_checks("5:acc:lag:2 extrap 0.5:2", R, None, 2, 0.0, steps, gap2=0.5)
+    R = run_link("l14-headlag2lag2-mx1", steps, link="5:acc:headlag:2+lag:2", extra=dict(mextrap=1.0), spy=True)
+    link_common_checks("5:acc:headlag:2+lag:2 mextrap 1", R, steps)
+    mx_bulk_checks("5:acc:headlag:2+lag:2 mextrap 1", R, 2, 2, 1.0, steps)
+    R = run_link("l14-headlag2lag1-ex0.5g2", steps, link="5:acc:headlag:2+lag:1", extra=dict(extrap=0.5, extrap_gap=2))
+    link_common_checks("5:acc:headlag:2+lag:1 extrap 0.5:2", R, steps)
+    mx_bulk_checks("5:acc:headlag:2+lag:1 extrap 0.5:2", R, 2, 1, 0.0, steps, gap2=0.5)
+    R = run_link("l14-ownhead1tail25d2-mx1", steps, link="5:acc:ownhead:1+tail:25:2", extra=dict(mextrap=1.0), spy=True)
+    link_common_checks("5:acc:ownhead:1+tail:25:2 mextrap 1", R, steps)
+    mx_tail_checks("5:acc:ownhead:1+tail:25:2 mextrap 1", R, 1.0, steps)
+    P = run_link("l14-per1", steps, link="5:acc:per:1", adam=True, adam_avg=True, applied=True)
+    R = run_link("l14-ownhead2d1tail25d2-mx1", steps, link="5:acc:ownhead2:1+tail:25:2", extra=dict(mextrap=1.0), adam=True,
+                 adam_avg=True, applied=True, spy=True)
+    mx_tail2_checks("5:acc:ownhead2:1+tail:25:2 mextrap 1", R, P, 1.0, steps)
+    l13, info = load_l13_module()
+    check("L13 module loaded (unchanged-paths comparison)", l13 is not None, f"{L13_MODULE}: {info}")
+    if l13 is not None:
+        keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+        for spec, extra in (("5:acc:lag:2", None), ("5:acc:lag:2", dict(extrap=1.0)), ("5:acc:headlag:2+lag:1", dict(extrap=1.0)),
+                            ("5:acc:ownhead:1+tail:25:2", dict(extrap=1.0))):
+            tag = X.link_tag(X.parse_link(spec)) + ("-ex1" if extra else "")
+            a = run_link(f"l14-new-{tag}", 6, link=spec, extra=extra, adam=True)
+            c = run_link(f"l14-l13-{tag}", 6, link=spec, extra=extra, adam=True, mod=l13)
+            same_adam = all(torch.equal(x[0], y[0]) for x, y in zip(a["adam"], c["adam"]))
+            check(f"{spec}{' extrap 1' if extra else ''}: = the L13 module bitwise (sums, momenta, weights, Adam every step; "
+                  f"every CSV column; xdc_h rows)", same_run(a["rec"], c["rec"]) and same_rows(a["rows"], c["rows"], keep)
+                  and same_adam and a["hrows"] == c["hrows"], f"{len(a['rows'])} rows")
+
+
 def main():
     global INTRA
     groups = [dist.new_group([r]) for r in range(WORLD)]
@@ -1189,7 +4154,22 @@ def main():
                      ("noise-glue", test_noise_glue), ("clock-heads", test_clock_heads),
                      ("baselines-pure", test_baselines_pure), ("baselines-glue", test_baselines_glue),
                      ("accounting-pure", test_accounting_pure), ("accounting-glue", test_accounting_glue),
+                     ("link-pure", test_link_pure), ("link-glue", test_link_glue),
+                     ("lag-pure", test_lag_pure), ("lag-glue", test_lag_glue), ("hold-glue", test_hold_glue),
+                     ("hold-wiring", test_hold_wiring), ("gap-pure", test_gap_pure), ("gap-glue", test_gap_glue),
+                     ("perlag-pure", test_perlag_pure), ("perlag-glue", test_perlag_glue),
+                     ("catchup-pure", test_catchup_pure), ("catchup-glue", test_catchup_glue),
+                     ("delay-pure", test_delay_pure), ("delay-glue", test_delay_glue),
+                     ("own-pure", test_own_pure), ("own-glue", test_own_glue),
+                     ("own2-pure", test_own2_pure), ("own2-glue", test_own2_glue),
+                     ("ownhead-pure", test_ownhead_pure), ("ownhead-glue", test_ownhead_glue),
+                     ("tail-pure", test_tail_pure), ("tail-glue", test_tail_glue),
+                     ("extrap-pure", test_extrap_pure), ("extrap-glue", test_extrap_glue),
+                     ("headdelay-pure", test_headdelay_pure), ("headdelay-glue", test_headdelay_glue),
+                     ("mextrap-pure", test_mextrap_pure), ("mextrap-glue", test_mextrap_glue),
                      ("bench", test_bench), ("timing", test_timing)):
+        if PART and (name in PART2) != (PART.split("/")[0] == "2"):  # brief L13: the other part's section
+            continue
         t1 = time.time()
         try:
             fn()
@@ -1203,7 +4183,8 @@ def main():
     dist.all_reduce(bad)
     dist.barrier()
     if RANK == 0:
-        print(("ALL PASSED" if int(bad) == 0 else f"FAILED: {int(bad)} checks") + f" ({time.time() - t0:.0f} s)", flush=True)
+        print(("ALL PASSED" if int(bad) == 0 else f"FAILED: {int(bad)} checks") + f" ({time.time() - t0:.0f} s)"
+              + (f" [sections of part {PART}]" if PART else ""), flush=True)
     if FAILS:
         print(f"[r{RANK}] FAILED: {FAILS}", flush=True)
     dist.destroy_process_group()

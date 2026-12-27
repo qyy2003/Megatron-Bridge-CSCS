@@ -1,0 +1,44 @@
+
+sigma 1e-06: loss of replica A / synchronous, steps +41..100 | +501..600 ; distance between the replicas in units of one step, at +100 | +600
+  difference 1 late, weights averaged every never:  0.985 |  1.135 ;    1.99 |   3.67
+  difference 1 late, weights averaged every    50:  1.168 |  1.840 ;    1.89 |   2.03
+  difference 1 late, weights averaged every    10:  1.236 |  1.834 ;    1.64 |   1.67
+  difference 2 late, weights averaged every never:  1.290 |  1.383 ;    2.04 |   3.01
+  difference 2 late, weights averaged every    50:  1.256 |  1.483 ;    2.03 |   2.13
+  difference 2 late, weights averaged every    10:  1.653 |  1.739 ;    1.89 |   1.92
+  difference 4 late, weights averaged every never:  2.886 |  3.308 ;    2.55 |   3.00
+  difference 4 late, weights averaged every    50:  2.780 |  3.163 ;    2.57 |   2.66
+  difference 4 late, weights averaged every    10:  2.046 |  2.889 ;    2.48 |   2.51
+  difference 8 late, weights averaged every never:  2.404 | 12.175 ;    3.95 |   4.16
+  difference 8 late, weights averaged every    50:  2.544 | 11.647 ;    3.99 |   4.12
+  difference 8 late, weights averaged every    10:  1.860 | 10.643 ;    4.02 |   4.44
+
+sigma 1e-05: loss of replica A / synchronous, steps +41..100 | +501..600 ; distance between the replicas in units of one step, at +100 | +600
+  difference 1 late, weights averaged every never:  0.932 |  1.174 ;    3.39 |   7.47
+  difference 1 late, weights averaged every    50:  0.929 |  0.963 ;    2.92 |   2.92
+  difference 1 late, weights averaged every    10:  0.934 |  0.944 ;    1.88 |   1.84
+  difference 2 late, weights averaged every never:  0.990 |  1.193 ;    3.94 |   7.84
+  difference 2 late, weights averaged every    50:  0.947 |  1.021 ;    3.78 |   3.80
+  difference 2 late, weights averaged every    10:  0.922 |  1.024 ;    2.67 |   2.65
+  difference 4 late, weights averaged every never:  1.375 |  1.615 ;    5.02 |   8.39
+  difference 4 late, weights averaged every    50:  1.325 |  1.568 ;    5.16 |   5.26
+  difference 4 late, weights averaged every    10:  1.086 |  1.316 ;    4.03 |   4.00
+  difference 8 late, weights averaged every never:  1.542 |  3.769 ;    6.85 |   9.58
+  difference 8 late, weights averaged every    50:  1.508 |  3.481 ;    7.26 |   7.46
+  difference 8 late, weights averaged every    10:  1.202 |  3.174 ;    6.14 |   6.16
+
+sigma 0.0001: loss of replica A / synchronous, steps +41..100 | +501..600 ; distance between the replicas in units of one step, at +100 | +600
+  difference 1 late, weights averaged every never:  0.878 |  0.920 ;    3.99 |   8.90
+  difference 1 late, weights averaged every    50:  0.873 |  0.856 ;    3.32 |   3.33
+  difference 1 late, weights averaged every    10:  0.862 |  0.851 ;    1.93 |   1.91
+  difference 2 late, weights averaged every never:  0.869 |  0.916 ;    5.00 |  10.46
+  difference 2 late, weights averaged every    50:  0.866 |  0.835 ;    4.70 |   4.70
+  difference 2 late, weights averaged every    10:  0.853 |  0.829 ;    2.93 |   2.87
+  difference 4 late, weights averaged every never:  0.884 |  0.935 ;    6.96 |  13.07
+  difference 4 late, weights averaged every    50:  0.882 |  0.851 ;    7.30 |   7.34
+  difference 4 late, weights averaged every    10:  0.852 |  0.818 ;    4.71 |   4.56
+  difference 8 late, weights averaged every never:  0.948 |  1.100 ;   10.18 |  16.65
+  difference 8 late, weights averaged every    50:  0.940 |  0.991 ;   11.42 |  11.48
+  difference 8 late, weights averaged every    10:  0.864 |  0.927 ;    7.20 |   7.09
+
+[exited with code 0]

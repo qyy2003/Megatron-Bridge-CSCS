@@ -262,7 +262,8 @@ late in way 2, but part of a step sees weights without the remote bulk).
   batch = 32 / k × the batch's).
 - S3: a brief for a new mode `MUON_SPECTRAL=nesthead:<frac>` and its control runs (way 3).
 
-**Results of the split tests:** S1, S2 and S3 done (below).
+**Results of the split tests:** S1, S2, S3 and S4 done (below; S4 was added on 2026-12-25 and sits
+after S3).
 
 ### S1: bench for ways 4 and 5 (2026-12-24)
 
@@ -406,7 +407,8 @@ same command differ by at most 8e-5 over 501–515. Gradient norm over 561–620
 `nesthead:0.05` 0.171, `nesthead:0` 0.120.
 
 - **`nesthead:0.05`: the gap is not zero.** +0.0043 over 561–620, above the control on every one of
-  the 60 steps, 14 standard errors and 50 times the run-to-run level. It is small (0.16% of the loss,
+  the 60 steps and 14 standard errors (the run-to-run level of 8e-5 holds for the first 15 steps only;
+  later it is larger, see the 500-step runs below). It is small (0.16% of the loss,
   2.8 control steps) and level from step ~520 on (+0.0042 over 516–560, +0.0047 and +0.0040 in the
   two halves of 561–620): a constant lag of about 3 steps, not a growing one.
 - **`nesthead:0`: Nesterov matters here, by about 4 steps.** +0.0064 over 561–620, also level. The
@@ -417,11 +419,115 @@ same command differ by at most 8e-5 over 501–515. Gradient norm over 561–620
   compares: way 3's control alone costs as much loss as I3's whole scheme, before any error of the
   tracked momentum is added.
 
-By the brief's rule (gap ≈ 0 opens way 3, a clear gap closes it) this is in between: the gap is clear
-as a measurement and small as a cost. 120 steps do not say whether the 3-step lag stays, closes or
-widens by step 1,000; the 500-step runs (2 × 3.5 node-h, normal partition) would. The user agreed on
-2026-12-25: `nesthead:0.05` is job 5709457 and `nesthead:0` job 5709458 (501 → 1,000), pending in the
-queue of the normal partition when this was written. No result yet.
+By the brief's rule (gap ≈ 0 opens way 3, a clear gap closes it) the 120 steps were in between: the
+gap is clear as a measurement and small as a cost, and 120 steps do not say whether the 3-step lag
+stays, closes or widens by step 1,000. The user agreed to the 500-step runs on 2026-12-25.
+
+**The 500-step runs (501 → 1,000; finished 2026-12-27).** Same command on the normal partition, 2
+nodes: `nesthead:0.05` 5709457 (1:16:08), `nesthead:0` 5709458 (1:13:26); 4.99 node-h; submitted
+2026-12-25 00:05, started 2026-12-27 01:26 / 01:31. Both COMPLETED on the first submission: 500
+iteration lines, no traceback, no skipped or NaN iteration, loss at step 501 equal to the control's,
+validation and checkpoint at step 1,000. Tables: `data/nesthead500/gaps.md`, `gaps.csv`.
+
+| steps | `nesthead:0.05` | steps above control | in control steps | `nesthead:0` | steps above control | in control steps |
+|---|---:|---:|---:|---:|---:|---:|
+| 516–560 | +0.0046 ± 0.0005 | 45 / 45 | 2.3 | +0.0078 ± 0.0004 | 45 / 45 | 3.9 |
+| 561–620 | +0.0043 ± 0.0004 | 59 / 60 | 2.8 | +0.0064 ± 0.0003 | 60 / 60 | 4.1 |
+| 621–700 | +0.0027 ± 0.0003 | 78 / 80 | 2.3 | +0.0046 ± 0.0003 | 80 / 80 | 4.0 |
+| 701–800 | +0.0019 ± 0.0001 | 96 / 100 | 2.5 | +0.0040 ± 0.0002 | 100 / 100 | 5.3 |
+| 801–900 | +0.0012 ± 0.0002 | 86 / 100 | 1.9 | +0.0027 ± 0.0002 | 100 / 100 | 4.3 |
+| **901–1,000** | **+0.0010 ± 0.0001** | 89 / 100 | 2.2 | **+0.0024 ± 0.0001** | 100 / 100 | 5.0 |
+
+With the convention of WORKLOG §31's table (Newey-West s.e., lag 10): gap 901–1,000 +0.0010 ± 0.0001
+and +0.0024 ± 0.0001; slope of the gap over 801–1,000 **−0.0004 ± 0.0002** and −0.0005 ± 0.0002 per
+100 steps. Validation loss at step 1,000: control 2.431111, `nesthead:0.05` 2.431416 (**+0.0003**),
+`nesthead:0` 2.432830 (**+0.0017**). Gradient norm over 901–1,000: 0.132, 0.116, 0.093.
+
+- **The lag stays, the loss gap shrinks.** `nesthead:0.05` is 2–3 control steps behind in every window
+  from 516 to 1,000, and `nesthead:0` 4–5 steps. The control's loss falls more slowly late in the run
+  (−0.0016 per step over 561–620, −0.0005 over 901–1,000), so the same lag costs less loss: +0.0043
+  becomes +0.0010, and +0.0064 becomes +0.0024. The gap does not grow in any window.
+- **At step 1,000 the control of way 3 costs +0.0010 of training loss and +0.0003 of validation
+  loss.** That is under half of what B:1.4 + EF costs on the same steps (+0.0023 ± 0.0002) and a
+  quarter of I3 (+0.0040); I3's pass rule (gap ≤ +0.005, slope ≤ +0.001 per 100 steps) would be met.
+  The comparison at 561–620 above (as much as I3's whole scheme) set the early gap against the
+  others' late one and does not hold.
+- **Nesterov is worth about 5 steps at step 1,000** (+0.0024, validation +0.0017), and the fresh term
+  in the top 5% of the directions recovers 58% of it there (0.0014 ± 0.0001 of 0.0024; a third over
+  561–620).
+- **Run-to-run level.** The 120-step and the 500-step run of the same command agree within 5e-5 up
+  to step 515, then drift apart: single steps differ by 0.0012 on average (largest 0.0040) for
+  `nesthead:0.05` and by 0.0004 (0.0017) for `nesthead:0` over 561–620. The window means agree
+  better: 561–620 within 0.0001 for both, 516–560 by 0.0003 for `nesthead:0.05` (+0.0042 and +0.0046
+  in the two tables). So a window mean is reliable to about 0.0003, from two runs of each; the
+  +0.0010 is three times that, the +0.0024 eight times. The control itself is one run.
+
+By the brief's rule: the gap of `nesthead:0.05` is small and shrinking, not zero. This measures only
+the optimizer control (Nesterov's fresh term kept in the head, the exact gradient everywhere). It
+does not include any error of a tracked momentum in the bulk, which is what way 3 as a transport
+would add. The table in "Reading of the split tests" below dropped way 3 on the +0.0043 of the first
+120 steps; with +0.0010 at step 1,000 that reason is weaker, and the decision is open again for
+whoever plans the next step.
+
+The two runs' checkpoints at step 1,000 (8.2 GB each, under the run directories on capstor) are kept.
+
+### S4: head-size control for way 2 (2026-12-25 / 26)
+
+Question (brief S4): S2's provisional step shared the top 5% of the directions and the next gradient
+barely moved. Is that because the head was shared?
+
+Jobs, debug partition, 2 nodes, all COMPLETED on the first submission: h = 0 5709590 (10:33), h = 2
+5717089 (10:35), h = 6 5717090 (10:32); 1.06 node-h. Each is S2's run from 5566130's step 1,000
+(job 5709009, which is the h = 4 row) with `SPLITPROBE_HEAD_BINS=<h> SPLITPROBE_KS=28`, on the same
+code snapshot. Tables: `data/probe_head_summary/probe_tables.md`; CSVs in `data/probe_raw/head<h>/`.
+
+**The launcher change works.** The generated scripts hold `export SPLITPROBE_KS=28` and
+`export SPLITPROBE_HEAD_BINS=<h>`, and the logs' setup lines show `KS (28,)` and `head = bins 0--1`,
+`0-1`, `0-5`. For h = 0 the provisional step equals a step on the instance's own gradient on every
+step (P.4 "against one instance alone" 1.000).
+
+**P.0, the controls hold in all four runs.** The control reproduces training on all 8 steps (loss
+difference ≤ 1e-6, gradient cos 0.99999); fit residual at most 0.0313–0.0315 (limit 0.05); 6 steps
+with way 2 per run. The four jobs train the same steps: their training losses agree within 5e-5 and
+the way-1 columns at k = 28 within 0.001.
+
+**P.3 and P.4** (the "head" and "bulk" columns are always the top 5% and the rest, whatever was shared):
+
+| h | shared before the step | bits per value | \|dG\| / \|G\| | \|dG\|² / noise: all | head | bulk | cos(dG, G) | e_O / d_noise, f = 0.25 | f = 1 | loss at prov. weights − control | \|O_prov − O\| / \|O\| | against one instance alone |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 | nothing | 0 | 0.159 | **0.252** | 0.397 | 0.020 | −0.82 | 0.037 | **0.148** | −0.0011 | 0.564 | 1.000 |
+| 2 | top 1% | 0.019 | 0.085 | **0.073** | 0.112 | 0.010 | −0.86 | 0.027 | **0.108** | −0.0009 | 0.563 | 0.997 |
+| 4 | top 5% (S2) | 0.086 | 0.061 | **0.037** | 0.057 | 0.006 | −0.84 | 0.022 | **0.089** | −0.0007 | 0.551 | 0.977 |
+| 6 | top 25% | 0.390 | 0.036 | **0.013** | 0.019 | 0.003 | −0.79 | 0.017 | **0.068** | −0.0004 | 0.495 | 0.877 |
+
+Per step, \|dG\|² / noise is 0.18–0.35 (h = 0), 0.066–0.082 (2), 0.033–0.040 (4), 0.012–0.014 (6): the
+ranges do not overlap, and the order holds on each of the 6 steps. e_O is linear in f in all four
+(0.148 f, 0.108 f, 0.089 f, 0.068 f of d_noise).
+
+- **The prediction holds: with nothing shared, dG is several times larger** (\|dG\|² 6.8 ×, \|dG\| 2.6 ×
+  S2's). So the small dG of S2 does come from sharing the head. The first 1% of the directions
+  (0.019 bits) takes away 71% of \|dG\|²; the top 5% take 85%, the top 25% take 95%.
+- **It is the direction of the provisional step's error that counts, not its size.** The provisional
+  step is about as far from the exact step in all of h = 0, 2, 4 (0.564, 0.563, 0.551 of \|O\|), while
+  \|dG\|² falls by 6.8 ×. And in every run the response sits in the top 5% of the directions (0.40
+  against 0.020 of the noise there at h = 0).
+- **The next update moves less than dG does.** e_O / d_noise at f = 1 goes from 0.148 (nothing shared)
+  to 0.089 (top 5%) and 0.068 (top 25%): a factor 1.7 for the index of 0.086 bits, 2.2 for 0.390
+  bits. Even with nothing shared it is 9 × below the one-step error of B:1.4 + EF (1.34).
+- The loss at the provisional weights is below the control's in all four runs, and more so the less
+  is shared (−0.0011 to −0.0004). This extends the unexplained observation of S2; it scales with the
+  part of the step that uses the instance's own gradient.
+
+My reading, not tested: the brief's alternative ("if dG stays as small, the exchange before the step
+is not needed for the matrices") does not apply as written, because dG does not stay small. In terms
+of the update the exchange buys less than a factor 2, and the top 1% alone gets two thirds of that gain
+(0.148 → 0.108) for a fifth of the bits. Whether 0.148 f is affordable cannot be read from one step:
+dG is 79–86% anti-aligned with G in every run, so in a loop the error is systematic, not noise that
+averages out.
+
+What this does not show: one time point (step 1,000), 6 steps per head size, one step, open loop.
+The bits per value are those of the brief's table (run from step 1,000, plain coder); with h = 0 the
+head's 0.086 bits move into the message after the step, which raises f by about 7% at a given link.
 
 ## Reading of the split tests and the plan after them (2026-12-25, local machine)
 
@@ -434,7 +540,7 @@ logs are not in the repository, so the nesthead gaps were not recomputed here.
 |---|---|---|
 | 1 bulk before | snapshot after 28 of 32 microbatches at half the final step: the bulk without an index has 0.53–0.54 of today's error, the late message is 0.047 bits (today 1.28–1.36). The dictionary is 2.04–2.14 bits and exists only in the last eighth of the forward-backward time | open: pays from 25 Gbit/s up |
 | 2 bulk after | head 0.084–0.100 bits before the step, bulk 1.20–1.26 bits during the next one; update error (0.083–0.116) × f of d_noise | open: the strongest on a slow link |
-| 3 tracked momentum | its optimizer control alone costs +0.0043 (2.8 control steps, level from step 520) | not pursued as a transport; 500-step runs queued |
+| 3 tracked momentum | its optimizer control alone costs +0.0043 over 561–620 (2.8 control steps, level from step 520). Added 2026-12-27 from the 500-step runs: the lag stays at 2–3 steps and the cost falls to +0.0010 ± 0.0001 over 901–1,000 (validation +0.0003) | not pursued as a transport (decided on the +0.0043; see the end of section S3) |
 | 4 coset index | saves 0.00002–0.0009 bits of 1.27–1.45 | closed |
 | 5 skew / symmetric | per unit of noise energy the symmetric part causes 0.23–0.26 of the skew part's squared update error in N's own basis, 0.81–0.89 in the shared basis | closed for the codec |
 
@@ -506,9 +612,9 @@ Both ways are still open-loop results (see "What this does not show" in S2).
 
 ## Further steps
 
-1. **Brief S4 (ready, no new code):** head-size control for way 2 with the existing probe
-   (`SPLITPROBE_HEAD_BINS` = 0, 2, 6 from step 1,000; `BRIEF_split_tests.md`). It says what the
-   index buys. Worst case 2.7 node-h on debug, expected 1.2.
+1. **Brief S4 (done 2026-12-26, section "S4" above):** head-size control for way 2 with the existing
+   probe (`SPLITPROBE_HEAD_BINS` = 0, 2, 6 from step 1,000). With nothing shared \|dG\|² / noise is
+   0.252 against 0.037 (top 5% shared); e_O / d_noise 0.148 f against 0.089 f. 1.06 node-h.
 2. **Way 2 in the loop (code not written):** every step each instance takes its provisional step,
    runs the first f × K microbatches of the next step there, then goes to the exact weights. The
    optimizer's master weights stay exact, so only the model's copy changes. Screens of 15 steps from
@@ -520,8 +626,9 @@ Both ways are still open-loop results (see "What this does not show" in S2).
    First a desk look at what it consists of.
 4. **Way 1 in the loop:** only after way 2, and only as the option for links from 25 Gbit/s up. It
    needs the partial batch inside the codec patch (`xdc-codec`).
-5. Ways 4 and 5 are closed. Way 3 is not pursued as a transport; its 500-step runs (5709457,
-   5709458) still answer whether the 3-step lag of `nesthead` stays.
+5. Ways 4 and 5 are closed. Way 3 is not pursued as a transport. Its 500-step runs (5709457,
+   5709458) finished on 2026-12-27: the lag of `nesthead:0.05` stays at 2–3 steps and costs +0.0010
+   at 901–1,000 (section S3), less than the +0.0043 this decision was taken on.
 6. Unchanged: the conditioned coder's bits are counted by the paper programme's brief B3 (a).
 
 ## Files
@@ -530,7 +637,10 @@ Both ways are still open-loop results (see "What this does not show" in S2).
 - `scripts/snapshot_bench.py`, `scripts/summarize_snapshot.py`, `BRIEF_snapshot_bench.md`
 - `data/probe_summary/probe_tables.md` and `probe_pooled.csv` (S2 result), `data/probe_raw/` (99 CSVs),
   `data/probe_smoke_summary`
-- `scripts/nesthead_gaps.py` → `data/nesthead/gaps.md`, `gaps.csv` (S3 result; job logs in the repo's
+- `data/probe_head_summary/probe_tables.md` and `probe_pooled.csv` (S4 result; h4 = `data/probe_raw/1000`),
+  `data/probe_raw/head0`, `head2`, `head6` (33 CSVs each)
+- `scripts/nesthead_gaps.py` → `data/nesthead500/gaps.md`, `gaps.csv` (S3's 500-step runs) and
+  `data/nesthead/gaps.md`, `gaps.csv` (S3 result; job logs in the repo's
   `logs/`, not committed)
 - `data/split_summary/tables.md` and `pooled.csv` (S1 result), `data/split_raw` (36 CSVs, 24 MB),
   `data/split_smoke`, `data/split_smoke_summary`
