@@ -355,3 +355,134 @@ same window (from 5707434 and 5707437); step time against the control's 22.5 s.
 | F3 bulk one late | level, +0.002 to +0.006 above B:1.4 + EF | the one-step identity of THEORY_link §14 does not carry to 500 steps |
 | F3 head one late | above +0.05 within 100 steps | the head is less urgent than the screens say; restate the timing claim |
 | F4 9B | L / T ≥ 3 | the sensitivity claim is stated for 0.8B only |
+
+---
+
+# Brief G: closing the holes an outside review found (2026-12-28)
+
+An outside review of the rewritten draft (WORKLOG §67) named experiments the paper's claims need. The text
+is already changed where text could answer it; this brief is the rest. The user lifted the node-hour cap
+on 2026-12-28 ("more node hours is not a big deal"), so the brief covers every hole, in order of what
+the paper needs most. Estimates are mine, from the step times of the runs so far (0.8B: about 3 node-h per
+500 steps on 2 nodes; 9B: about 19 node-h per 500 steps on 4 nodes). **Total ≈ 220 node-h** (programme so
+far ≈ 227 of the original 300). No new experiment after 2027-01-10: if the queue is slow, drop from the
+end of the list, not from the start.
+
+Folder `analysis/2026-12-28-review-holes/`. Common facts and checks as for briefs A–F: paired train-loss
+gap against the run's own control on the same batches, gap 0 at the first step for runs from a shared
+checkpoint, mismatch flags 0, static checks and `SUBMIT=0` before every submission, W&B key count 0,
+smallest job first, one WORKLOG row per job, hand back after submitting. Report gaps per 100 steps, the
+slope over the last 200 steps and the validation gap. For single runs do not print a Newey-West ± as the
+uncertainty of the gap: the seed spread (0.0008) is the resolution.
+
+Reference runs: seed-0 control 5566130 (checkpoints 500, 1,000) and its continuation 5707219 (2,000, 2,500,
+3,000); seed controls 5708350 (4321) and 5708354 (8765); decay run 5710664 and its constant-rate twin
+5710665 (both from 5707219's step 2,000); 9B control 5594477; B:1.4 + EF 5598743; `S` + EF 5707572; `SB` + EF
+5726057 (checkpoint at 1,000; code in the F2 worktree, `analysis/2026-12-27-programme-additions/f2_sb.patch`,
+not merged).
+
+## Round 1 (the paper cannot be submitted without these; ≈ 95 node-h)
+
+**G0 The early dip (analysis of existing logs first, ≤ 2 node-h).** Every codec run and the top-1% removal
+start below the control (−0.004 to −0.027 over 501–600) and rise. The paper now says "we believe an error
+in the head disturbs the hop, which removes part of its excess loss; not measured". Measure it. For
+5598743 (B), 5690625 (E), 5707572 (S), 5726057 (SB), 5708349 (`damp:0.01:0`) against 5566130 over 501–700,
+per 20-step block: |G|² of the Muon part, lag-1 and lag-2 cosines, uphill share of the bins rank 1, ≤ 1%,
+1–2%, 2–5%, and the paired gap. If these runs did not record gradient norms and lags, rerun `SB` and B for
+200 steps (501 → 700) with `GRADSTAT=norms GRADSTAT_LAGS=1,2` and the control's monitor. Question: does the
+size of the dip follow a weakening of the oscillation (smaller |G|², lag-1 closer to 0, lower uphill
+share at the top)?
+
+**G1 Delays on exact gradients (≈ 25 node-h).** The paper's headline timing numbers (top 5% one step late
++0.049, the other 95% +0.004) were measured inside B:1.4 + EF. They must be measured with no quantization.
+1. Frame. A pass-through codec: the message is the exact gradient, the shared basis is built as for scheme
+   `N`, the link emulator is active. If `N:<group>:0` with `XDC_CODEC_LINK` is accepted and injects nothing,
+   use it; otherwise add a scheme `X` (identity message). Unit test and 15-step smoke: with nothing late the
+   losses equal the control's (bitwise, or within the repeat difference of scheme `N`, about 1e-4 per step;
+   say which).
+2. Runs, seed 0, 501 → 1,000 from 5566130's step 500, paired against 5566130: `5:acc:headlag:1` (stop list
+   at +0.20) and `5:acc:lag:1`.
+3. The same two runs on seeds 4321 and 8765 (from 5708350 / 5708354).
+4. 100-step screens on exact gradients: head late by 2, bulk late by 2.
+5. `MUON_SPECTRAL=nesthead:0.05` (heavy ball in the bulk, no codec) 501 → 1,000: the existing run 5709224
+   has 120 steps.
+Report: both gaps per 100 steps and their ratio per seed, beside the in-codec numbers (+0.0486, +0.0036
+over B); (5) beside the exact bulk-late run of (2).
+
+**G2 Band-wise sign as the main codec, part 1 (≈ 30 node-h).** `SB` is the simplest codec and has the best
+result, on one seed and 500 steps. First merge `SB` into the main tree (reconcile `f2_sb.patch` with the
+other session's edits of the same patch file; all unit tests; `SUBMIT=0` diff of an existing `S` and `B`
+script before / after: only the time stamp).
+1. Seeds 4321 and 8765: `SB` + EF and `S` + EF, 501 → 1,000 from each seed's control (4 runs).
+2. Horizon: `SB` from 5726057's step-1,000 checkpoint to 3,000, paired against 5707219 (as brief A's horizon
+   runs; the codec state restarts at 1,001); `S` from 5707572's step-1,000 checkpoint to 2,000.
+3. Per-band error: for `S` and `SB`, the relative error of N per rank bin (the quantity of two-clock
+   summary S.5), from the per-bin CSV if the full runs wrote it, else from a 15-step smoke with
+   `XDC_CODEC_BINS_EVERY=5`. Beside B's and E's (0.18–0.79 and 0.034–2.5).
+Report: `SB` − `S` and `SB` − B paired per seed; the horizon table per 500 steps; the per-band table.
+
+**G3 Both rules while the learning rate decays (≈ 32 node-h).** From 5707219's step-2,000 checkpoint with the
+schedule of 5710664 (linear to 10% over 500 steps), options as 5710664 so that step 2,001 is exact,
+2,001 → 2,500, paired against 5710664:
+1. `N:T:0.05` and `N:L:0.05`.
+2. Head one step late and bulk one step late, in G1's exact frame.
+3. `SB` + EF and `S` + EF.
+The same six at constant rate from the same checkpoint (paired against 5707219), because step 2,000 is not
+step 500 (the front is at 25%, not 50%).
+Report per 100 steps beside the learning rate and the lag-1 cosine of 5710664: L / T, head / bulk and
+`SB` − `S`, under decay and at constant rate.
+
+## Round 2 (answers the next questions a reviewer asks; ≈ 70 node-h)
+
+**G2 part 2 (≈ 45 node-h).**
+4. `SB` + EF and `S` + EF on 9B, lean mode, 501 → 1,000 from 5594477's step 500, after a memory smoke with
+   brief C's margin rule (at most three attempts).
+5. `SB` with two clocks. Extend the code: head (top 5%) coded with `SB` every step; each worker accumulates
+   its bulk coefficients and codes the sum with `SB` every second step; the decoded sum is applied in two
+   equal parts (`2:5:hold`). Unit tests as for the existing clock; smoke; seed 0, 501 → 1,000; seeds 4321
+   and 8765 only if seed 0 ends below +0.006.
+
+**G4 How often the basis must be recomputed (≈ 10 node-h).** New option `XDC_CODEC_BASIS_EVERY=<K>`: the
+shared SVD is recomputed every K-th step and kept in between, on both sides. Unit test: K = 1 equals the
+current code bitwise. `SB` + EF with K = 10 and K = 50, 501 → 1,000, seed 0 (K = 1 is 5726057). Report the
+gap and the codec's time per step at K = 1, 10, 50 at 0.8B, and from a 15-step smoke at 9B.
+
+**G5a Learning-rate sweep (≈ 34 node-h).** 0.8B from scratch, 1 → 1,000, peak rate 1.5e-4 and 6e-4 (warmup
+and everything else unchanged), with the monitor and `GRADSTAT=norms GRADSTAT_LAGS=1,2,4,8`. Then from each
+control's step 500: `N:T:0.05`, `N:L:0.05`, head late and bulk late (G1's frame). Report per rate: the
+step of the flip, lag-1 / lag-2, the energy share of the top 1%, the front, validation at 1,000, L / T and
+head / bulk.
+
+## Round 3 (generality; ≈ 55 node-h)
+
+**G5b A plain Transformer (≈ 25 node-h, or stop).** Stage 0, login node only: is there a full-attention
+dense recipe of 0.5–1B parameters in the pinned Megatron-Bridge that trains on the existing tokenized data
+(same tokenizer) with `OPTIMIZER=muon-zero1 GLOBAL_DP=2`? If it needs re-tokenization or more than a day of
+set-up, stop and report. Otherwise: control 1 → 1,000 with monitor and recorder, then from step 500
+`N:T:0.05`, `N:L:0.05`, head late, bulk late. Report as G5a.
+
+**G5c Codec from initialization (≈ 12 node-h).** `SB` + EF and B:1.4 + EF from step 1 (not from a
+checkpoint), 1 → 1,000, seed 0, paired against 5566130. Report the gap per 100 steps, and at which step the
+codec's basis first has a stable head.
+
+**G6 Band noise under AdamW (≈ 15 node-h).** The paper's AdamW contrast is a one-step gain in AdamW's own
+basis on an untuned run. First check whether scheme `N` can run on the AdamW path (`tests/test_xdc_adam.py`
+exists for the codec's Adam part). If yes: from the AdamW run 5709399's step 500 (rerun to 500 with a
+checkpoint if none was kept), noise of λ = 0.05 in the top 1% and in the bottom half of the bands of the
+first moment's SVD, 501 → 1,000. Also one AdamW control at twice and half its learning rate to 1,000, to
+see whether 2.655 is a tuning artefact. If scheme `N` cannot run there without a new code path of more
+than a day, report that and stop.
+
+## What I expect (written before the runs, for our own use)
+
+| Part | Expectation | If not |
+|---|---|---|
+| G0 | the dip is larger where |G|² falls more in the first 100 steps | the dip stays unexplained in the paper; say so |
+| G1 | exact: bulk late +0.002 to +0.006, level; head late above +0.04 at 901–1,000; ratio ≥ 8 on all seeds | the timing rule is a property of the codec, and §5 is rewritten |
+| G2.1 | `SB` − `S` ≤ −0.005 on both new seeds | the sign pair is a one-seed result; the noise-level pair carries §6 |
+| G2.2 | `SB` at 2,501–3,000 ≤ +0.006 and not rising | the dip masked a slow loss; report the growth |
+| G3 | L / T stays ≥ 3 under decay; head / bulk falls towards 1 as lag-1 goes to 0 | precision rule also depends on the oscillation, or the timing rule does not |
+| G4 | K = 10 within 0.001 of K = 1; K = 50 unknown | the basis must be fresh; the cost stays a limitation |
+| G5a | at 1.5e-4 the flip comes later and the top-1% share is lower; L / T ≥ 3 at both rates | the rules need a rate near 3e-4 |
+| G5b | unknown | – |
+| G6 | under AdamW the two bands cost within a factor of 2 of each other at equal energy | the precision inversion is not specific to orthogonalization |

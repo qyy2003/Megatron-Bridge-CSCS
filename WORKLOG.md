@@ -2390,3 +2390,117 @@ Addendum to §60 (12-27 23:55), brief F4 complete; **brief F and the programme's
 Programme spend, final for everything submitted (`sacct`, finished runs): 205.9 + 20.85 = **226.8 of 300 node-h**
 (planned 200, reserve 100; brief F took 49.1 of the reserve). No programme job is queued or running. Not committed.
 The `SB` code is in the worktree `…/mbcscs/tmp-work/f2-worktree` and in `f2_sb.patch`, not merged into the main tree.
+
+## 66. Paper rewritten around precision and timing (2026-12-28, local machine, no job)
+
+All programme results are in (briefs A–F, commit `fda1cd0`). The draft in the Overleaf clone
+(`6b29b19310fb7863c4cc2a4a/main.tex`) is rewritten; the old claim "the loud part does not matter" is gone
+(refuted by the top-1% removal, §58).
+
+**New title and claim.** "Loud Is Urgent, Quiet Is Fragile: Precision and Timing in Muon's Gradient". A band
+of the spectrum has two needs, precision and promptness, and they run in opposite directions: noise in the
+top 1% (87% of the energy) needs 16 times the energy of noise in the bottom half to cost the same; the top
+5% one step late costs 14 times the other 95% one step late; no band can be removed.
+
+**Structure** (main text ends on page 8, the limit; 20 pages with appendix; 0 undefined references, 0
+overfull boxes; 2 `\pending` marks left: the model / data citation and the experimental-details appendix):
+1 Introduction (figure 1: energy, cost of equal noise, cost of one step of delay per band) · 2 Setup (with
+the intervention protocol) · 3 The loud part is a bounce (flip, three seeds, hop proposition, filter; when
+it bounces: batch, scale, learning-rate decay) · 4 Precision (polar-factor response; band noise on two
+seeds, four energies, 9B; update error as the common scale; band removal) · 5 Timing (one step late at full
+length; the identity N_{t-1} = M_t + (1-mu)(G_{t-1} - G_t) for the bulk's single step of slack; a relay
+proposition for the head; slow clock) · 6 Communicating the gradient (band-wise sign, band-wise noise
+level, two clocks against uniform, entry-wise sign, top-k, rank-r; three seeds, horizon to 3,000, 9B) ·
+7 Related work · 8 Limitations · 9 Conclusion. Appendix: all intervention tables, a table of the 20
+predictions written before the runs with outcomes (12 held, 5 in part, 3 failed), profiles per rank bin
+with the AdamW contrast, hop law / scale / decay, codec details.
+
+**New in the text, not in any README.**
+- Proposition "delay enlarges the hop": the relay x_{t+1} = x_t - a sign(x_{t-d}) has an orbit of period
+  4d+2 and amplitude (2d+1)a/2 with excess loss h a^2 (4d^2+4d+3)/24 (proof in the appendix; d = 0 gives
+  the hop proposition). It gives the sign and growth of the head-delay costs (+0.077, +0.163, +0.207,
+  +0.224 for d = 1–4), not the size; for even d the undelayed orbit also solves the recursion, and training
+  shows no such parity (THEORY_link §16.1). Stated as such in the paper.
+- Reading of the band-noise runs against each band's own energy: at about equal noise relative to the band
+  (top 1% at λ = 0.8, bottom half at λ = 0.0125) the costs are +0.025 and +0.014, within a factor of two for
+  bands whose energies differ 47 times; against the shadow update error the eleven runs are within a factor
+  of two of each other (top 1% the more costly, 1.8 times at e_O = 0.5).
+- A wrong desk number of mine, caught before it stayed in the text: "entry-wise sign has a relative error of
+  0.07 in the top 1% and 2.9 in the bottom half". That ignored that the sign quantizer's error is partly a
+  shrinkage proportional to the gradient. The text now gives only what follows from the measured shares
+  (the matrix mean is 73 times below the top 1%'s energy per coefficient and 24 times above the bottom
+  half's). No per-band error of S or SB was measured.
+
+**Honest points kept in the text.** The top 1% is not free under noise (+0.0077 at 5%); its removal hurts
+(+0.034 at 1,500, growing); uniform + EF saturates instead of growing; band-wise sign at 1.00 bit beats
+B:1.4 + EF at 1.42 bits and this is not explained; `SB` is one run with slope +0.0011; heavy ball in the
+bulk costs +0.0037 without a codec but +0.008 inside it; 9B gaps are still rising; the bounce fades under
+learning-rate decay and neither rule is tested there.
+
+**Files.** `main.tex` rewritten (backup of the previous draft: scratchpad only);
+`scripts/make_fig_data.py` now also writes `bands.dat`, `noise_sweep.dat`, `noise_other.dat`,
+`codec_gap100.dat`, `timing_gap100.dat`, `drop_gap100.dat` (constants copied from the README tables, source
+named at each); `references.bib` + 3 entries (Aji & Heafield 2017, Cover & Thomas 2006, Agarwal & Duchi
+2011), all to verify. Nothing committed or pushed in the Overleaf clone (uncommitted since `a02bebe`).
+
+**For the authors before submission.** Review `SB`'s code (written by a worker, checked by its unit-test log
+only); a second seed for `SB` and the two late runs would cover the single-run headline numbers; verify the
+bib entries marked VERIFY; confirm the AI disclosure text (it now says the predictions were drafted with an
+AI assistant); fill the two `\pending` marks.
+
+**Number check (same day).** A separate read-only pass compared the main text of sections 1, 4, 5, 6, 8, the
+captions, Table 1, ten appendix tables and the six new data files with the READMEs: no wrong table entry or
+data value. Eight statements were corrected after it: "16 times the energy costs the same" → "about the same"
+(+0.0155 against +0.0141); "14 times" → "more than 13 times" (0.0486 / 0.0036 = 13.5); second-seed ratio 4.5
+→ 4.4 (4.449); run lengths "300 to 2,500" → "100 to 2,500" steps; heavy ball in the head 0.003 → 0.002 to
+0.003; prediction 8 restated as written; the prediction table's caption now says that predictions 15–20
+were written with the outcomes of 1–14 known (seed-0 ratio, two-point exponents 0.50 / 0.57, sign's result,
+100-step delay screens), which makes them weaker tests; the appendix no longer says that continuation runs
+have an exact first step. Final build: 20 pages, main text ends on page 8, 0 undefined, 0 overfull.
+
+## 67. Outside review of the draft: text revised, brief G written (2026-12-28, local machine, no job)
+
+The user passed on a review of the §66 draft (another assistant's; verdict "clear reject as it stands, the
+finding is good"). I checked its claims against the draft and the result files.
+
+**Confirmed and fixed in the text** (`6b29b19310fb7863c4cc2a4a/main.tex`):
+- The abstract was 310 words and ran into the right column → 184 words.
+- Identity: the paper is now stated to be about the optimizer's dynamics; §6 is "A test of the two rules",
+  the 35B / 10 Gbit/s pitch is gone, and the text says no system is claimed and local-update methods are not
+  compared.
+- The codec is defined in the main text (Algorithm 1: band-wise sign with error feedback).
+- "Level with the uncompressed run" is no longer claimed for band-wise sign: the abstract and §6 give its
+  distance to entry-wise sign (0.007), and §6 has a paragraph on the early dip (all codecs start below the
+  control; cause believed, not measured).
+- The headline delay runs were made inside the 1.4-bit codec: said in §5 and in the limitations.
+- "Fragile is not the same as necessary" (§4.3): per direction and per unit of update error the top 1% is
+  the more costly band; what it tolerates is error measured in the gradient.
+- Propositions: the hop bound is an inline inequality, the polar response a cited Fact without proof, the
+  relay a toy model in prose with its derivation in the appendix. Equation 6 (the slack identity) stays.
+- Single runs carry no ± in the main text; the resolution is stated as the seed spread (0.0008).
+- The 20-predictions table is out of the introduction; it is a record at the end of the appendix, with one
+  sentence in the limitations.
+- Figures: removal and timing are two figures; figure 3 relabelled; the rate plot has no arrows; the
+  per-bin figure's axis no longer runs to 900; Table 1 follows the definitions and prints 0.0000.
+- References: the 14 "VERIFY" notes printed in the reference list; they are now `todo` fields that the style
+  ignores. No red pending text is left; the experimental-details appendix is written from the README
+  (model family, data blend, schedule, hardware). Weight decay, AdamW betas and initialization are still
+  missing there (comment for the authors).
+- AdamW contrast: one sentence in §4.1 as a check, its three limits in the appendix.
+- "The gradient energy falls 6.4 times" under decay compared the decay run with its constant-rate twin; the
+  sentence is gone (Table: 6.34 → 1.30 within the run).
+
+**Not accepted as stated.** "Half the thesis evaporates" where the oscillation fades: the precision rule
+follows from the polar factor and does not need it; the paper says which rule needs what, and brief G3
+tests both under decay. The AdamW comparison is not a strawman but a check that could only have failed;
+it is now described as that.
+
+**Needs experiments → brief G** (`analysis/2026-12-24-paper-program/README.md`, about 220 node-h; the user
+lifted the cap on 2026-12-28): delays on exact gradients (G1), band-wise sign on three seeds, to 3,000, on
+9B and with two clocks (G2), both rules under learning-rate decay (G3), basis refresh every K steps (G4),
+learning-rate sweep, a plain Transformer, codec from step 1 (G5), band noise under AdamW (G6), and the
+early dip from existing logs (G0).
+
+Build: 22 pages, main text ends on page 8, 0 undefined references, 0 overfull boxes, 0 pending marks.
+Nothing committed or pushed (Overleaf clone uncommitted since `a02bebe`; project repo: this file and the
+programme README).
