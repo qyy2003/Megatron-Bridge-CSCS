@@ -152,6 +152,24 @@
 #                       0 = Nesterov off, 1 = plain Muon; config muon_spectral_nesthead=<frac> with mode ns,
 #                       2026-12-24, analysis/2026-12-22-wan-link-model/BRIEF_split_tests.md S3). Run name
 #                       "-spec-nesthead<frac>".
+#                       nesthead:<frac>:<k> (k >= 0, 2026-12-27, analysis/2026-12-25-adaptive-link-codec
+#                       THEORY_link.md 14 point 3): the bulk gets the k-step Nesterov look-ahead
+#                       mu^k buf + (1 - mu^k) g instead of heavy ball, the head plain Muon's input
+#                       (N_std + (mu - mu^k) P_bulk(g - buf); config muon_spectral_nesthead_k=<k>). k omitted or 0
+#                       = nesthead:<frac> unchanged (same script, same run name); 1 = plain Muon. Run name
+#                       "-spec-nesthead<frac>k<k>".
+#                       nesthead:<frac>:<k>:<d> (d 0 or 1, 2026-12-27): d = 1 emulates the bulk one step late in the
+#                       optimizer, without a link: Newton-Schulz of N_std + P_bulk(L_(n-1) - N_std), L_(n-1) =
+#                       mu^k M_(n-1) + (1 - mu^k) G_(n-1) kept from the previous step (pinned host memory, fp32), the
+#                       momentum on time, N_std on the first step (config muon_spectral_nesthead_late=1). k = 1: plain
+#                       Nesterov with the bulk one late, k = 2: the two-step look-ahead with the bulk one late. d omitted
+#                       or 0 = nesthead:<frac>:<k> unchanged (same script, same run name). Run name
+#                       "-spec-nesthead<frac>k<k>late1" (k written also when 0).
+#                       nesthead:<frac>:<k>:1:<basis> (2026-12-27): whose top singular directions span the head of
+#                       the late input: buf (this step's momentum; = omitted, same script and run name), nest (this
+#                       step's N_std), prev (mu^2 M_(n-1) + (1 - mu^2) G_(n-1), the codec link's basis rule; factors
+#                       kept from the previous step in pinned host memory). nest / prev need d = 1 and 0 < frac < 1
+#                       (config muon_spectral_nesthead_basis). Run name "-spec-nesthead<frac>k<k>late1<basis>".
 #                       adapt:<gain>:<floor> = Newton-Schulz with a step factor per matrix and rank bin
 #                       of the momentum's singular directions (largest, to 1, 2, 5, 10, 25, 50, 100%),
 #                       steered online: the next gradient gives the slope of the loss along the step's
@@ -229,7 +247,9 @@
 #                       rank bin CSV (bits, entropy conditional on the dither, noise / cap share, gains) every K-th
 #                       coded step, scheme B; XDC_CODEC_RC_EVERY [0] = K: arithmetic coder on the rank's smallest
 #                       part every K-th coded step (stream size vs entropy), scheme B; XDC_CODEC_LEAN [0] 1 = no
-#                       shadow momentum and bias sums (12 B per value less; shadow diagnostics nan)
+#                       shadow momentum and bias sums (12 B per value less; shadow diagnostics nan); with
+#                       XDC_CODEC_LINK only <h>:acc:lag:<d> (2026-12-27: no acc / D_send, late-bulk ring in pinned
+#                       host memory; no GAP=head, CATCHUP, EXTRAP, MEXTRAP, SNAP or XDC_ADAM with it)
 #                       XDC_CODEC_CLOCK [] <k>:<h>:<mode> (needs XDC_CODEC=B:* and XDC_CODEC_EF=1): two clocks
 #                       (analysis/2026-12-22-codec-two-clock). The head (rank bins 0-1 for h=1, 0-2 for h=2,
 #                       0-3 for h=5, 0-4 for h=10, 0-5 for h=25, 0-6 for h=50)
@@ -238,7 +258,8 @@
 #                       the send step and the k-1 steps after it. k=1 burst = plain B+EF. Run name tag
 #                       "-ck<k>h<h><b|h>" after the ef tag
 #                       XDC_CODEC_LINK [] <h>:<mode>:<pattern> (needs XDC_CODEC=B:* and XDC_CODEC_EF=1, not with
-#                       XDC_CODEC_CLOCK; analysis/2026-12-25-adaptive-link-codec): link impairments on the two
+#                       XDC_CODEC_CLOCK or XDC_CODEC_RC_EVERY, XDC_CODEC_LEAN=1 only with <h>:acc:lag:<d>;
+#                       analysis/2026-12-25-adaptive-link-codec): link impairments on the two
 #                       clocks' burst path. h = head as for the clock; mode acc (what was not delivered is sent
 #                       later) or drop (discarded); pattern per:<k> (bulk every k-th coded step; acc = clock
 #                       <k>:<h>:burst), rand:<p> (a step's bulk lost with probability p), out:<P>:<L> (no bulk in
@@ -294,6 +315,13 @@
 #                       XDC_CODEC_LINK_EXTRAP [0] kappa (brief L12; with XDC_CODEC_LINK lag:<d> or ownhead[2]:<d1>+tail:<t>:<d2>,
 #                       not with gap head / catch-up): the late bulk (lag) / the late tail (+tail) is applied as
 #                       x_(n-d) + kappa (x_(n-d) - x_(n-d-1)); 0 = off. Run name tag "-ex<kappa>" after the -lk tag
+#                       XDC_CODEC_SNAP [] <phi>:<r> (brief S5, analysis/2026-12-22-wan-link-model; with XDC_CODEC_LINK
+#                       <h>:<mode>:per:1 or <h>:<mode>:lag:<d> only, not with gap head / catch-up / an extrapolation): the
+#                       head piece of every coded message from a snapshot of the instance's reduced gradient after the
+#                       first k = phi K of the step's K microbatches per rank (times K / k; k must be an integer, else the
+#                       run stops), quantized at r x the codec's step with its own dither; the rest of the message, the
+#                       error feedback and the noise estimates as without it. Tag "-sn<phi>r<r>" (0.875:0.5 ->
+#                       -sn0.875r0.5) after the -lk tag
 #                       XDC_CODEC_LINK_AVG [0] R (brief L8; with XDC_CODEC_LINK own2:<d> or ownhead2:<d>): after every R-th coded
 #                       step the two instances' coded Muon weights are replaced by their mean (momenta not); 0 =
 #                       never. Run name tag "-avg<R>" after the -lk tag
@@ -419,6 +447,9 @@ case $OPTIMIZER in adam|muon|muon-zero1|dion-zero1) ;; *) echo "OPTIMIZER must b
 IMPLIED_SETS=""   # optional patch sets an OPTIMIZER needs (in this order, not repeated in the run name)
 case $OPTIMIZER in muon-zero1) IMPLIED_SETS="muon-zero1" ;; dion-zero1) IMPLIED_SETS="muon-zero1 dion" ;; esac
 MUON_SPECTRAL=${MUON_SPECTRAL:-ns}
+SPEC_NK=   # look-ahead k of nesthead:<frac>:<k> (empty: none, i.e. k = 0)
+SPEC_ND=   # late d of nesthead:<frac>:<k>:<d> (empty: none, i.e. d = 0)
+SPEC_NB=   # basis of nesthead:<frac>:<k>:1:<basis> (empty: none, i.e. buf)
 case $MUON_SPECTRAL in
     ns) SPEC_MODE=ns; SPEC_PARAM=0 ;;
     polar) SPEC_MODE=polar; SPEC_PARAM=0 ;;
@@ -429,8 +460,32 @@ case $MUON_SPECTRAL in
                     exit !(l ~ r && h ~ r && a ~ r && l + 0 < h + 0 && h + 0 <= 1) }' \
                     || { echo "MUON_SPECTRAL=band:<lo>:<hi>:<a> needs numbers 0 <= lo < hi <= 1 and a >= 0, got '$MUON_SPECTRAL'"; exit 1; } ;;
     nesthead:*) SPEC_MODE=nesthead; SPEC_PARAM=${MUON_SPECTRAL#nesthead:}
+                # optional fifth field nesthead:<frac>:<k>:<d>:<basis> (2026-12-27): the head's basis of the late input
+                case $SPEC_PARAM in
+                    *:*:*:*) SPEC_NB=${SPEC_PARAM##*:}; SPEC_PARAM=${SPEC_PARAM%:*}
+                             case $SPEC_NB in buf) SPEC_NB= ;; nest|prev) ;;   # buf: as omitted
+                                 *) echo "MUON_SPECTRAL=nesthead:<frac>:<k>:<d>:<basis> needs basis buf, nest or prev, got '$MUON_SPECTRAL'"; exit 1 ;; esac ;;
+                esac
+                # optional fourth field nesthead:<frac>:<k>:<d> (2026-12-27): d = 1 = the bulk one step late, emulated
+                case $SPEC_PARAM in
+                    *:*:*) SPEC_ND=${SPEC_PARAM##*:}; SPEC_PARAM=${SPEC_PARAM%:*}
+                           case $SPEC_ND in 0) SPEC_ND= ;; 1) ;;   # d = 0: as omitted
+                               *) echo "MUON_SPECTRAL=nesthead:<frac>:<k>:<d> needs d = 0 or 1, got '$MUON_SPECTRAL'"; exit 1 ;; esac ;;
+                esac
+                # optional third field nesthead:<frac>:<k> (2026-12-27): k-step look-ahead in the bulk; k = 0 = omitted
+                case $SPEC_PARAM in
+                    *:*) SPEC_NK=${SPEC_PARAM#*:}; SPEC_PARAM=${SPEC_PARAM%%:*}
+                         awk -v k="$SPEC_NK" 'BEGIN { exit !(k ~ /^[0-9]*[.]?[0-9]+$/) }' \
+                             || { echo "MUON_SPECTRAL=nesthead:<frac>:<k> needs a number k >= 0, got '$MUON_SPECTRAL'"; exit 1; }
+                         if awk -v k="$SPEC_NK" 'BEGIN { exit !(k + 0 == 0) }'; then SPEC_NK=; fi ;;   # k = 0: as omitted
+                esac
                 awk -v f="$SPEC_PARAM" 'BEGIN { exit !(f ~ /^[0-9]*[.]?[0-9]+$/ && f + 0 <= 1) }' \
-                    || { echo "MUON_SPECTRAL=nesthead:<frac> needs a number 0 <= frac <= 1, got '$MUON_SPECTRAL'"; exit 1; } ;;
+                    || { echo "MUON_SPECTRAL=nesthead:<frac> needs a number 0 <= frac <= 1, got '$MUON_SPECTRAL'"; exit 1; }
+                if [ -n "$SPEC_NB" ]; then   # basis nest / prev: only with the bulk late and a head that is neither empty nor all
+                    [ "$SPEC_ND" = 1 ] || { echo "MUON_SPECTRAL=nesthead:<frac>:<k>:<d>:$SPEC_NB needs d = 1, got '$MUON_SPECTRAL'"; exit 1; }
+                    awk -v f="$SPEC_PARAM" 'BEGIN { exit !(f + 0 > 0 && f + 0 < 1) }' \
+                        || { echo "MUON_SPECTRAL=nesthead:<frac>:<k>:1:$SPEC_NB needs 0 < frac < 1, got '$MUON_SPECTRAL'"; exit 1; }
+                fi ;;
     bl:*) SPEC_MODE=bl; SPEC_PARAM=${MUON_SPECTRAL#bl:}
           awk -v k="$SPEC_PARAM" 'BEGIN { exit !(k ~ /^[0-9]*\.?[0-9]+([eE][-+]?[0-9]+)?$/ && k + 0 > 0) }' \
               || { echo "MUON_SPECTRAL=bl:<k> needs a number k > 0, got '$SPEC_PARAM'"; exit 1; } ;;
@@ -503,8 +558,10 @@ if [ -n "$XDC_CODEC_LINK" ]; then
         XDC_LPP=${XDC_LPAT##*:}
         awk -v p="$XDC_LPP" 'BEGIN { exit !(p + 0 >= 0 && p + 0 < 1) }' || { echo "XDC_CODEC_LINK: p needs 0 <= p < 1, got '$XDC_CODEC_LINK'"; exit 1; }
     fi
-    { [[ $XDC_CODEC == B:* ]] && [ "$XDC_CODEC_EF" = 1 ] && [ -z "$XDC_CODEC_CLOCK" ] && [ "$XDC_CODEC_LEAN$XDC_CODEC_RC_EVERY" = 00 ]; } \
-        || { echo "XDC_CODEC_LINK needs XDC_CODEC=B:<alpha> and XDC_CODEC_EF=1, and takes no XDC_CODEC_CLOCK, XDC_CODEC_LEAN or XDC_CODEC_RC_EVERY"; exit 1; }
+    { [[ $XDC_CODEC == B:* ]] && [ "$XDC_CODEC_EF" = 1 ] && [ -z "$XDC_CODEC_CLOCK" ] && [ "$XDC_CODEC_RC_EVERY" = 0 ]; } \
+        || { echo "XDC_CODEC_LINK needs XDC_CODEC=B:<alpha> and XDC_CODEC_EF=1, and takes no XDC_CODEC_CLOCK or XDC_CODEC_RC_EVERY"; exit 1; }
+    [ "$XDC_CODEC_LEAN" = 0 ] || [[ $XDC_CODEC_LINK =~ ^[0-9]+:acc:lag:[1-9][0-9]*$ ]] \
+        || { echo "XDC_CODEC_LEAN=1 takes only XDC_CODEC_LINK=<h>:acc:lag:<d> (2026-12-27), got '$XDC_CODEC_LINK'"; exit 1; }
 fi
 XDC_CODEC_LINK_DARK=${XDC_CODEC_LINK_DARK:-}
 if [ -n "$XDC_CODEC_LINK_DARK" ]; then
@@ -582,6 +639,24 @@ if [ -n "$XDC_CODEC_LINK_HEXTRAP" ]; then
         [ "${XDC_CODEC_LINK_GAP:-}" != head ] && [ -z "${XDC_CODEC_LINK_CATCHUP:-}" ] \
             || { echo "XDC_CODEC_LINK_HEXTRAP does not go with XDC_CODEC_LINK_GAP=head or XDC_CODEC_LINK_CATCHUP"; exit 1; }
     fi
+fi
+XDC_CODEC_SNAP=${XDC_CODEC_SNAP:-}   # brief S5: head from a snapshot of the first k = phi K microbatches
+if [ -n "$XDC_CODEC_SNAP" ]; then
+    { [[ $XDC_CODEC_SNAP =~ ^[0-9]*\.?[0-9]+:[0-9]*\.?[0-9]+$ ]] \
+      && awk -v s="$XDC_CODEC_SNAP" 'BEGIN { split(s, a, ":"); exit !(a[1] + 0 > 0 && a[1] + 0 <= 1 && a[2] + 0 > 0) }'; } \
+        || { echo "XDC_CODEC_SNAP must be <phi>:<r> with 0 < phi <= 1 and r > 0, got '$XDC_CODEC_SNAP'"; exit 1; }
+    [[ ${XDC_CODEC_LINK:-} =~ ^[0-9]+:(acc|drop):(per:1|lag:[1-9][0-9]*)$ ]] \
+        || { echo "XDC_CODEC_SNAP needs XDC_CODEC_LINK <h>:<mode>:per:1 or <h>:<mode>:lag:<d>, got '${XDC_CODEC_LINK:-}'"; exit 1; }
+    [ "${XDC_CODEC_LINK_GAP:-}" != head ] && [ -z "${XDC_CODEC_LINK_CATCHUP:-}" ] && [ -z "$XDC_CODEC_LINK_EXTRAP" ] \
+      && [ -z "$XDC_CODEC_LINK_MEXTRAP" ] && [ -z "$XDC_CODEC_LINK_HEXTRAP" ] \
+        || { echo "XDC_CODEC_SNAP does not go with XDC_CODEC_LINK_GAP=head, XDC_CODEC_LINK_CATCHUP or an extrapolation"; exit 1; }
+fi
+if [ "$XDC_CODEC_LEAN" = 1 ] && [ -n "$XDC_CODEC_LINK" ]; then   # 2026-12-27: lean wired and tested for plain lag:<d> only
+    [ "${XDC_CODEC_LINK_GAP:-full}" = full ] && [ -z "${XDC_CODEC_LINK_CATCHUP:-}" ] && [ -z "$XDC_CODEC_LINK_EXTRAP" ] \
+      && [ -z "$XDC_CODEC_LINK_MEXTRAP" ] && [ -z "$XDC_CODEC_LINK_HEXTRAP" ] && [ -z "$XDC_CODEC_SNAP" ] \
+      && [ "${XDC_CODEC_LINK_DARK:-step}" = step ] && (( XDC_CODEC_LINK_AVG == 0 )) && [ -z "${XDC_ADAM:-}" ] \
+      && [ -z "${XDC_ADAM_LINK:-}" ] \
+        || { echo "XDC_CODEC_LEAN=1 with XDC_CODEC_LINK takes no XDC_CODEC_LINK_GAP=head, CATCHUP, EXTRAP, MEXTRAP, HEXTRAP, DARK=hold, AVG, XDC_CODEC_SNAP or XDC_ADAM"; exit 1; }
 fi
 if [ -n "$XDC_CODEC" ]; then
     [[ $XDC_CODEC =~ ^[BE]:[0-9]*\.?[0-9]+$ || $XDC_CODEC =~ ^N:[TUMLW]:[0-9]*\.?[0-9]+$ || $XDC_CODEC = S || $XDC_CODEC =~ ^[KR]:[0-9]*\.?[0-9]+$ ]] \
@@ -803,6 +878,9 @@ if [ "$OPTIMIZER" != adam ]; then
     [ "$OPTIMIZER" = muon ] || OVERRIDES+=(ddp.use_layer_wise_param_layout=true)
     case $SPEC_MODE in ns|nesthead) ;; *) OVERRIDES+=(optimizer.muon_spectral_mode=${SPEC_MODE/#band/damp} optimizer.muon_spectral_param=$SPEC_PARAM) ;; esac
     [ "$SPEC_MODE" != nesthead ] || OVERRIDES+=(optimizer.muon_spectral_nesthead=$SPEC_PARAM)   # nesthead = mode ns, another Nesterov input
+    [ -z "$SPEC_NK" ] || OVERRIDES+=(optimizer.muon_spectral_nesthead_k=$SPEC_NK)   # nesthead:<frac>:<k>, look-ahead in the bulk
+    [ -z "$SPEC_ND" ] || OVERRIDES+=(optimizer.muon_spectral_nesthead_late=$SPEC_ND)   # nesthead:<frac>:<k>:1, bulk one step late
+    [ -z "$SPEC_NB" ] || OVERRIDES+=(optimizer.muon_spectral_nesthead_basis=$SPEC_NB)   # nesthead:<frac>:<k>:1:<basis>, head basis
     case $SPEC_MODE in damp|adapt|band) OVERRIDES+=(optimizer.muon_spectral_factor=$SPEC_FACTOR) ;; esac
     [ "$SPEC_MODE" != band ] || OVERRIDES+=(optimizer.muon_spectral_lo=$SPEC_LO)   # band = damp with a lower edge
     case $SPEC_MODE in adapt|bl) OVERRIDES+=(optimizer.muon_spectral_log_dir=RUN_DIR/logs/spectral_adapt
@@ -964,6 +1042,9 @@ if [ "$SPEC_MODE" != ns ]; then
     OPT_TAG+="-spec-$SPEC_MODE"
     if [ "$SPEC_MODE" = band ]; then OPT_TAG+="${SPEC_LO}to"; fi   # -spec-band<lo>to<hi>x<a>
     if [ "$SPEC_MODE" != polar ]; then OPT_TAG+="$SPEC_PARAM"; fi
+    if [ -n "$SPEC_NK" ]; then OPT_TAG+="k$SPEC_NK"; fi   # -spec-nesthead<frac>k<k>
+    if [ -n "$SPEC_ND" ]; then [ -n "$SPEC_NK" ] || OPT_TAG+="k0"; OPT_TAG+="late$SPEC_ND"; fi   # -spec-nesthead<frac>k<k>late1
+    if [ -n "$SPEC_NB" ]; then OPT_TAG+="$SPEC_NB"; fi   # -spec-nesthead<frac>k<k>late1<basis>
     case $SPEC_MODE in damp|adapt|band) OPT_TAG+="x$SPEC_FACTOR" ;; esac
     if [ "$SPEC_MODE" = adapt ] && [ "${MUON_ADAPT_CEIL:-1}" != 1 ]; then OPT_TAG+="to$MUON_ADAPT_CEIL"; fi
     if [ "$MUON_ADAPT_EVERY" != 1 ]; then OPT_TAG+="-ev$MUON_ADAPT_EVERY"; fi
@@ -993,6 +1074,7 @@ if [ -n "$XDC_CODEC_LINK" ]; then   # -lk<h><a|d><pattern><params>[h]: 5:acc:out
     [ -n "$XDC_CODEC_LINK_EXTRAP" ] && OPT_TAG+="-ex${XDC_CODEC_LINK_EXTRAP}"   # brief L12: kappa 0.5 -> -ex0.5
     (( XDC_CODEC_LINK_EXTRAP_GAP == 2 )) && OPT_TAG+="g2"   # brief L14: 0.5:2 -> -ex0.5g2
     [ -n "$XDC_CODEC_LINK_MEXTRAP" ] && OPT_TAG+="-mx${XDC_CODEC_LINK_MEXTRAP}"   # brief L14: kappa_m 1 -> -mx1
+    [ -n "$XDC_CODEC_SNAP" ] && OPT_TAG+="-sn${XDC_CODEC_SNAP/:/r}"   # brief S5: 0.875:0.5 -> -sn0.875r0.5
 fi
 if [ -n "$XDC_ADAM" ]; then OPT_TAG+="-xa${XDC_ADAM//:/}"; [ "$XDC_ADAM_EF" = 1 ] && OPT_TAG+="ef"; fi   # Q:4:g128 -> -xaQ4g128
 if [ -n "$XDC_ADAM_LINK" ]; then OPT_TAG+="-xl${XDC_ADAM_LINK//:/}"; fi   # brief L11: own:2 -> -xlown2
@@ -1070,6 +1152,18 @@ if [ -n "${SRC_SNAPSHOT:-}" ]; then   # reuse an older snapshot (and its job bod
         grep -qs nesterov_head_input "$SRC"/patches/optional/muon-spectral/megatron-lm/*.patch \
             || { echo "SRC_SNAPSHOT: $SRC has no MUON_SPECTRAL=nesthead (muon-spectral of 2026-12-24, Brief S3, or later)"; exit 1; }
     fi
+    if [ -n "$SPEC_NK" ]; then
+        grep -qs spectral_nesthead_k "$SRC"/patches/optional/muon-spectral/megatron-lm/*.patch \
+            || { echo "SRC_SNAPSHOT: $SRC has no MUON_SPECTRAL=nesthead:<frac>:<k> (muon-spectral of 2026-12-27 or later)"; exit 1; }
+    fi
+    if [ -n "$SPEC_ND" ]; then
+        grep -qs spectral_nesthead_late "$SRC"/patches/optional/muon-spectral/megatron-lm/*.patch \
+            || { echo "SRC_SNAPSHOT: $SRC has no MUON_SPECTRAL=nesthead:<frac>:<k>:<d> (muon-spectral with nesthead late, 2026-12-27 or later)"; exit 1; }
+    fi
+    if [ -n "$SPEC_NB" ]; then
+        grep -qs spectral_nesthead_basis "$SRC"/patches/optional/muon-spectral/megatron-lm/*.patch \
+            || { echo "SRC_SNAPSHOT: $SRC has no MUON_SPECTRAL=nesthead:<frac>:<k>:1:<basis> (muon-spectral with the late basis, 2026-12-27 or later)"; exit 1; }
+    fi
     if [ "$XDC_CODEC_BINS_EVERY$XDC_CODEC_RC_EVERY$XDC_CODEC_LEAN" != 000 ]; then
         grep -qs bin_entropies "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
             || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_BINS_EVERY / RC_EVERY / LEAN (xdc-codec of 2026-12-24, B3, or later)"; exit 1; }
@@ -1077,6 +1171,10 @@ if [ -n "${SRC_SNAPSHOT:-}" ]; then   # reuse an older snapshot (and its job bod
     if [ -n "$XDC_CODEC_LINK" ]; then
         grep -qs parse_link "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
             || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_LINK (xdc-codec of 2026-12-25, brief L1, or later)"; exit 1; }
+    fi
+    if [ -n "$XDC_CODEC_LINK" ] && [ "$XDC_CODEC_LEAN" = 1 ]; then
+        grep -qs "Lean mode with lag (2026-12-27" "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_LEAN=1 with XDC_CODEC_LINK lag:<d> (xdc-codec of 2026-12-27 or later)"; exit 1; }
     fi
     if [[ $XDC_CODEC_LINK == *+lag:* ]]; then
         grep -qs "Slow-link mode" "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
@@ -1111,6 +1209,11 @@ if [ -n "${SRC_SNAPSHOT:-}" ]; then   # reuse an older snapshot (and its job bod
         { grep -qs "Momentum-slope extrapolation (2026-12-26, brief L14" "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
           && grep -qs -e --xdc-codec-link-mextrap "$SRC/train/pretrain.py"; } \
             || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_LINK_MEXTRAP / XDC_CODEC_LINK_EXTRAP=<kappa>:2 (xdc-codec of 2026-12-26, brief L14, or later)"; exit 1; }
+    fi
+    if [ -n "$XDC_CODEC_SNAP" ]; then
+        { grep -qs "Head from a snapshot (2026-12-27, brief S5" "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+          && grep -qs -e --xdc-codec-snap "$SRC/train/pretrain.py"; } \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_SNAP (xdc-codec of 2026-12-27, brief S5, or later)"; exit 1; }
     fi
     if [ -n "$XDC_CODEC_LINK_HEXTRAP" ] || [[ $XDC_CODEC_LINK =~ :headlag:[0-9]+\+lag: ]]; then
         { grep -qs "Head and bulk late by different amounts (2026-12-26, brief L13" "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
@@ -1206,6 +1309,7 @@ if [ -n "$XDC_CODEC" ]; then
     (( XDC_CODEC_LINK_EXTRAP_GAP == 2 )) && TRAIN_ARGS+=(--xdc-codec-link-extrap-gap 2)
     [ -n "$XDC_CODEC_LINK_MEXTRAP" ] && TRAIN_ARGS+=(--xdc-codec-link-mextrap "$XDC_CODEC_LINK_MEXTRAP")
     [ -n "$XDC_CODEC_LINK_HEXTRAP" ] && TRAIN_ARGS+=(--xdc-codec-link-hextrap "$XDC_CODEC_LINK_HEXTRAP")
+    [ -n "$XDC_CODEC_SNAP" ] && TRAIN_ARGS+=(--xdc-codec-snap "$XDC_CODEC_SNAP")
     [ "$XDC_CODEC_BINS_EVERY" = 0 ] || TRAIN_ARGS+=(--xdc-codec-bins-every "$XDC_CODEC_BINS_EVERY")
     [ "$XDC_CODEC_RC_EVERY" = 0 ] || TRAIN_ARGS+=(--xdc-codec-rc-every "$XDC_CODEC_RC_EVERY")
     [ "$XDC_CODEC_LEAN" = 0 ] || TRAIN_ARGS+=(--xdc-codec-lean)

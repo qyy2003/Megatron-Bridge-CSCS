@@ -1,0 +1,1387 @@
+{
+ "window": [
+  1000,
+  48,
+  1047
+ ],
+ "proc": 2,
+ "nproc": 4,
+ "trace_dir": "/capstor/scratch/cscs/yqin/mbcscs/traces/train-q35-0.8b-gbs512to2560-sl4096-max1050-adamtrace",
+ "src": "/iopsstor/scratch/cscs/yqin/mbcscs/code/src-0290c88a8b39",
+ "device": "cuda",
+ "torch": "2.13.0a0+8145d630e8.nv26.06",
+ "lmax": 12,
+ "qkv_split": [
+  1024,
+  1024,
+  256,
+  256
+ ],
+ "max_matrices": 0,
+ "all_parts": [
+  [
+   "decoder.layers.0.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.0.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.0.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.0.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.1.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.1.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.1.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.1.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.2.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.2.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.2.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.2.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.3.self_attention.linear_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.3.self_attention.linear_qkv.weight",
+   "q"
+  ],
+  [
+   "decoder.layers.3.self_attention.linear_qkv.weight",
+   "gate"
+  ],
+  [
+   "decoder.layers.3.self_attention.linear_qkv.weight",
+   "k"
+  ],
+  [
+   "decoder.layers.3.self_attention.linear_qkv.weight",
+   "v"
+  ],
+  [
+   "decoder.layers.3.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.3.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.4.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.4.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.4.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.4.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.5.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.5.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.5.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.5.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.6.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.6.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.6.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.6.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.7.self_attention.linear_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.7.self_attention.linear_qkv.weight",
+   "q"
+  ],
+  [
+   "decoder.layers.7.self_attention.linear_qkv.weight",
+   "gate"
+  ],
+  [
+   "decoder.layers.7.self_attention.linear_qkv.weight",
+   "k"
+  ],
+  [
+   "decoder.layers.7.self_attention.linear_qkv.weight",
+   "v"
+  ],
+  [
+   "decoder.layers.7.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.7.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.8.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.8.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.8.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.8.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.9.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.9.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.9.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.9.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.10.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.10.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.10.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.10.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.11.self_attention.linear_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.11.self_attention.linear_qkv.weight",
+   "q"
+  ],
+  [
+   "decoder.layers.11.self_attention.linear_qkv.weight",
+   "gate"
+  ],
+  [
+   "decoder.layers.11.self_attention.linear_qkv.weight",
+   "k"
+  ],
+  [
+   "decoder.layers.11.self_attention.linear_qkv.weight",
+   "v"
+  ],
+  [
+   "decoder.layers.11.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.11.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.12.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.12.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.12.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.12.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.13.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.13.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.13.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.13.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.14.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.14.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.14.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.14.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.15.self_attention.linear_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.15.self_attention.linear_qkv.weight",
+   "q"
+  ],
+  [
+   "decoder.layers.15.self_attention.linear_qkv.weight",
+   "gate"
+  ],
+  [
+   "decoder.layers.15.self_attention.linear_qkv.weight",
+   "k"
+  ],
+  [
+   "decoder.layers.15.self_attention.linear_qkv.weight",
+   "v"
+  ],
+  [
+   "decoder.layers.15.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.15.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.16.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.16.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.16.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.16.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.17.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.17.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.17.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.17.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.18.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.18.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.18.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.18.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.19.self_attention.linear_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.19.self_attention.linear_qkv.weight",
+   "q"
+  ],
+  [
+   "decoder.layers.19.self_attention.linear_qkv.weight",
+   "gate"
+  ],
+  [
+   "decoder.layers.19.self_attention.linear_qkv.weight",
+   "k"
+  ],
+  [
+   "decoder.layers.19.self_attention.linear_qkv.weight",
+   "v"
+  ],
+  [
+   "decoder.layers.19.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.19.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.20.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.20.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.20.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.20.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.21.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.21.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.21.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.21.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.22.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.22.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.22.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.22.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.23.self_attention.linear_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.23.self_attention.linear_qkv.weight",
+   "q"
+  ],
+  [
+   "decoder.layers.23.self_attention.linear_qkv.weight",
+   "gate"
+  ],
+  [
+   "decoder.layers.23.self_attention.linear_qkv.weight",
+   "k"
+  ],
+  [
+   "decoder.layers.23.self_attention.linear_qkv.weight",
+   "v"
+  ],
+  [
+   "decoder.layers.23.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.23.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "mtp.layers.0.eh_proj.weight",
+   ""
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.self_attention.linear_proj.weight",
+   ""
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.self_attention.linear_qkv.weight",
+   "q"
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.self_attention.linear_qkv.weight",
+   "gate"
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.self_attention.linear_qkv.weight",
+   "k"
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.self_attention.linear_qkv.weight",
+   "v"
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.mlp.linear_fc2.weight",
+   ""
+  ]
+ ],
+ "done": [
+  [
+   "decoder.layers.0.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.0.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.1.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.3.self_attention.linear_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.3.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.4.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.5.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.7.self_attention.linear_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.7.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.8.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.10.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.10.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.13.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.13.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.14.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.16.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.17.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.17.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.18.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "decoder.layers.19.self_attention.linear_qkv.weight",
+   "q"
+  ],
+  [
+   "decoder.layers.19.self_attention.linear_qkv.weight",
+   "gate"
+  ],
+  [
+   "decoder.layers.19.self_attention.linear_qkv.weight",
+   "k"
+  ],
+  [
+   "decoder.layers.19.self_attention.linear_qkv.weight",
+   "v"
+  ],
+  [
+   "decoder.layers.20.self_attention.in_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.20.self_attention.out_proj.weight",
+   ""
+  ],
+  [
+   "decoder.layers.20.mlp.linear_fc2.weight",
+   ""
+  ],
+  [
+   "decoder.layers.21.mlp.linear_fc1.weight",
+   ""
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.self_attention.linear_proj.weight",
+   ""
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.self_attention.linear_qkv.weight",
+   "q"
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.self_attention.linear_qkv.weight",
+   "gate"
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.self_attention.linear_qkv.weight",
+   "k"
+  ],
+  [
+   "mtp.layers.0.mtp_model_layer.self_attention.linear_qkv.weight",
+   "v"
+  ]
+ ],
+ "replay": {
+  "decoder.layers.0.self_attention.out_proj.weight": [
+   4.55143454922527e-10,
+   2.5589279424660576e-05,
+   1.5402516475237912e-16,
+   7.166700044706235e-11
+  ],
+  "decoder.layers.0.mlp.linear_fc1.weight": [
+   3.91671228243853e-10,
+   2.4833480813632677e-05,
+   7.391973083077386e-19,
+   3.806124052105112e-13
+  ],
+  "decoder.layers.1.self_attention.out_proj.weight": [
+   7.385656275220819e-11,
+   6.148513126829932e-06,
+   1.0810492239903948e-19,
+   4.576664265344697e-14
+  ],
+  "decoder.layers.3.self_attention.linear_proj.weight": [
+   3.1814418975660216e-10,
+   1.2569490718855024e-05,
+   7.681366972939386e-18,
+   3.937912002688364e-12
+  ],
+  "decoder.layers.3.mlp.linear_fc2.weight": [
+   2.747353746879415e-10,
+   2.5584961422095972e-05,
+   4.47110597862335e-19,
+   2.6312677210068996e-13
+  ],
+  "decoder.layers.4.mlp.linear_fc1.weight": [
+   1.1381913164373599e-10,
+   5.325216580819721e-06,
+   7.20543386719201e-20,
+   3.471886044902394e-14
+  ],
+  "decoder.layers.5.self_attention.in_proj.weight": [
+   5.2399276868309626e-11,
+   2.6008668886698583e-06,
+   4.314266783625633e-19,
+   2.36786139225273e-13
+  ],
+  "decoder.layers.7.self_attention.linear_proj.weight": [
+   3.972758188088553e-10,
+   2.0414829377620365e-05,
+   2.6801945445402713e-18,
+   1.3547149119867962e-12
+  ],
+  "decoder.layers.7.mlp.linear_fc2.weight": [
+   2.19920090295358e-10,
+   1.8211561700418226e-05,
+   2.340337883422909e-19,
+   1.1969348499685225e-13
+  ],
+  "decoder.layers.8.mlp.linear_fc1.weight": [
+   8.078672158889825e-11,
+   4.286466010287003e-06,
+   3.0567138263901214e-20,
+   1.4665653186951116e-14
+  ],
+  "decoder.layers.10.self_attention.in_proj.weight": [
+   1.4519350772241414e-10,
+   5.579412805171504e-06,
+   2.114407828648665e-17,
+   8.460115769079166e-12
+  ],
+  "decoder.layers.10.mlp.linear_fc1.weight": [
+   6.62740925024872e-11,
+   3.7815194989255613e-06,
+   2.022716605048756e-20,
+   1.0167173051720047e-14
+  ],
+  "decoder.layers.13.self_attention.out_proj.weight": [
+   9.44159763663529e-11,
+   7.476359138226552e-06,
+   2.584689213143536e-19,
+   1.297288986118918e-13
+  ],
+  "decoder.layers.13.mlp.linear_fc2.weight": [
+   1.1644687082708147e-10,
+   1.07742249483099e-05,
+   5.981847159772393e-20,
+   3.144259877975878e-14
+  ],
+  "decoder.layers.14.mlp.linear_fc1.weight": [
+   3.876851218971773e-11,
+   2.6312101134424647e-06,
+   4.889232810627003e-21,
+   2.5001153960571487e-15
+  ],
+  "decoder.layers.16.self_attention.in_proj.weight": [
+   7.637058104687212e-11,
+   2.5926899603420325e-06,
+   3.0215672219777574e-18,
+   1.3334020910059904e-12
+  ],
+  "decoder.layers.17.self_attention.out_proj.weight": [
+   7.354842375670703e-11,
+   6.3215465518227955e-06,
+   1.4303791294263348e-19,
+   7.8139789448184e-14
+  ],
+  "decoder.layers.17.mlp.linear_fc2.weight": [
+   1.183565264132826e-10,
+   9.406229347243206e-06,
+   5.4113636446790054e-20,
+   2.5701054137903908e-14
+  ],
+  "decoder.layers.18.mlp.linear_fc1.weight": [
+   4.097279847537514e-11,
+   2.662927990776493e-06,
+   6.424131082632717e-21,
+   3.3171883542678527e-15
+  ],
+  "decoder.layers.19.self_attention.linear_qkv.weight": [
+   3.372910890019439e-10,
+   7.1297121868819795e-06,
+   1.476336778268843e-17,
+   7.61624570900996e-12
+  ],
+  "decoder.layers.20.self_attention.in_proj.weight": [
+   1.7123288696214883e-11,
+   1.1910054139140571e-06,
+   1.471005098171694e-20,
+   7.577465725525298e-15
+  ],
+  "decoder.layers.20.self_attention.out_proj.weight": [
+   6.091062015743589e-11,
+   4.922688280927142e-06,
+   1.0613886856803195e-19,
+   4.5071109564384236e-14
+  ],
+  "decoder.layers.20.mlp.linear_fc2.weight": [
+   1.2461959132817792e-10,
+   1.0117001760408352e-05,
+   6.708924776921423e-20,
+   3.3035292012963306e-14
+  ],
+  "decoder.layers.21.mlp.linear_fc1.weight": [
+   3.8567424154576134e-11,
+   2.4018674280515418e-06,
+   6.39252015530475e-21,
+   3.370753029515469e-15
+  ],
+  "mtp.layers.0.mtp_model_layer.self_attention.linear_proj.weight": [
+   2.513298359624902e-11,
+   6.226552849341015e-07,
+   2.1337534978083117e-20,
+   1.0620003117968013e-14
+  ],
+  "mtp.layers.0.mtp_model_layer.self_attention.linear_qkv.weight": [
+   1.2956714728785756e-11,
+   5.639415808196908e-07,
+   1.396182741434512e-20,
+   8.391658882900271e-15
+  ]
+ },
+ "post_checked": true,
+ "energy_sum_max_rel": 1.3822003770870323e-15,
+ "steps": {
+  "1000": {
+   "clip": 1.0,
+   "adam_step": 1000.0,
+   "skipped": false,
+   "lr": 0.00029999926891123016,
+   "wd": 0.033,
+   "loss": 2.6211416721343994,
+   "grad_norm": 0.27552562952041626,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1001": {
+   "clip": 1.0,
+   "adam_step": 1001.0,
+   "skipped": false,
+   "lr": 0.00029999926597808115,
+   "wd": 0.033,
+   "loss": 2.6592798233032227,
+   "grad_norm": 0.2665238082408905,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1002": {
+   "clip": 1.0,
+   "adam_step": 1002.0,
+   "skipped": false,
+   "lr": 0.0002999992630390601,
+   "wd": 0.033,
+   "loss": 2.629960060119629,
+   "grad_norm": 0.2537742555141449,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1003": {
+   "clip": 1.0,
+   "adam_step": 1003.0,
+   "skipped": false,
+   "lr": 0.00029999926009416687,
+   "wd": 0.033,
+   "loss": 2.692082405090332,
+   "grad_norm": 0.24820947647094727,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1004": {
+   "clip": 1.0,
+   "adam_step": 1004.0,
+   "skipped": false,
+   "lr": 0.0002999992571434015,
+   "wd": 0.033,
+   "loss": 2.620647668838501,
+   "grad_norm": 0.24664674699306488,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1005": {
+   "clip": 1.0,
+   "adam_step": 1005.0,
+   "skipped": false,
+   "lr": 0.00029999925418676393,
+   "wd": 0.033,
+   "loss": 2.5930986404418945,
+   "grad_norm": 0.24503467977046967,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1006": {
+   "clip": 1.0,
+   "adam_step": 1006.0,
+   "skipped": false,
+   "lr": 0.00029999925122425425,
+   "wd": 0.033,
+   "loss": 2.686967372894287,
+   "grad_norm": 0.26200512051582336,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1007": {
+   "clip": 1.0,
+   "adam_step": 1007.0,
+   "skipped": false,
+   "lr": 0.0002999992482558724,
+   "wd": 0.033,
+   "loss": 2.591259241104126,
+   "grad_norm": 0.26415157318115234,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1008": {
+   "clip": 1.0,
+   "adam_step": 1008.0,
+   "skipped": false,
+   "lr": 0.00029999924528161843,
+   "wd": 0.033,
+   "loss": 2.6193959712982178,
+   "grad_norm": 0.27170220017433167,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1009": {
+   "clip": 1.0,
+   "adam_step": 1009.0,
+   "skipped": false,
+   "lr": 0.0002999992423014923,
+   "wd": 0.033,
+   "loss": 2.6163930892944336,
+   "grad_norm": 0.2803868055343628,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1010": {
+   "clip": 1.0,
+   "adam_step": 1010.0,
+   "skipped": false,
+   "lr": 0.00029999923931549403,
+   "wd": 0.033,
+   "loss": 2.6125423908233643,
+   "grad_norm": 0.2920015752315521,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1011": {
+   "clip": 1.0,
+   "adam_step": 1011.0,
+   "skipped": false,
+   "lr": 0.0002999992363236236,
+   "wd": 0.033,
+   "loss": 2.6421289443969727,
+   "grad_norm": 0.26979541778564453,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1012": {
+   "clip": 1.0,
+   "adam_step": 1012.0,
+   "skipped": false,
+   "lr": 0.00029999923332588103,
+   "wd": 0.033,
+   "loss": 2.5718352794647217,
+   "grad_norm": 0.25497332215309143,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1013": {
+   "clip": 1.0,
+   "adam_step": 1013.0,
+   "skipped": false,
+   "lr": 0.0002999992303222663,
+   "wd": 0.033,
+   "loss": 2.6252875328063965,
+   "grad_norm": 0.22902843356132507,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1014": {
+   "clip": 1.0,
+   "adam_step": 1014.0,
+   "skipped": false,
+   "lr": 0.00029999922731277945,
+   "wd": 0.033,
+   "loss": 2.6582462787628174,
+   "grad_norm": 0.22140167653560638,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1015": {
+   "clip": 1.0,
+   "adam_step": 1015.0,
+   "skipped": false,
+   "lr": 0.00029999922429742044,
+   "wd": 0.033,
+   "loss": 2.5891754627227783,
+   "grad_norm": 0.21719704568386078,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1016": {
+   "clip": 1.0,
+   "adam_step": 1016.0,
+   "skipped": false,
+   "lr": 0.00029999922127618933,
+   "wd": 0.033,
+   "loss": 2.6511363983154297,
+   "grad_norm": 0.21849294006824493,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1017": {
+   "clip": 1.0,
+   "adam_step": 1017.0,
+   "skipped": false,
+   "lr": 0.000299999218249086,
+   "wd": 0.033,
+   "loss": 2.5762014389038086,
+   "grad_norm": 0.2223459631204605,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1018": {
+   "clip": 1.0,
+   "adam_step": 1018.0,
+   "skipped": false,
+   "lr": 0.0002999992152161105,
+   "wd": 0.033,
+   "loss": 2.6760358810424805,
+   "grad_norm": 0.22333788871765137,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1019": {
+   "clip": 1.0,
+   "adam_step": 1019.0,
+   "skipped": false,
+   "lr": 0.0002999992121772629,
+   "wd": 0.033,
+   "loss": 2.634261131286621,
+   "grad_norm": 0.23084767162799835,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1020": {
+   "clip": 1.0,
+   "adam_step": 1020.0,
+   "skipped": false,
+   "lr": 0.0002999992091325432,
+   "wd": 0.033,
+   "loss": 2.664274215698242,
+   "grad_norm": 0.24818259477615356,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1021": {
+   "clip": 1.0,
+   "adam_step": 1021.0,
+   "skipped": false,
+   "lr": 0.0002999992060819513,
+   "wd": 0.033,
+   "loss": 2.6397860050201416,
+   "grad_norm": 0.2633384168148041,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1022": {
+   "clip": 1.0,
+   "adam_step": 1022.0,
+   "skipped": false,
+   "lr": 0.0002999992030254873,
+   "wd": 0.033,
+   "loss": 2.59810209274292,
+   "grad_norm": 0.2661196291446686,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1023": {
+   "clip": 1.0,
+   "adam_step": 1023.0,
+   "skipped": false,
+   "lr": 0.0002999991999631511,
+   "wd": 0.033,
+   "loss": 2.6386966705322266,
+   "grad_norm": 0.2560809254646301,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1024": {
+   "clip": 1.0,
+   "adam_step": 1024.0,
+   "skipped": false,
+   "lr": 0.00029999919689494275,
+   "wd": 0.033,
+   "loss": 2.5869140625,
+   "grad_norm": 0.2555076777935028,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1025": {
+   "clip": 1.0,
+   "adam_step": 1025.0,
+   "skipped": false,
+   "lr": 0.0002999991938208623,
+   "wd": 0.033,
+   "loss": 2.68127179145813,
+   "grad_norm": 0.2458651065826416,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1026": {
+   "clip": 1.0,
+   "adam_step": 1026.0,
+   "skipped": false,
+   "lr": 0.0002999991907409097,
+   "wd": 0.033,
+   "loss": 2.586946725845337,
+   "grad_norm": 0.22688689827919006,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1027": {
+   "clip": 1.0,
+   "adam_step": 1027.0,
+   "skipped": false,
+   "lr": 0.0002999991876550849,
+   "wd": 0.033,
+   "loss": 2.585451126098633,
+   "grad_norm": 0.2572811245918274,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1028": {
+   "clip": 1.0,
+   "adam_step": 1028.0,
+   "skipped": false,
+   "lr": 0.00029999918456338797,
+   "wd": 0.033,
+   "loss": 2.6309401988983154,
+   "grad_norm": 0.26527246832847595,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1029": {
+   "clip": 1.0,
+   "adam_step": 1029.0,
+   "skipped": false,
+   "lr": 0.00029999918146581895,
+   "wd": 0.033,
+   "loss": 2.5944013595581055,
+   "grad_norm": 0.23463614284992218,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1030": {
+   "clip": 1.0,
+   "adam_step": 1030.0,
+   "skipped": false,
+   "lr": 0.0002999991783623777,
+   "wd": 0.033,
+   "loss": 2.6586408615112305,
+   "grad_norm": 0.2456485480070114,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1031": {
+   "clip": 1.0,
+   "adam_step": 1031.0,
+   "skipped": false,
+   "lr": 0.0002999991752530644,
+   "wd": 0.033,
+   "loss": 2.5909223556518555,
+   "grad_norm": 0.2765195071697235,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1032": {
+   "clip": 1.0,
+   "adam_step": 1032.0,
+   "skipped": false,
+   "lr": 0.0002999991721378789,
+   "wd": 0.033,
+   "loss": 2.6209797859191895,
+   "grad_norm": 0.2839576303958893,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1033": {
+   "clip": 1.0,
+   "adam_step": 1033.0,
+   "skipped": false,
+   "lr": 0.0002999991690168213,
+   "wd": 0.033,
+   "loss": 2.648407459259033,
+   "grad_norm": 0.29838910698890686,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1034": {
+   "clip": 1.0,
+   "adam_step": 1034.0,
+   "skipped": false,
+   "lr": 0.00029999916588989146,
+   "wd": 0.033,
+   "loss": 2.5829615592956543,
+   "grad_norm": 0.29854854941368103,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1035": {
+   "clip": 1.0,
+   "adam_step": 1035.0,
+   "skipped": false,
+   "lr": 0.00029999916275708956,
+   "wd": 0.033,
+   "loss": 2.6135082244873047,
+   "grad_norm": 0.2996286153793335,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1036": {
+   "clip": 1.0,
+   "adam_step": 1036.0,
+   "skipped": false,
+   "lr": 0.0002999991596184155,
+   "wd": 0.033,
+   "loss": 2.6036171913146973,
+   "grad_norm": 0.27339455485343933,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1037": {
+   "clip": 1.0,
+   "adam_step": 1037.0,
+   "skipped": false,
+   "lr": 0.00029999915647386925,
+   "wd": 0.033,
+   "loss": 2.6318106651306152,
+   "grad_norm": 0.2520555555820465,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1038": {
+   "clip": 1.0,
+   "adam_step": 1038.0,
+   "skipped": false,
+   "lr": 0.0002999991533234509,
+   "wd": 0.033,
+   "loss": 2.6142983436584473,
+   "grad_norm": 0.24160313606262207,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1039": {
+   "clip": 1.0,
+   "adam_step": 1039.0,
+   "skipped": false,
+   "lr": 0.0002999991501671604,
+   "wd": 0.033,
+   "loss": 2.634774684906006,
+   "grad_norm": 0.2334209680557251,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1040": {
+   "clip": 1.0,
+   "adam_step": 1040.0,
+   "skipped": false,
+   "lr": 0.00029999914700499776,
+   "wd": 0.033,
+   "loss": 2.582199811935425,
+   "grad_norm": 0.22130641341209412,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1041": {
+   "clip": 1.0,
+   "adam_step": 1041.0,
+   "skipped": false,
+   "lr": 0.000299999143836963,
+   "wd": 0.033,
+   "loss": 2.619893789291382,
+   "grad_norm": 0.2054998129606247,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1042": {
+   "clip": 1.0,
+   "adam_step": 1042.0,
+   "skipped": false,
+   "lr": 0.0002999991406630561,
+   "wd": 0.033,
+   "loss": 2.587663173675537,
+   "grad_norm": 0.19657808542251587,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1043": {
+   "clip": 1.0,
+   "adam_step": 1043.0,
+   "skipped": false,
+   "lr": 0.000299999137483277,
+   "wd": 0.033,
+   "loss": 2.640963554382324,
+   "grad_norm": 0.20049075782299042,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1044": {
+   "clip": 1.0,
+   "adam_step": 1044.0,
+   "skipped": false,
+   "lr": 0.00029999913429762577,
+   "wd": 0.033,
+   "loss": 2.588573932647705,
+   "grad_norm": 0.19598272442817688,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1045": {
+   "clip": 1.0,
+   "adam_step": 1045.0,
+   "skipped": false,
+   "lr": 0.00029999913110610244,
+   "wd": 0.033,
+   "loss": 2.642174243927002,
+   "grad_norm": 0.1930723935365677,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1046": {
+   "clip": 1.0,
+   "adam_step": 1046.0,
+   "skipped": false,
+   "lr": 0.0002999991279087069,
+   "wd": 0.033,
+   "loss": 2.5898213386535645,
+   "grad_norm": 0.1995948851108551,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  },
+  "1047": {
+   "clip": 1.0,
+   "adam_step": 1047.0,
+   "skipped": false,
+   "lr": 0.00029999912470543924,
+   "wd": 0.033,
+   "loss": 2.6261940002441406,
+   "grad_norm": 0.1993098258972168,
+   "b1": 0.9,
+   "b2": 0.95,
+   "eps": 1e-08
+  }
+ },
+ "time": {
+  "total": 760.3541762828827,
+  "load": 334.48104453086853,
+  "io": 366.0456848144531,
+  "compute": 57.77954173088074
+ },
+ "gpu_max_mem_GiB": 2.501199245452881,
+ "host_maxrss_GiB": 33.06781005859375
+}

@@ -1,0 +1,1 @@
+wrote analysis/2026-12-24-horizon-seeds/data/inloop/hB/inloop_steps.csv (1999 rows), inloop_kinds.csv (360), inloop.md

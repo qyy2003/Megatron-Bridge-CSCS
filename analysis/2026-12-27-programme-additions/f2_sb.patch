@@ -1,0 +1,381 @@
+diff --git a/launch.sh b/launch.sh
+index b67ba90..789c6b4 100755
+--- a/launch.sh
++++ b/launch.sh
+@@ -215,7 +215,9 @@
+ #                       U = 1-10%, M = 10-50%, L = 50-100%, W = all), no XDC_CODEC_EF. Baselines (brief B2,
+ #                       meant with XDC_CODEC_EF=1): S = scaled sign (mean|X| sign(X)); K:<frac> = top-k, the
+ #                       frac largest entries as signed powers of two (natural compression); R:<frac> = rank
+-#                       r = frac x min(m, n), one warm-started power iteration per step, factors in bf16. Each
++#                       r = frac x min(m, n), one warm-started power iteration per step, factors in bf16. SB =
++#                       scaled sign per rank bin in B's shared basis (s_b sign(C), s_b = mean|C_b|, 8 scales
++#                       per part; brief F2, analysis/2026-12-27-programme-additions). Each
+ #                       datacenter's gradient of every Muon matrix is replaced by its decoded message before
+ #                       the cross-datacenter all-reduce; other parameters are exchanged exactly. The first
+ #                       step after a start is exchanged exactly (warm-up). Per-step diagnostics (bits per
+@@ -584,8 +586,8 @@ if [ -n "$XDC_CODEC_LINK_HEXTRAP" ]; then
+     fi
+ fi
+ if [ -n "$XDC_CODEC" ]; then
+-    [[ $XDC_CODEC =~ ^[BE]:[0-9]*\.?[0-9]+$ || $XDC_CODEC =~ ^N:[TUMLW]:[0-9]*\.?[0-9]+$ || $XDC_CODEC = S || $XDC_CODEC =~ ^[KR]:[0-9]*\.?[0-9]+$ ]] \
+-        || { echo "XDC_CODEC must be B:<alpha>, E:<alpha>, N:<group>:<lambda> (group T, U, M, L or W), S, K:<frac> or R:<frac>, got '$XDC_CODEC'"; exit 1; }
++    [[ $XDC_CODEC =~ ^[BE]:[0-9]*\.?[0-9]+$ || $XDC_CODEC =~ ^N:[TUMLW]:[0-9]*\.?[0-9]+$ || $XDC_CODEC = S || $XDC_CODEC = SB || $XDC_CODEC =~ ^[KR]:[0-9]*\.?[0-9]+$ ]] \
++        || { echo "XDC_CODEC must be B:<alpha>, E:<alpha>, N:<group>:<lambda> (group T, U, M, L or W), S, SB, K:<frac> or R:<frac>, got '$XDC_CODEC'"; exit 1; }
+     if [[ $XDC_CODEC == [KR]:* ]]; then
+         awk -v f="${XDC_CODEC#?:}" 'BEGIN { exit !(f + 0 > 0 && f + 0 <= 1) }' || { echo "XDC_CODEC=$XDC_CODEC: the fraction must be in (0, 1]"; exit 1; }
+     fi
+@@ -1140,6 +1142,10 @@ if [ -n "${SRC_SNAPSHOT:-}" ]; then   # reuse an older snapshot (and its job bod
+         grep -qs encode_k "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+             || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC=S / K / R (xdc-codec of 2026-12-24, stage 2, or later)"; exit 1; }
+     fi
++    if [ "$XDC_CODEC" = SB ]; then
++        grep -qs encode_sb "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
++            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC=SB (xdc-codec of 2026-12-27, brief F2, or later)"; exit 1; }
++    fi
+     if [[ $XDC_CODEC == N:* ]] || { [ -n "$XDC_CODEC_CLOCK" ] && [[ ! $XDC_CODEC_CLOCK =~ ^[0-9]+:(1|5): ]]; }; then
+         grep -qs NOISE_GROUPS "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+             || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC=N and no clock heads but 1 and 5 (xdc-codec of 2026-12-24 or later)"; exit 1; }
+diff --git a/patches/optional/xdc-codec/megatron-lm/0001-xdc-codec.patch b/patches/optional/xdc-codec/megatron-lm/0001-xdc-codec.patch
+index 749b0ba..697c688 100644
+--- a/patches/optional/xdc-codec/megatron-lm/0001-xdc-codec.patch
++++ b/patches/optional/xdc-codec/megatron-lm/0001-xdc-codec.patch
+@@ -118,6 +118,12 @@
+ #            S_(n-1)), S the EMA (Muon's mu) of the raw late pieces, started at the piece of the momentum at the
+ #            first coded step; extrap_gap=2 / --xdc-codec-link-extrap-gap 2: the raw difference over two steps.
+ #            Without them every number is the L13 module's (unit test).
++#            Scaled sign per rank bin in B's basis (2026-12-27, brief F2): scheme SB (configure("SB", 1),
++#            --xdc-codec SB; encode_sb): C = U^T X V_full in B's shared basis (only the basis is shared
++#            state, as N), message coefficient s_b sign(C) with s_b = mean |C_b| per rank bin (8 scales per
++#            part, side information); bits = entropy of the signs + TABLE per used symbol + 8 SIDE (as S);
++#            error feedback through the existing path. With one bin and the identity basis it is S bitwise
++#            (unit test). Every other scheme's code path is unchanged.
+ # Porting:   the hook goes between the intra-instance reduce-scatter and the inter-instance
+ #            all-reduce in start_grad_sync (where xdc-gradstat records its copy: the two sets
+ #            touch the same lines, use one); the optimizer hooks around super().step_with_ready_grads()
+@@ -180,10 +186,10 @@ index 1053ac1..355a59a 100644
+          # is deferred to the forward pre-hooks via DDP bucket infrastructure.
+ diff --git a/megatron/core/optimizer/xdc_codec.py b/megatron/core/optimizer/xdc_codec.py
+ new file mode 100644
+-index 0000000..ee6c55e
++index 0000000..eab7a40
+ --- /dev/null
+ +++ b/megatron/core/optimizer/xdc_codec.py
+-@@ -0,0 +1,3453 @@
++@@ -0,0 +1,3486 @@
+ +# Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+ +
+ +"""Emulated compressed exchange of Muon gradients between optimizer instances ("datacenters").
+@@ -230,6 +236,10 @@ index 0000000..ee6c55e
+ +  from the previous step's right factor (PowerSGD-like: P = orth(X Q), Q = X^T P), message = P Q^T = X projected on
+ +  the estimated top-r left singular subspace, both factors rounded to bf16. Bits: 16 per factor value,
+ +  16 r (m + n) per part. The warm start is per datacenter (not shared) and restarts with the codec.
+++- ``SB`` (scaled sign per rank bin in B's shared basis; 2026-12-27, brief F2): C = U^T X V_full in scheme B's shared
+++  basis (as N: only the basis is shared state), message coefficient s_b sign(C) with one scale s_b = mean |C_b| per
+++  rank bin b (8 per part, side information), X_hat = inv(s_b sign(C)). Bits as S: entropy of the sign symbols over the
+++  part + TABLE per used symbol + SIDE per scale (8 SIDE). With one bin and the identity basis it is S bitwise.
+ +
+ +Shared state (what both instances can compute from data they already exchanged):
+ +
+@@ -1088,6 +1098,18 @@ index 0000000..ee6c55e
+ +    return q * scale, q, scale
+ +
+ +
+++def encode_sb(X: torch.Tensor, basis: Basis, bmap: torch.Tensor, nvals: List[int]):
+++    """Scheme SB (scaled sign per rank bin in the shared basis). C = basis.fwd(X); per bin b (bmap: bin of every
+++    coefficient, nvals[b] its count) the scale s_b = mean |C_b| (float64 sum / count, as encode_s), message coefficient
+++    s_b sign(C), X_hat = basis.inv(s[bmap] sign(C)). With bmap = 0, nvals = [numel] and the identity basis this is
+++    encode_s bitwise. Returns (X_hat, symbols sign(C), scales (len(nvals),) fp32)."""
+++    C = basis.fwd(X)
+++    Ca = C.double().abs()
+++    scale = torch.stack([(torch.where(bmap == b, Ca, 0.0).sum() / max(nb, 1)).float() for b, nb in enumerate(nvals)])
+++    q = torch.sign(C)
+++    return basis.inv(q * scale[bmap]), q, scale
+++
+++
+ +def natural_round(v: torch.Tensor, u: torch.Tensor):
+ +    """Natural compression of v (float64): |v| in [2^e, 2^(e+1)) becomes 2^(e+1) with probability |v| / 2^e - 1, else
+ +    2^e (unbiased; u ~ U[0, 1) of v's shape). Returns (rounded v, exponent of the result (int64), non-zero mask)."""
+@@ -1580,7 +1602,7 @@ index 0000000..ee6c55e
+ +        if scheme == "N":  # band noise: group of rank bins and its number of coefficients
+ +            self.g_lo, self.g_hi = NOISE_GROUPS[group]
+ +            self.n_g = sum(self.nvals[self.g_lo : self.g_hi + 1])
+-+        if scheme in ("B", "N"):
+++        if scheme in ("B", "N", "SB"):
+ +            self.basis = Basis(
+ +                torch.zeros(self.m, self.m, device=device),
+ +                torch.zeros(self.n, self.m, device=device),
+@@ -1613,6 +1635,15 @@ index 0000000..ee6c55e
+ +            self.err[0] = s64(Ah - A)
+ +            self.err[1] = s64(A)
+ +            return Ah
+++        if scheme == "SB":  # scaled sign per rank bin in the shared basis (brief F2); steps = the bins' scales
+++            Ah, q, sc = encode_sb(A, self.basis, self.bmap(), self.nvals)
+++            self.steps.zero_()
+++            self.steps[: sc.numel()].copy_(sc)
+++            Ah = torch.where(torch.isfinite(Ah), Ah, A)
+++            self._set_q(q)
+++            self.err[0] = s64(Ah - A)
+++            self.err[1] = s64(A)
+++            return Ah
+ +        if scheme in ("S", "K", "R"):  # baselines (brief B2)
+ +            if scheme == "S":
+ +                Ah, q, _ = encode_s(A)
+@@ -1652,6 +1683,8 @@ index 0000000..ee6c55e
+ +            return 16.0 * self.r * (self.m + self.n)
+ +        if scheme in ("S", "K"):  # entropy of the symbols + TABLE per used symbol + one side scalar (scale / e_min)
+ +            return entropy_bits(self.q) + SIDE
+++        if scheme == "SB":  # as S, one side scalar per rank bin (the bins' scales)
+++            return entropy_bits(self.q) + SIDE * len(self.nvals)
+ +        if scheme == "E":
+ +            return entropy_bits(self.q) + SIDE
+ +        return entropy_bits(self.q, self.bmap(), NB) + SIDE * NB
+@@ -1700,6 +1733,8 @@ index 0000000..ee6c55e
+ +            return 16.0 * self.r * (self.m + self.n)
+ +        if scheme in ("S", "K", "E"):
+ +            return entropy_bits_lowmem(self.q) + SIDE
+++        if scheme == "SB":
+++            return entropy_bits_lowmem(self.q) + SIDE * len(self.nvals)
+ +        return entropy_bits_lowmem(self.q, self.rb, NB) + SIDE * NB
+ +
+ +    def bits_clock(self, hb: int, send: bool) -> float:
+@@ -1758,7 +1793,7 @@ index 0000000..ee6c55e
+ +        self.bstat = rows
+ +
+ +    def update_basis(self, M_next, g, mu: float) -> None:
+-+        """Scheme N: only the shared basis of mu^2 M_next + (1 - mu^2) g (as update_state)."""
+++        """Schemes N and SB: only the shared basis of mu^2 M_next + (1 - mu^2) g (as update_state)."""
+ +        Nb = (mu * mu) * M_next + (1 - mu * mu) * g
+ +        self.basis.copy_(Basis.build(Nb))
+ +
+@@ -2552,6 +2587,9 @@ index 0000000..ee6c55e
+ +                f"; band noise: group {self.group} = rank bins {lo}-{hi}, energy lambda = {self.alpha} x |A|^2 per part, "
+ +                "no quantization (bits 0)"
+ +            )
+++        if self.scheme == "SB":
+++            msg += (f"; scaled sign per rank bin in B's shared basis: message s_b sign(C), s_b = mean |C_b|, {NB} scales "
+++                    "per part (side information), bits = sign entropy + tables + side as S")
+ +        if self.rank == 0:
+ +            print(msg, flush=True)
+ +        logger.info(msg)
+@@ -2752,7 +2790,7 @@ index 0000000..ee6c55e
+ +            if check:
+ +                bases = [t for e in self.entries for p in e.parts for t in (p.basis.U, p.basis.hh)]
+ +                self.basis_mismatch = self._mismatch(int_checksum(bases, dev) if bases else torch.zeros((), dtype=torch.int64, device=dev))
+-+        elif self.scheme == "N":  # band noise: the shared basis only (no steps, caps or gains)
+++        elif self.scheme in ("N", "SB"):  # band noise, scaled sign per bin: the shared basis only (no steps, caps or gains)
+ +            for e in self.entries:
+ +                Mn = e.momentum()
+ +                if Mn is None:
+@@ -3470,7 +3508,8 @@ index 0000000..ee6c55e
+ +    """Switch the emulated codec on for this process (before training starts). clock: two clocks 'k:h:mode'
+ +    (k >= 1, h 1, 2, 5, 10, 25 or 50, mode burst or hold; scheme B with error feedback only); None or '' = off.
+ +    Scheme N (band noise): alpha = lambda >= 0 (noise energy / |A|^2 per part), group one of NOISE_GROUPS,
+-+    no error feedback, no clock. Baselines: S (alpha unused, > 0), K and R (alpha = fraction in (0, 1]).
+++    no error feedback, no clock. Baselines: S (alpha unused, > 0), K and R (alpha = fraction in (0, 1]). SB (brief F2,
+++    alpha unused, > 0): scaled sign per rank bin in B's shared basis.
+ +    Accounting (B3, off by default): bins_every / rc_every = K > 0 (scheme B): per-bin CSV / arithmetic coder every
+ +    K-th coded step; lean: no shadow momentum and bias sums. link: link impairments 'h:mode:pattern' (parse_link; scheme
+ +    B with error feedback, not with clock, lean or rc_every); None or '' = off. avg (brief L8, link own2:d only): average
+@@ -3482,8 +3521,8 @@ index 0000000..ee6c55e
+ +    x_(n-d-2)); mextrap (kappa_m >= 0, 0 = off; the same late pieces as extrap, not together with extrap): x_(n-d) + kappa_m
+ +    (S_n - S_(n-1)), S the EMA with Muon's mu of the raw late pieces."""
+ +    global _cfg, _codec
+-+    if scheme not in ("B", "E", "N", "S", "K", "R"):
+-+        raise ValueError(f"xdc_codec: scheme must be B, E, N, S, K or R, got {scheme!r}")
+++    if scheme not in ("B", "E", "N", "S", "K", "R", "SB"):
+++        raise ValueError(f"xdc_codec: scheme must be B, E, N, S, K, R or SB, got {scheme!r}")
+ +    if scheme in ("K", "R") and not 0 < alpha <= 1:
+ +        raise ValueError(f"xdc_codec: scheme {scheme} needs a fraction in (0, 1], got {alpha}")
+ +    if scheme == "N":
+diff --git a/tests/test_xdc_codec.py b/tests/test_xdc_codec.py
+index 7215f40..372bcf9 100644
+--- a/tests/test_xdc_codec.py
++++ b/tests/test_xdc_codec.py
+@@ -191,6 +191,16 @@ One node, two GPUs, one process per "datacenter":
+    EMA; lag:2 and headlag:2+lag:1 with extrap 0.5:2: the raw difference over two steps bitwise; ownhead:1+tail:25:2 and
+    ownhead2:1+tail:25:2 with kappa_m 1 against H, T and the EMA in float64; (c) lag:2, lag:2 extrap 1, headlag:2+lag:1
+    extrap 1, ownhead:1+tail:25:2 extrap 1 = the L13 module (capstor code snapshot p-a7c74e4388c8, sha256 checked) bitwise.
++24. Scheme SB, scaled sign per rank bin in B's shared basis (brief F2, 2026-12-27; part 1): (a) with one bin and the
++   identity basis SB = S bitwise (encode_sb against encode_s: message, symbols, scale; a _Part with one bin and the identity
++   basis against an S part: message, symbols, bits, errors); (b) in a real basis (Basis.build of a spectral matrix), 8 bins:
++   scales = mean |C_b| per bin (float64, boolean masks), symbols = sign(C), message in the basis = s_b sign(C), |A_hat - A|^2
++   = the coefficient error, not above one-scale sign in the same basis (least squares per bin); (c) bits on a synthetic part
++   with exactly 25 % negative coefficients in the basis = N h(0.25) + 2 TABLE + 8 SIDE = an independent count; (d)
++   configure accepts SB with EF, refuses it with a clock, a link, bins_every, a noise group, alpha 0; (e) in the glue with
++   error feedback (and once without): residual eps_t = A + eps_(t-1) - A_hat as sent, summed message errors = -(last
++   residual), decoded sums, momenta and bases identical on both datacenters at every step, warm-up exact, CSV bits = an
++   independent count (entropy of the signs + TABLE per used symbol + 8 SIDE) every step, mismatch flags 0.
+ 
+ XDC_TEST_PART=1/2 or 2/2 (tests/run_xdc_adam_tests.sbatch with PARALLEL=1 and TESTS entries tests/test_xdc_codec.py:1/2,
+ ...:2/2, 2026-12-26, brief L13): only the sections of that part run (part 2 = PART2 below, part 1 = the others), with
+@@ -497,15 +507,16 @@ def run_glue(spec_s, alpha, steps, tag, ef=False, clock=None, mod=None, record=N
+                     head = X.entropy_bits(p.q[H], bm[H], X.NB) + X.SIDE * (hb + 1)
+                     exp_bits[(100 + t, p.kind)] += allb if t % ck[0] == 0 else head
+                     full_bits[(100 + t, p.kind)] += allb
+-        if spec_s in ("S", "K", "R") and t >= 1:
++        if spec_s in ("S", "K", "R", "SB") and t >= 1:  # SB (brief F2): one side scalar per rank bin
+             for e in M._codec.entries:
+                 for p in e.parts:
+-                    base_bits[(100 + t, p.kind)] += 16.0 * p.r * (p.m + p.n) if spec_s == "R" else indep_bits(p.q) + X.SIDE
++                    base_bits[(100 + t, p.kind)] += (16.0 * p.r * (p.m + p.n) if spec_s == "R"
++                                                     else indep_bits(p.q) + X.SIDE * (X.NB if spec_s == "SB" else 1))
+         muon.step()
+         M.after_step(opt)
+         ok_sum &= same_on_both(grad_data)
+         ok_mom &= all(same_on_both(muon.state[p]["momentum_buffer"]) for p in mains)
+-        if ck is not None:
++        if ck is not None or spec_s == "SB":
+             bases = [x for e in M._codec.entries for p in e.parts for x in (p.basis.U, p.basis.hh)]
+             ok_basis &= same_on_both(X.int_checksum(bases, DEV))
+         if record is not None:
+@@ -564,7 +575,9 @@ def run_glue(spec_s, alpha, steps, tag, ef=False, clock=None, mod=None, record=N
+             check(f"{tag}: CSV bits = own count (send steps: all bins; else head bins only)", berr < 1e-9, f"max rel diff {berr:.1e}")
+             fewer = all(float(r["bits"]) < full_bits[(int(r["step"]), r["kind"])] for r, s in zip(rows, sends) if not s)
+             check(f"{tag}: non-send steps count fewer bits than all bins", fewer)
+-    if spec_s in ("S", "K", "R") and rows:
++    if spec_s == "SB":
++        check(f"{tag}: bases bitwise identical on both datacenters (every step)", ok_basis)
++    if spec_s in ("S", "K", "R", "SB") and rows:
+         berr = max(abs(float(r["bits"]) - base_bits[(int(r["step"]), r["kind"])]) / base_bits[(int(r["step"]), r["kind"])]
+                    for r in rows)
+         check(f"{tag}: CSV bits = independent count every step", berr < 1e-9, f"max rel diff {berr:.1e}")
+@@ -4143,6 +4156,108 @@ def test_mextrap_glue():
+                   and same_adam and a["hrows"] == c["hrows"], f"{len(a['rows'])} rows")
+ 
+ 
++# ------------------------------------------------------------------------------------------------
++# 24. Scheme SB: scaled sign per rank bin in B's shared basis (brief F2, 2026-12-27)
++# ------------------------------------------------------------------------------------------------
++
++
++def identity_basis(m, n):
++    """Basis with U = I and Householder factors tau = 0 (V_full = I), d = 1: fwd and inv return X."""
++    return X.Basis(torch.eye(m, device=DEV), torch.zeros(n, m, device=DEV), torch.zeros(m, device=DEV),
++                   torch.ones(m, device=DEV))
++
++
++def test_sb_pure():
++    g = torch.Generator(device=DEV).manual_seed(41)
++    m, n = 256, 1024
++    A = torch.randn(m, n, device=DEV, generator=g) * torch.logspace(0, -1, n, device=DEV)
++    gen = lambda: X.make_gen(DEV, "xdc", 1, "t", 0, RANK)  # noqa: E731
++    # (a) one bin and the identity basis: SB = S bitwise
++    eye = identity_basis(m, n)
++    check("SB: the identity basis returns X bitwise (fwd and inv)", torch.equal(eye.fwd(A), A) and torch.equal(eye.inv(A), A))
++    one = torch.zeros(m, n, dtype=torch.long, device=DEV)
++    Ah0, q0, s0 = X.encode_s(A)
++    ident = SimpleNamespace(fwd=lambda x: x.clone(), inv=lambda c: c.clone())  # the arithmetic alone, without ormqr
++    Aha, qa, sa = X.encode_sb(A, ident, one, [m * n])
++    check("SB with one bin and an identity map = S bitwise (message, symbols, scale)",
++          torch.equal(Aha, Ah0) and torch.equal(qa, q0) and torch.equal(sa, s0))
++    Ah1, q1, s1 = X.encode_sb(A, eye, one, [m * n])
++    check("SB with one bin and the identity basis = S bitwise (message, symbols, scale)",
++          torch.equal(Ah1, Ah0) and torch.equal(q1, q0) and torch.equal(s1, s0), f"scale {float(s1[0]):.8f} vs {float(s0[0]):.8f}")
++    pS = X._Part(0, (m, n), "t", "S", DEV)
++    p1 = X._Part(0, (m, n), "t", "SB", DEV)
++    p1.basis, p1.rb, p1.nvals = eye, torch.zeros(m, dtype=torch.long, device=DEV), [m * n]
++    hS = pS.encode(A, "S", 1.0, gen())
++    h1 = p1.encode(A, "SB", 1.0, gen())
++    check("SB part with one bin and the identity basis = S part bitwise (message, symbols, bits, |A_hat - A|^2, |A|^2)",
++          torch.equal(hS, h1) and torch.equal(pS.q, p1.q) and pS.bits("S") == p1.bits("SB") and torch.equal(pS.err, p1.err),
++          f"bits {p1.bits('SB'):.1f} vs {pS.bits('S'):.1f}")
++    # (b) a real basis, 8 bins
++    basis = X.Basis.build(spectral_matrix(m, n, 5))
++    p = X._Part(0, (m, n), "t", "SB", DEV)
++    p.basis.copy_(basis)
++    Ah = p.encode(A, "SB", 1.0, gen())
++    C = basis.fwd(A)
++    bm = p.bmap()
++    Cd = C.double().abs()
++    cnt = [int((bm == b).sum()) for b in range(X.NB)]
++    want = torch.tensor([float(Cd[bm == b].mean()) for b in range(X.NB)], dtype=torch.float64, device=DEV)
++    srel = float(((p.steps.double() - want).abs() / want).max())
++    check("SB: bins as B's (counts = nvals, none empty for 256 x 1024)", cnt == list(p.nvals) and min(cnt) > 0, str(cnt))
++    check("SB: scale of each bin = mean |C_b| (float64 by boolean masks)", srel < 1e-6, f"max rel {srel:.1e}, scales "
++          + " ".join(f"{v:.4f}" for v in p.steps.tolist()))
++    check("SB: symbols = sign(C) in the shared basis", torch.equal(p.q, torch.sign(C).to(torch.int32)))
++    msg = p.steps[bm] * torch.sign(C)
++    check("SB: message in the basis = s_b sign(C)", rel(basis.fwd(Ah), msg) < 1e-5, f"rel {rel(basis.fwd(Ah), msg):.1e}")
++    e_coef = float(X.s64(C - msg))
++    check("SB: |A_hat - A|^2 = the coefficient error (orthonormal basis)", abs(float(p.err[0]) - e_coef) < 1e-4 * e_coef,
++          f"{float(p.err[0]):.4f} vs {e_coef:.4f}")
++    msg1 = torch.sign(C) * (Cd.sum() / C.numel()).float()
++    e_one = float(X.s64(C - msg1))
++    check("SB: error not above one-scale sign in the same basis (per-bin least squares)", e_coef <= e_one * (1 + 1e-6),
++          f"|e|^2/|A|^2 {e_coef / float(X.s64(A)):.4f} vs {e_one / float(X.s64(A)):.4f}; S in the standard basis "
++          f"{float(X.s64(Ah0 - A)) / float(X.s64(A)):.4f}")
++    # (c) bits of a synthetic part with exactly 25 % negative coefficients in the basis
++    Cs = torch.rand(m, n, device=DEV, generator=g) + 0.1
++    Cs.view(-1)[: (m * n) // 4] *= -1
++    p2 = X._Part(0, (m, n), "t", "SB", DEV)
++    p2.basis.copy_(basis)
++    p2.encode(basis.inv(Cs), "SB", 1.0, gen())
++    neg = int((p2.q < 0).sum())
++    want_b = m * n * h2(0.25) + 2 * X.TABLE + X.NB * X.SIDE
++    b2 = p2.bits("SB")
++    check("SB: synthetic part's signs survive the basis round trip (25 % negative, none 0)",
++          neg == (m * n) // 4 and int((p2.q == 0).sum()) == 0, f"{neg} negative of {m * n}")
++    check("SB: bits of the synthetic part = N h(0.25) + 2 TABLE + 8 SIDE = independent count + 8 SIDE",
++          abs(b2 - want_b) < 1e-6 * want_b and abs(b2 - (indep_bits(p2.q) + X.NB * X.SIDE)) < 1e-6 * want_b,
++          f"{b2:.1f} vs {want_b:.1f} ({b2 / (m * n):.5f} bits/value)")
++    bg = p.bits("SB") / (m * n)
++    check("SB: Gaussian part about 1 bit per value", 0.99 < bg < 1.01, f"{bg:.5f}")
++    # (d) configure
++    try:
++        X.configure("SB", 1.0, ef=True)
++        check("configure accepts SB with error feedback", X._codec is not None and X._codec.scheme == "SB")
++    except ValueError as ex:
++        check("configure accepts SB with error feedback", False, repr(ex))
++    for kw, what in ((dict(ef=True, clock="2:1:burst"), "SB with a clock"), (dict(ef=True, link="5:acc:per:2"), "SB with a link"),
++                     (dict(bins_every=2), "SB with bins_every"), (dict(group="T"), "SB with a noise group"),
++                     (dict(alpha=0.0), "SB with alpha 0")):
++        try:
++            X.configure(**dict(dict(scheme="SB", alpha=1.0), **kw))
++            check(f"configure refuses {what}", False)
++        except ValueError:
++            check(f"configure refuses {what}", True)
++    X._codec = None
++
++
++def test_sb_glue():
++    res = run_glue("SB", 1.0, 8, "SB1.0ef", ef=True)
++    check("SB + EF: plausible rate and residual", 0.9 < res["bits"] < 2.0 and 0 < res["eps"] < 3 and res["eO"] == res["eO"],
++          str(res))
++    res = run_glue("SB", 1.0, 5, "SB1.0")
++    check("SB without EF: plausible rate, no residual logged", 0.9 < res["bits"] < 2.0 and res["eps"] == 0, str(res))
++
++
+ def main():
+     global INTRA
+     groups = [dist.new_group([r]) for r in range(WORLD)]
+@@ -4153,6 +4268,7 @@ def main():
+                      ("twoclock", test_twoclock_replay), ("bb-off", test_brief_b_off), ("noise-pure", test_noise_pure),
+                      ("noise-glue", test_noise_glue), ("clock-heads", test_clock_heads),
+                      ("baselines-pure", test_baselines_pure), ("baselines-glue", test_baselines_glue),
++                     ("sb-pure", test_sb_pure), ("sb-glue", test_sb_glue),
+                      ("accounting-pure", test_accounting_pure), ("accounting-glue", test_accounting_glue),
+                      ("link-pure", test_link_pure), ("link-glue", test_link_glue),
+                      ("lag-pure", test_lag_pure), ("lag-glue", test_lag_glue), ("hold-glue", test_hold_glue),
+diff --git a/train/pretrain.py b/train/pretrain.py
+index 4d1d1a1..474aa00 100644
+--- a/train/pretrain.py
++++ b/train/pretrain.py
+@@ -85,7 +85,8 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
+                              "if a lag's field is missing on the step it first becomes available.")
+     parser.add_argument("--xdc-codec", default="",
+                         help="SCHEME:ALPHA (B or E, step size alpha), N:GROUP:LAMBDA (band noise, group T, U, M, L "
+-                             "or W), S (scaled sign), K:FRAC (top-k) or R:FRAC (rank r): emulate a compressed exchange "
++                             "or W), S (scaled sign), SB (scaled sign per rank bin in B's basis), K:FRAC (top-k) or R:FRAC "
++                             "(rank r): emulate a compressed exchange "
+                              "of the Muon gradients between the two optimizer instances (patch set xdc-codec).")
+     parser.add_argument("--xdc-codec-dir", default="", help="Per-step codec diagnostics (xdc_r<rank>.csv).")
+     parser.add_argument("--xdc-codec-diag-every", type=int, default=5,
+@@ -947,7 +948,7 @@ class XdcCodecCallback:
+         if scheme == "N":  # band noise N:GROUP:LAMBDA (2026-12-24)
+             group, _, alpha = alpha.partition(":")
+             extra["group"] = group
+-        elif scheme == "S" and alpha == "":  # scaled sign has no parameter
++        elif scheme in ("S", "SB") and alpha == "":  # scaled sign (per rank bin: SB, brief F2) has no parameter
+             alpha = "1"
+         try:
+             alpha_f = float(alpha)

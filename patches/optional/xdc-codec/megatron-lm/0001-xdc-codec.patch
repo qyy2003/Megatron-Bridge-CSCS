@@ -51,7 +51,8 @@
 #            brief C trim: bits and per-bin entropies counted from row chunks (same numbers), symbols freed after encode,
 #            then, previous gradient in pinned host memory, own / exact copies freed after before_step.
 #            Link impairments (2026-12-25, brief L1, analysis/2026-12-25-adaptive-link-codec; configure(...,
-#            link="h:mode:pattern"), --xdc-codec-link; B + EF only, not with clock / lean / rc_every): the two
+#            link="h:mode:pattern"), --xdc-codec-link; B + EF only, not with clock / rc_every; lean only with
+#            h:acc:lag:d, below): the two
 #            clocks' burst path with the bulk (or everything, +h) delivered according to per:k (acc = clock
 #            k:h:burst bitwise), rand:p, out:P:L or pkt:p (packets of LINK_PACKET coefficients lost per
 #            datacenter; message = inv(C_hat S), undelivered = inv(C ~S)); mode acc keeps what was not delivered
@@ -118,6 +119,21 @@
 #            S_(n-1)), S the EMA (Muon's mu) of the raw late pieces, started at the piece of the momentum at the
 #            first coded step; extrap_gap=2 / --xdc-codec-link-extrap-gap 2: the raw difference over two steps.
 #            Without them every number is the L13 module's (unit test).
+#            Head from a snapshot (2026-12-27, brief S5, analysis/2026-12-22-wan-link-model): configure(..., snap="phi:r") /
+#            --xdc-codec-snap, link per:1 or lag:d only: train/pretrain.py wraps forward_step so that on_forward runs
+#            before every training microbatch; before the forward of microbatch k + 1 (k = phi K) of a coded step the
+#            codec reduce-scatters a scaled copy of every bucket's grad_data inside the instance (the buffers and the
+#            step's own reduce-scatter unchanged) and keeps this rank's shard; in the exchange the head piece (rank bins
+#            0..h%) of every coded message is replaced by the snapshot's: K / k x that shard + eps, quantized at r x the
+#            codec's step rule with its own dither; the rest of the message, eps = X - message as sent, basis, caps and
+#            noise estimates as per:1 / lag:d. CSV xdc_s_r<rank>.csv (bits_snap / bits_rest, head error against the
+#            cap); main CSV bits = both. Without it every number is the L14 module's (unit test).
+#            Lean mode with lag (2026-12-27, 9B G1 / D2 on 4 nodes, WORKLOG 62): lean takes the link pattern
+#            h:acc:lag:d (every other link pattern / mode, and lag with gap head, catch-up, an extrapolation or snap,
+#            stays refused): psum (the pure messages' sum) per step, bits counted at the encode (the same number),
+#            no acc / D_send buffers (under lag every coded step is a send step: acc is zeroed by every exchange and
+#            never read, D_send only read on head steps), the late-bulk ring in pinned host memory. Lean + lag:d =
+#            non-lean bitwise; with lean off nothing changes (unit test).
 # Porting:   the hook goes between the intra-instance reduce-scatter and the inter-instance
 #            all-reduce in start_grad_sync (where xdc-gradstat records its copy: the two sets
 #            touch the same lines, use one); the optimizer hooks around super().step_with_ready_grads()
@@ -180,10 +196,10 @@ index 1053ac1..355a59a 100644
          # is deferred to the forward pre-hooks via DDP bucket infrastructure.
 diff --git a/megatron/core/optimizer/xdc_codec.py b/megatron/core/optimizer/xdc_codec.py
 new file mode 100644
-index 0000000..ee6c55e
+index 0000000..30b3826
 --- /dev/null
 +++ b/megatron/core/optimizer/xdc_codec.py
-@@ -0,0 +1,3453 @@
+@@ -0,0 +1,3755 @@
 +# Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
 +
 +"""Emulated compressed exchange of Muon gradients between optimizer instances ("datacenters").
@@ -276,7 +292,7 @@ index 0000000..ee6c55e
 +steps, the head bins (entropy terms + SIDE) on the others. k = 1 with burst is B + EF bitwise.
 +
 +Link impairments (2026-12-25, analysis/2026-12-25-adaptive-link-codec, brief L1; ``configure(..., link="h:mode:pattern")``,
-+scheme B with error feedback only, not with the two clocks, lean or rc_every): the two clocks' burst path with the bulk
++scheme B with error feedback only, not with the two clocks or rc_every; lean only with lag:d, below): the two clocks' burst path with the bulk
 +(or everything) delivered or not according to a pattern of the coded-step index n (1 = first coded step). Head = rank
 +bins 0..CLOCK_HEAD_BINS[h] as for the clock. Mode ``acc``: what was not delivered stays with the sender (acc) and goes out
 +with a later message; ``drop``: it is discarded (neither in acc nor in eps) and its energy logged (``drop2``). Patterns
@@ -538,6 +554,44 @@ index 0000000..ee6c55e
 +while x_(n-d-2) does not exist). mextrap is not combined with extrap, gap head or catch-up. Without the knobs every number
 +is the L13 module's.
 +
++Head from a snapshot of the first k microbatches (2026-12-27, brief S5, analysis/2026-12-22-wan-link-model;
++``configure(..., snap="phi:r")``, ``XDC_CODEC_SNAP=<phi>:<r>``, 0 < phi <= 1, r > 0; link pattern per:1 or lag:d only; not
++with own, own2, ownhead[2], alllag, headlag, +tail, per:k > 1, rand / out / pkt, gap head, catch-up, dark hold, avg or an
++extrapolation). A training step has K microbatches per rank (train/pretrain.py passes the step's get_num_microbatches());
++k = phi K must be an integer on every training step, else on_forward raises and the run stops. train/pretrain.py
++--xdc-codec-snap wraps forward_step so that on_forward(training, K) runs before every microbatch's forward; in validation
++the model chunk is not ``.training`` and nothing happens; set_step starts the count of a step. Before the forward of
++microbatch k + 1 of a coded step (k < K) the backward passes of microbatches 1..k are done, and _take_snapshot forms, for
++every bucket of every bucket group (all ranks, in the order of the groups' first exchange), what on_grad_sync would see if
++the step ended there: a copy of bucket.grad_data, times the bucket's gradient_scaling_factor, reduce-scattered inside the
++instance with param_and_grad_buffer.dist_reduce_scatter_func, the step's reduce_op and the intra-instance group (intra size
++1: no collective); this rank's shard is kept per bucket with coded matrices (rec.snap, buffer dtype). The gradient buffers
++are only read: they go on accumulating and the step's own reduce-scatter is the usual one. With overlap_grad_reduce the
++first K - 1 microbatches run under DDP no_sync, so no reduce-scatter is dispatched before the last microbatch's backward;
++the snapshot stops the run if a bucket group has a reduction under way (grad_reduce_handle / grad_reduce_dispatched), a
++parameter keeps its main_grad outside the buffer, or reduce_scatter_with_fp32_accumulation is on. In the exchange
++E = e.slice(rec.snap) x scale x K / k (units of A; k = K: E = A itself) and X_k = E + eps (eps = the residual before this
++exchange). Per part today's message is coded by lag's split path (per:1 too): msg, its head piece head = inv(C_hat * H) as
++sent and bulk = msg - head (fp32), bitwise today's (symbols, steps, dither, bulk piece). Its head piece is replaced by the
++snapshot's: C_k = fwd(X_k) in the same basis, quantized with subtractive dither at step r x s_b(X_k) (s_b = b_steps with
++rms(X_k), the gains and the encode-time caps sqrt(12) nu_b of the previous exchange), dither key ("xdcsnap", step, matrix,
++part, instance) (phi = 1 and r = 1: the message's own key ("xdc", ...), so that case is per:1 / lag:d bitwise), head_s =
++inv(C_k_hat * H) as sent (H = rank bins <= hb). The message as sent: msg_s = msg + (head_s - head) rounded to the buffer
++dtype (= bulk + head_s up to fp32 rounding; exactly msg when head_s = head).
++per:1: the view is msg_s; lag:d: head_s of step n + bulk of step n - d (head_s takes the place of lag's head piece). eps =
++X - msg_s; with lag the pure message msg_s goes into the noise estimate's all-reduce. So what the last K - k microbatches
++add to the head goes into eps. The head bins' steps (p.steps: the dither variance of the next noise estimate) are the
++snapshot's r x s_b(X_k); eA2 = |pre + head_s - head - A|^2 (pre = today's message before its rounding). Basis, bins,
++gains, caps and noise estimates otherwise as per:1 / lag:d, from the messages as sent. Bits: the main CSV's ``bits`` =
++today's message outside the head (bins > hb: entropy terms + SIDE each) + the snapshot's head symbols (two_clock_bits of
++the head bins); the per-bin CSV describes today's message. Per coded step one row per part kind in
++``<out_dir>/xdc_s_r<rank>.csv`` (S_FIELDS): k, K, bits_snap (crosses early), bits_rest (crosses late), hs2 = |head_s -
++H(X)|^2 (H(X) = inv(fwd(X) * H), the head of today's input), dk2 = |H(X_k) - H(X)|^2 (coefficients, no quantization: the
++partial batch alone), hx2 = |H(X)|^2, cap2 = sum over the head bins of n_b cap_b^2 / 12 (the error today's codec is
++allowed there); hs2 / cap2 should be near 2 (K / k - 1) + r^2. Memory: rec.snap (one shard of every bucket with coded
++matrices, buffer dtype), one int32 matrix of head symbols per part, and during a snapshot one copy of one bucket's
++grad_data at a time. Without the knob every number is the L14 module's (unit test).
++
 +The first step after ``configure`` (no shared history yet) is exchanged exactly ("warm-up"): its
 +own gradients and the exact average initialize the state; the codec runs from the second step on.
 +The state is not checkpointed: a restart begins with a warm-up step again.
@@ -596,6 +650,14 @@ index 0000000..ee6c55e
 +  gradient in pinned host memory as well (copied back per matrix for the state update); frees the own and the exact-sum
 +  shard copies at the end of before_step (only the message copy is needed after it); and skips N_hat on
 +  non-diagnostic steps (only the diagnostics use it).
++- Lean mode with lag (2026-12-27, 9B G1 / D2 on 4 nodes; WORKLOG 62): lean takes the link pattern ``h:acc:lag:d``
++  (plain lag, mode acc; every other link pattern and mode, and lag with gap head, catch-up, extrapolation or snap, stays
++  refused). The pure messages' sum (psum, the noise estimate of lag) is allocated per step like the other shard copies;
++  bits are counted right after the encode (bits_lowmem + mask bits = bits_link's number on a send step, the only kind
++  lag has) and the symbols freed then; no acc and no D_send are allocated (under lag every coded step is a send step:
++  acc is zeroed by every exchange and never read, D_send is written and read only on head steps; acc2 is logged as 0,
++  as before); the ring of late bulk pieces (fp32, d slots) lives in pinned host memory and is copied to the GPU per
++  matrix for its exchange. None of this changes a number (unit test: lean + lag:d = non-lean bitwise).
 +
 +Memory per rank (persistent, values = Muon values this rank owns): three bf16 copies of the
 +gradient shard (own exact, own message, exact sum) 6 B, symbols int32 4 B, previous gradient,
@@ -603,7 +665,8 @@ index 0000000..ee6c55e
 +~30 B per value (~3.9 GB per GPU for 0.8B on 4 GPUs per instance); error feedback adds the fp32
 +residual, 4 B per value. The two clocks add acc and the last send's D (fp32, 8 B per value); hold
 +also the held bulk (fp32, 4 B) and one more copy of the gradient shard (the pure messages' sum, 2 B). The link
-+impairments add acc and D_send as the clock (8 B); pkt builds a bool mask per part only within a step.
++impairments add acc and D_send as the clock (8 B; not in lean mode with lag:d); pkt builds a bool mask per part only
++within a step.
 +"""
 +
 +import csv
@@ -646,6 +709,8 @@ index 0000000..ee6c55e
 +RC_FIELDS = ("step", "instance", "kind", "values", "rc_bits", "ent_bits", "table_bits", "side_bits", "sec")
 +W_FIELDS = ("step", "instance", "kind", "parts", "values", "w2", "wd2", "wm2", "wdist", "wmove", "avg")  # brief L8: own2
 +H_FIELDS = ("step", "instance", "kind", "parts", "values", "head_values", "x2", "hx2", "hd2", "hg2", "hdiff")  # brief L9
++S_FIELDS = ("step", "instance", "kind", "parts", "values", "head_values", "k", "K", "bits_snap", "bits_rest", "hs2", "dk2",
++            "hx2", "cap2")  # brief S5: head snapshot
 +
 +LOG_FIELDS = (
 +    "step", "instance", "kind", "parts", "values", "bits", "eA2", "A2", "eG2", "G2",
@@ -1388,6 +1453,12 @@ index 0000000..ee6c55e
 +    return f"{lk['h']}{lk['mode'][0]}{k}{par}{'h' if lk['head'] else ''}"
 +
 +
++def lean_link_ok(lk: Optional[dict]) -> bool:
++    """Lean mode takes only the plain lag pattern h:acc:lag:d (2026-12-27; unit-tested against non-lean)."""
++    return (lk is not None and lk["kind"] == "lag" and lk.get("late") is None and lk["mode"] == "acc" and not lk["head"]
++            and lk["lag"] >= 1)
++
++
 +def link_jbar(lk: dict) -> float:
 +    """Mean number of coded steps whose bulk a delivered bulk message holds (acc: per k, rand / pkt 1 / (1 - p), out
 +    P / (P - L); drop: 1)."""
@@ -1577,6 +1648,8 @@ index 0000000..ee6c55e
 +        self.lk_kind, self.lk_share, self.lk_maskbits, self.lk_ok = None, None, 0.0, None
 +        self.lk_npk, self.lk_counts, self.lk_drop2, self.lk_dlv, self.lk_nbulk = 0, None, 0.0, 0.0, 0.0
 +        self.lk_cap = self.lk_nu2 = None
++        self.sq = None  # brief S5: the snapshot's head symbols (int32, m x n, 0 outside the head)
++        self.sn = None  # brief S5: (hs2, dk2, hx2, cap2) of this step (float64 GPU tensor)
 +        if scheme == "N":  # band noise: group of rank bins and its number of coefficients
 +            self.g_lo, self.g_hi = NOISE_GROUPS[group]
 +            self.n_g = sum(self.nvals[self.g_lo : self.g_hi + 1])
@@ -1692,6 +1765,13 @@ index 0000000..ee6c55e
 +            b = sum([s * (ent[i] + SIDE) for i, s in enumerate(self.lk_share)])
 +        return b + self.lk_maskbits
 +
++    def bits_snap(self, hb: int):
++        """Brief S5: (bits of the snapshot's head symbols sq, bits of today's message q outside the head): entropy terms of
++        the head bins of sq + SIDE each (two_clock_bits), of the other bins of q + SIDE each."""
++        bm = self.bmap()
++        ent = entropy_per_bin(self.q, bm)
++        return two_clock_bits(self.sq, bm, hb, False), sum([ent[b] + SIDE for b in range(hb + 1, NB)])
++
 +    def bits_lowmem(self, scheme: str) -> float:
 +        """bits(scheme) with entropy_bits_lowmem (lean): the same number, small temporaries."""
 +        if scheme == "N":
@@ -1798,6 +1878,7 @@ index 0000000..ee6c55e
 +        self.msg = None  # own message (decoded), as sent
 +        self.exact = None  # exact sum across instances (diagnostic all-reduce)
 +        self.psum = None  # two clocks, hold: sum of the instances' pure messages (noise estimate)
++        self.snap = None  # brief S5: this rank's shard of the snapshot's reduce-scatter (buffer dtype)
 +        self.entries: List["_Entry"] = []
 +
 +
@@ -1878,6 +1959,9 @@ index 0000000..ee6c55e
 +        self.prev_st2 = None  # error feedback, B: both instances' steps^2 of the previous exchange
 +        self.clock = cfg.get("clock")  # two clocks: (k, h, mode) or None
 +        self.link = cfg.get("link")  # link impairments: parse_link dict or None
++        # 2026-12-27: lean mode with lag:d (configure allows lean with a link only then): no acc / D_send, the late
++        # bulk ring in pinned host memory, psum per step
++        self.lk_lean = self.lean and self.link is not None
 +        if self.clock is not None:
 +            self.ck, self.hb, self.cmode = self.clock[0], CLOCK_HEAD_BINS[self.clock[1]], self.clock[2]
 +        elif self.link is not None:
@@ -1931,6 +2015,14 @@ index 0000000..ee6c55e
 +                self.split = True
 +        elif late == "head" and self.hextrap > 0:
 +            self.split, self.dh, self.db = True, self.link["lag"], 0
++        # brief S5: head from a snapshot of the first k microbatches, (phi, r) or None; the training step's counted
++        # microbatches, K, k, snapshot taken, (k, K) last announced; every bucket group in the order of its first exchange
++        # (the same on every rank); the rows of xdc_s_r<rank>.csv; the exchange's reduce op
++        self.snap = cfg.get("snap")
++        self.sn_mb, self.sn_K, self.sn_k, self.sn_taken, self.sn_said = 0, None, None, False, None
++        self.sn_groups: Dict[int, object] = {}
++        self.s_rows: List[list] = []
++        self.reduce_op = None
 +        self.dark = cfg.get("dark") or "step"
 +        self.hold_key, self.hold_flag, self.n_held = None, False, 0
 +        # brief L3: gap mode ("full" or "head"), its per-step decision, the coded matrices by main param (head), this
@@ -1977,6 +2069,11 @@ index 0000000..ee6c55e
 +            self.inter_group = group.inter_distributed_optimizer_instance_group
 +            self.intra_group = group.intra_distributed_optimizer_instance_group
 +            self.reduce_sum = reduce_op == torch.distributed.ReduceOp.SUM
++            self.reduce_op = reduce_op
++        if self.snap is not None:  # brief S5: every bucket group (the snapshot's reduce-scatters), this step's snapshot
++            self.sn_groups.setdefault(id(group), group)
++            if self.entries is not None and self.ready:
++                self._snap_check()
 +        ev0 = torch.cuda.Event(enable_timing=True)
 +        ev1 = torch.cuda.Event(enable_timing=True)
 +        ev0.record()
@@ -2000,7 +2097,7 @@ index 0000000..ee6c55e
 +                continue
 +            if rec.own is None:  # lean: this step's shard buffers (freed after the step)
 +                rec.own, rec.msg, rec.exact = (torch.empty_like(rec.view) for _ in range(3))
-+                if self.clock is not None and self.cmode == "hold":
++                if (self.clock is not None and self.cmode == "hold") or self.lag or self.own:  # as at registration
 +                    rec.psum = torch.empty_like(rec.view)
 +            rec.own.copy_(rec.view)
 +            if self.ready:
@@ -2090,10 +2187,25 @@ index 0000000..ee6c55e
 +            e.resid.copy_(r)
 +            self.t_host += time.perf_counter() - t0
 +
++    def _host_in(self, e: _Entry, t: torch.Tensor) -> torch.Tensor:
++        """Lean (2026-12-27): a pinned host buffer on the GPU (the late bulk of lag:d), timed as the residual's."""
++        t0 = time.perf_counter()
++        g = t.to(e.rec.view.device)
++        self.t_host += time.perf_counter() - t0
++        return g
++
++    def _host_out(self, dst: torch.Tensor, src: torch.Tensor) -> None:
++        """Lean (2026-12-27): back into a pinned host buffer (synchronous)."""
++        t0 = time.perf_counter()
++        dst.copy_(src)
++        self.t_host += time.perf_counter() - t0
++
 +    def _lean_bits(self, p: _Part, send_all: bool) -> None:
 +        """Lean: this message's bits right after its encode (the number before_step would count), then the symbols are
 +        freed unless the arithmetic coder needs them."""
-+        if self.clock is not None and not send_all:
++        if self.link is not None:  # lean + lag:d (2026-12-27): bits_link's number (send: all bins as B, + mask bits)
++            p.bits_now = (p.bits_lowmem("B") + p.lk_maskbits) if p.lk_kind == "send" else p.bits_link(self.hb)
++        elif self.clock is not None and not send_all:
 +            p.bits_now = p.bits_clock(self.hb, False)
 +        else:
 +            p.bits_now = p.bits_lowmem(self.scheme)
@@ -2166,7 +2278,13 @@ index 0000000..ee6c55e
 +        hbm = torch.arange(NB, device=dev) <= self.hb
 +        bins = self._bins_now()
 +        outs = []
-+        for p, Xp, Ap, Cp in zip(e.parts, split_parts(X_full, e.qkv), split_parts(A_full, e.qkv), split_parts(e.acc, e.qkv)):
++        E_full = Xk_full = None
++        if self.snap is not None:  # brief S5: E = K / k x the instance's reduced sum of the first k microbatches (k = K: A)
++            E_full = A_full if self.sn_k == self.sn_K else e.slice(e.rec.snap).float() * (scale * self.sn_K / self.sn_k)
++            Xk_full = E_full + resid
++        Ks = split_parts(Xk_full, e.qkv) if Xk_full is not None else [None] * len(e.parts)
++        Cs = split_parts(e.acc, e.qkv) if e.acc is not None else [None] * len(e.parts)  # lean + lag: no acc
++        for p, Xp, Ap, Cp, Kp in zip(e.parts, split_parts(X_full, e.qkv), split_parts(A_full, e.qkv), Cs, Ks):
 +            T = p.transpose
 +            Xw = wide(Xp, T).contiguous()
 +            gen = make_gen(Xw.device, "xdc", self.step, e.name, p.idx, self.instance)
@@ -2177,7 +2295,7 @@ index 0000000..ee6c55e
 +                cap = torch.where(hbm, p.cap, p.cap * math.sqrt(self.lk_scale))
 +                p.lk_cap, p.lk_nu2 = cap, torch.where(hbm, p.nu2, p.nu2 * self.lk_scale)
 +            o = p.encode_link(Xw, wide(Ap, T), self.alpha, gen, self.hb, kind, accw, mask, dtype, cap,
-+                              self.lag > 0 and not (self.own or self.ownhead))
++                              (self.lag > 0 and not (self.own or self.ownhead)) or self.snap is not None)
 +            if bins:
 +                if kind == "send":
 +                    self._bin_stats(e, p, o["src"], NB - 1)
@@ -2185,6 +2303,10 @@ index 0000000..ee6c55e
 +                    self._bin_stats(e, p, o["src"], self.hb)
 +                else:
 +                    self._bin_stats(e, p, o["src"], NB - 1, p.lk_share or ([0.0] * NB if kind == "lost" else [1.0] * NB))
++            if Kp is not None:  # brief S5: the head piece from the snapshot (after the per-bin statistics of today's message)
++                self._snap_head(e, p, o, Xw, wide(Kp, T).contiguous(), wide(Ap, T), cap, dtype)
++            if self.lean:  # 2026-12-27, lean + lag:d: the bits now, then the symbols go
++                self._lean_bits(p, True)
 +            if kind == "lost":  # nothing was sent: no dither in the next step's D (eps = 0)
 +                p.steps.zero_()
 +            outs.append(o)
@@ -2195,6 +2317,7 @@ index 0000000..ee6c55e
 +        msg = full("msg")  # message as sent, units of A
 +        sent = e.slice(e.rec.view)
 +        head = bulk = late = None
++        msg0 = head0 = None  # brief S5: today's message and its head piece (the snapshot replaces the head piece)
 +        if self.own or self.ownhead:  # brief L7: A puts a_n - a_(n-d) / 2, B puts b_hat_(n-d) / 2; the all-reduce forms G_n
 +            dl = self.lag  # 0 for own:inf (never corrected)
 +            slot = (self.lk_n - 1) % dl if dl else 0
@@ -2252,6 +2375,8 @@ index 0000000..ee6c55e
 +            else:
 +                head = full("head")
 +                bulk = msg - head
++            if E_full is not None:  # brief S5: the snapshot's head piece on time, today's bulk d late; msg = msg_s as sent
++                msg0, head0, head, msg = msg, head, full("shead"), full("msent")
 +            late_mode = self.late_mode  # brief L6: which piece waits d steps (L13: headlag:d+lag:d -> "all")
 +            if self.split:  # brief L13: own head piece dh late, own bulk piece db late (db 0: on time), each extrapolated
 +                view = self._split_view(e, head, bulk, msg)
@@ -2260,6 +2385,8 @@ index 0000000..ee6c55e
 +                queued = {"bulk": bulk, "all": msg, "head": head}[late_mode]
 +                slot = (self.lk_n - 1) % self.lag
 +                late = e.lag_bulk[slot]  # the queued piece of coded step n - d (None for n <= d)
++                if late is not None and not late.is_cuda:  # lean: the pinned host slot, on the GPU for this exchange
++                    late = self._host_in(e, late)
 +            if self.split:
 +                pass
 +            elif self.ex_lag:  # brief L12: d + 1 slots; this step's slot holds B_(n-d-1) (read before it is overwritten)
@@ -2287,11 +2414,19 @@ index 0000000..ee6c55e
 +                pass
 +            elif queued is None:
 +                e.lag_bulk[slot] = None
++            elif e.lag_bulk[slot] is None and self.lk_lean:  # lean: the ring in pinned host memory (synchronous copy)
++                e.lag_bulk[slot] = torch.empty(queued.shape, dtype=queued.dtype, pin_memory=True)
++                self._host_out(e.lag_bulk[slot], queued)
 +            elif e.lag_bulk[slot] is None:
 +                e.lag_bulk[slot] = queued.clone()
++            elif not e.lag_bulk[slot].is_cuda:
++                self._host_out(e.lag_bulk[slot], queued)
 +            else:
 +                e.lag_bulk[slot].copy_(queued)
 +        else:
++            if E_full is not None:  # brief S5 (per:1): today's message with the snapshot's head piece, msg_s as sent
++                head0 = full("head")
++                msg0, bulk, head, msg = msg, msg - head0, full("shead"), full("msent")
 +            view = msg
 +            sent.copy_(msg / scale)
 +            resid.copy_(full("inp") - sent.float() * scale)
@@ -2303,8 +2438,11 @@ index 0000000..ee6c55e
 +            for p, Up in zip(e.parts, split_parts(und, e.qkv) if und is not None else [None] * len(e.parts)):
 +                p.lk_drop2 = s64(Up) if Up is not None else 0.0
 +        elif kind == "send" or (kind == "pkt" and und is None):
-+            e.acc.zero_()
++            if e.acc is not None:  # lean + lag: no acc (every step a send step)
++                e.acc.zero_()
 +            e.lk_acc = False
++        elif e.acc is None:
++            raise RuntimeError(f"xdc_codec: link step kind {kind!r} needs acc, which lean mode does not keep")
 +        elif kind == "pkt":
 +            e.acc.copy_(und)
 +            e.lk_acc = True
@@ -2313,15 +2451,18 @@ index 0000000..ee6c55e
 +        else:
 +            e.acc.copy_(und)
 +            e.lk_acc = True
-+        for p, Rp, Cp in zip(e.parts, split_parts(resid, e.qkv), split_parts(e.acc, e.qkv)):
++        Cs = split_parts(e.acc, e.qkv) if e.acc is not None else [None] * len(e.parts)
++        for p, Rp, Cp in zip(e.parts, split_parts(resid, e.qkv), Cs):
 +            p.err[2] = s64(Rp)
-+            p.err[3] = s64(Cp)
++            p.err[3] = s64(Cp) if Cp is not None else torch.zeros((), dtype=torch.float64, device=Rp.device)  # acc = 0
 +        self._resid_out(e, resid)
 +        if self.debug is not None:
 +            self.debug[e.name] = dict(msg=msg, view=view, A=A_full, send=kind == "send", kind=kind,
 +                                      drop=und.clone() if (drop and und is not None) else None,
 +                                      und=und.clone() if und is not None else None, head=head, bulk=bulk, late=late,
-+                                      ms=e.ms_dbg)
++                                      ms=e.ms_dbg,
++                                      snap=(dict(msg0=msg0, head0=head0, E=E_full, Xk=Xk_full) if E_full is not None
++                                            else None))
 +
 +    def _encode_clock(self, e: _Entry) -> None:
 +        """Two clocks (encode_two_clock per part): the view gets the message (burst) or head + held bulk / k
@@ -2424,7 +2565,8 @@ index 0000000..ee6c55e
 +                    e = _Entry(
 +                        names.get(model_param, f"param{len(entries)}"), model_param, main_param,
 +                        torch_opt, rec, off, _qkv_shapes(torch_opt, main_param), self.scheme, grad.device,
-+                        self.ef, self.clock if self.link is None else (self.ck, self.link["h"], "burst"), self.group,
++                        self.ef, self.clock if self.link is None else (None if self.lk_lean else (self.ck, self.link["h"], "burst")),
++                        self.group,
 +                        self.lean,
 +                    )
 +                    if self.link is not None:  # bulk coefficients; pkt: packets and coefficients per (packet, bin)
@@ -2471,7 +2613,7 @@ index 0000000..ee6c55e
 +                      for e in entries)
 +        if self.rc_every > 0 and self.scheme == "B" and entries:
 +            self.rc_part = min(((e, p) for e in entries for p in e.parts), key=lambda ep: ep[1].m * ep[1].n)
-+        if self.clock is not None or self.link is not None:  # acc, dsend (fp32); hold: held bulk (fp32) and the pure messages' sum (shard)
++        if (self.clock is not None or self.link is not None) and not self.lk_lean:  # acc, dsend (fp32); hold: held bulk (fp32) and the pure messages' sum (shard)
 +            hold = self.cmode == "hold"
 +            nbytes += sum((12 if hold else 8) * e.numel for e in entries)
 +            if hold:
@@ -2487,6 +2629,10 @@ index 0000000..ee6c55e
 +        if self.ex_lag or self.ex_tail:  # brief L12: the extra slot (fp32)
 +            nbytes += sum(4 * e.numel for e in entries)
 +        if self.mextrap > 0:  # brief L14: the EMA of the late pieces (fp32)
++            nbytes += sum(4 * e.numel for e in entries)
++        if self.snap is not None:  # brief S5: the snapshot's shards (buffer dtype; phi < 1) and the head symbols (int32)
++            if self.snap[0] < 1:
++                nbytes += sum(r.view.numel() * r.view.element_size() for r in self.recs.values())
 +            nbytes += sum(4 * e.numel for e in entries)
 +        if self.split and entries:  # brief L13: the head and bulk rings instead of the lag ring counted above
 +            nbytes += sum(4 * (len(e.hring) + len(e.bring) - self.lag) * e.numel for e in entries)
@@ -2539,6 +2685,9 @@ index 0000000..ee6c55e
 +                       f"{f'head (rank bins 0-{self.hb}) now, the decoded mean late for the rest,' if self.oh2 else 'gradient now'} "
 +                       f"and swaps it for the decoded mean {self.own2} coded step(s) later; weights averaged "
 +                       + (f"every {self.avg} coded steps" if self.avg else "never") + " (momenta not)" if self.own2 else "")
++                    + (f", head piece from a snapshot after phi = {self.snap[0]:g} of the step's microbatches (k = phi K), "
++                       f"step {self.snap[1]:g} x the codec's step rule on the snapshot, "
++                       f"{'the message' if self.snap == (1.0, 1.0) else 'its own'} dither stream" if self.snap is not None else "")
 +                    + (", dark steps held (no optimizer step)" if self.dark == "hold" else "")
 +                    + (", Muon update restricted to the head directions in steps without bulk" if self.gap == "head" else "")
 +                    + (f", catch-up {self.catchup[0]} {self.catchup[1]:g} on the non-head part of bulk steps"
@@ -2575,6 +2724,7 @@ index 0000000..ee6c55e
 +        mu = self.mu
 +        acc: Dict[str, List[float]] = {}
 +        bins: Dict[tuple, List[float]] = {}  # B3: (kind, bin) -> sums of BIN_FIELDS[4:]
++        sacc: Dict[str, List[float]] = {}  # brief S5: kind -> sums of S_FIELDS (parts, values, head values, bits, errors)
 +        dev = torch.device("cuda", torch.cuda.current_device())
 +        for e in self.entries:
 +            S = e.model_param.main_grad  # decoded sum (exact on the warm-up step)
@@ -2653,7 +2803,18 @@ index 0000000..ee6c55e
 +                        p.bias_1.add_(Oh - O1)
 +                        r[12] = p.s2 * s64(p.bias_1)
 +                if self.link is not None:  # link: what was delivered (+ mask bits); a[18] drop2, a[19] / a[20] delivered / all bulk
-+                    bits = p.bits_link(self.hb)
++                    bits = p.bits_now if self.lean else p.bits_link(self.hb)  # lean (lag:d only): counted at the encode
++                    if self.snap is not None:  # brief S5: today's message outside the head + the snapshot's head symbols
++                        b_snap, b_rest = p.bits_snap(self.hb)
++                        bits = b_snap + b_rest
++                        sa = sacc.setdefault(p.kind, [0.0] * 9)
++                        sa[0] += 1
++                        sa[1] += p.m * p.n
++                        sa[2] += sum(p.nvals[: self.hb + 1])
++                        sa[3] += b_snap
++                        sa[4] += b_rest
++                        for i, v in enumerate(p.sn.tolist()):
++                            sa[5 + i] += v
 +                else:
 +                    bits = p.bits_now if self.lean else (p.bits(self.scheme) if send_all else p.bits_clock(self.hb, False))
 +                a = acc.setdefault(p.kind, [0.0] * (18 if self.link is None else 21))
@@ -2687,6 +2848,8 @@ index 0000000..ee6c55e
 +                r.own = r.exact = None
 +        for (kind, b), s in sorted(bins.items()):
 +            self.bin_rows.append([self.step, self.instance, kind, b] + s)
++        for kind, s in sorted(sacc.items()):  # brief S5: one row per part kind of xdc_s_r<rank>.csv
++            self.s_rows.append([self.step, self.instance, kind, int(s[0]), s[1], s[2], self.sn_k, self.sn_K] + s[3:])
 +        if self.coded and self.rc_part is not None and self.n_coded % self.rc_every == 0:
 +            self._range_code(send_all)
 +        if self.coded:
@@ -2840,6 +3003,116 @@ index 0000000..ee6c55e
 +            C = p.basis.fwd(wide(Xp, T).contiguous())
 +            out.append(wide(p.basis.inv(C * (p.bmap() <= self.hb).to(C.dtype)), T))
 +        return merge_parts(out, e.qkv, e.shape)
++
++    # ---------------- brief S5: head from a snapshot of the first k microbatches ----------------------
++
++    def on_forward(self, training: bool, num_microbatches: int) -> None:
++        """Brief S5: called before every microbatch's forward (train/pretrain.py's forward_step wrapper). Counts the training
++        step's microbatches (set_step resets the count), checks that k = phi K is an integer (K = this step's microbatches
++        per rank) and, before the forward of microbatch k + 1 of a coded step (k < K), takes the snapshot. training False
++        (validation) is ignored."""
++        if self.snap is None or not training:
++            return
++        K = int(num_microbatches)
++        if self.sn_mb == 0:
++            k = self.snap[0] * K
++            kr = int(round(k))
++            if K < 1 or kr < 1 or abs(k - kr) > 1e-9 * k:
++                raise RuntimeError(f"xdc_codec: snap phi {self.snap[0]:g} needs k = phi x K microbatches to be an integer, but "
++                                   f"step {self.step} has K = {K} microbatches per rank (phi x K = {k:g}): stopping the run")
++            self.sn_K, self.sn_k = K, kr
++            if self.rank == 0 and self.sn_said != (kr, K):
++                print(f"xdc_codec step {self.step}: head snapshot after k = {kr} of K = {K} microbatches per rank (phi "
++                      f"{self.snap[0]:g}, step ratio r {self.snap[1]:g})", flush=True)
++            self.sn_said = (kr, K)
++        elif K != self.sn_K:
++            raise RuntimeError(f"xdc_codec: snap: the number of microbatches changed within step {self.step} ({self.sn_K} -> "
++                               f"{K})")
++        if self.sn_mb == self.sn_k and self.sn_k < self.sn_K and self.ready and self.entries is not None:
++            self._take_snapshot()
++        self.sn_mb += 1
++
++    def _snap_check(self) -> None:
++        """Brief S5, at the exchange of a coded step: all K microbatches were counted and (k < K) the snapshot was taken."""
++        if self.sn_K is None or self.sn_mb != self.sn_K or (self.sn_k < self.sn_K and not self.sn_taken):
++            raise RuntimeError(
++                f"xdc_codec: snap: step {self.step} reaches the exchange after {self.sn_mb} counted microbatches (K = "
++                f"{self.sn_K}, k = {self.sn_k}, snapshot taken: {self.sn_taken}); train/pretrain.py --xdc-codec-snap must wrap "
++                "forward_step (on_forward before every training microbatch) and set_step must start every step")
++
++    @torch.no_grad()
++    def _take_snapshot(self) -> None:
++        """Brief S5: for every bucket of every bucket group (all ranks, the order of the groups' first exchange) the
++        instance's reduce-scatter of a scaled copy of its grad_data (_snap_bucket); this rank's shard is kept in rec.snap
++        for the buckets with coded matrices. The gradient buffers are only read."""
++        for group in self.sn_groups.values():
++            if getattr(group, "grad_reduce_handle", None) is not None or getattr(group, "grad_reduce_dispatched", False):
++                raise RuntimeError(f"xdc_codec: snap: a gradient reduction of step {self.step} is already under way before "
++                                   f"microbatch {self.sn_k + 1} of {self.sn_K}: the buffers cannot be read")
++            for idx, bucket in enumerate(group.buckets):
++                shard = self._snap_bucket(group, bucket)
++                rec = self.recs.get((id(group), idx))
++                if rec is not None:
++                    if rec.snap is None:
++                        rec.snap = torch.empty_like(rec.view)
++                    rec.snap.copy_(shard)
++                del shard
++        self.sn_taken = True
++
++    def _snap_bucket(self, group, bucket) -> torch.Tensor:
++        """Brief S5: this rank's shard of the instance's reduce-scatter of bucket.grad_data as it stands (on a copy, first
++        times the bucket's gradient_scaling_factor, with the step's reduce_op): start_grad_sync's arithmetic."""
++        from megatron.core.distributed import param_and_grad_buffer as pgb
++
++        for prm in getattr(bucket, "params_with_extra_main_grads", None) or ():
++            if getattr(prm, "main_grad_copy_in_grad_buffer", None) is not None:
++                raise RuntimeError("xdc_codec: snap: a parameter keeps its main_grad outside the gradient buffer "
++                                   "(main_grad_copy_in_grad_buffer): the buffer cannot be read before start_grad_sync")
++        ddp = getattr(group, "ddp_config", None)
++        if ddp is not None and getattr(ddp, "reduce_scatter_with_fp32_accumulation", False):
++            raise RuntimeError("xdc_codec: snap does not support ddp.reduce_scatter_with_fp32_accumulation")
++        tmp = bucket.grad_data.clone()
++        f = getattr(bucket, "gradient_scaling_factor", 1.0)
++        if f != 1.0:
++            tmp *= f
++        size = group.intra_distributed_optimizer_instance_size
++        shard = pgb.shard_buffer(tmp, size)[group.intra_distributed_optimizer_instance_rank]
++        if size > 1:
++            pgb.dist_reduce_scatter_func(shard, tmp, op=self.reduce_op, group=group.intra_distributed_optimizer_instance_group,
++                                         async_op=False)
++        return shard
++
++    def _snap_head(self, e: _Entry, p: _Part, o: dict, Xw: torch.Tensor, Kw: torch.Tensor, Aw: torch.Tensor, cap,
++                   dtype) -> None:
++        """Brief S5, one part (wide): the head piece from the snapshot input Kw = X_k = E + eps, quantized at r x the codec's
++        step rule on X_k (encode-time caps) with its own dither stream; o gains shead (as sent) and msent = msg + (shead -
++        head) as sent (today's message with its head piece replaced; exactly msg when shead = head). Keeps the head
++        symbols (p.sq), the head bins' steps (p.steps), eA2 of the message as sent (p.err[0]) and the
++        diagnostics p.sn = (hs2, dk2, hx2, cap2)."""
++        phi, r = self.snap
++        bm = p.bmap()
++        Hf = (bm <= self.hb).to(Xw.dtype)
++        hbm = torch.arange(NB, device=Xw.device) <= self.hb
++        stk = b_steps(self.alpha, s64(Kw).div(Kw.numel()).sqrt().float(), p.gains, p.gbar, cap) * r
++        gen = make_gen(Xw.device, "xdc" if (phi == 1.0 and r == 1.0) else "xdcsnap", self.step, e.name, p.idx, self.instance)
++        Ck = p.basis.fwd(Kw)
++        Chk, qk = quantize(Ck, stk[bm], gen)
++        rh = p.basis.inv(Chk * Hf)
++        hs = _as_sent(torch.where(torch.isfinite(rh), rh, torch.zeros_like(rh)), dtype)
++        o["shead"] = hs
++        o["msent"] = _as_sent(o["msg"] + (hs - o["head"]), dtype)
++        sq = (torch.nan_to_num(qk, nan=0.0, posinf=0.0, neginf=0.0) * Hf).to(torch.int32)
++        if p.sq is None:
++            p.sq = sq
++        else:
++            p.sq.copy_(sq)
++        p.steps.copy_(torch.where(hbm, stk, p.steps))
++        p.err[0] = s64(o["pre"] + (hs - o["head"]) - Aw)
++        C = p.basis.fwd(Xw)
++        Hx = p.basis.inv(C * Hf)
++        nv = torch.tensor(p.nvals, dtype=torch.float64, device=Xw.device)
++        cap2 = (nv * cap.double().pow(2) / 12.0 * hbm.double()).sum()
++        p.sn = torch.stack([s64(hs - Hx), s64((Ck - C) * Hf), s64(Hx), cap2])
 +
 +    def _mx(self, e: _Entry, P: Optional[torch.Tensor], init) -> Optional[torch.Tensor]:
 +        """Brief L14: the raw late piece P extrapolated with the slope of its own EMA, P + kappa_m (S_n - S_(n-1)),
@@ -3169,8 +3442,11 @@ index 0000000..ee6c55e
 +            else:
 +                mean = e.model_param.main_grad.float()
 +            D_full = e.slice(e.rec.msg).float() * scale - mean
++            if e.dsend is None and not send:
++                raise RuntimeError("xdc_codec: a head step needs D_send, which lean mode does not keep")
++            Ss = split_parts(e.dsend, e.qkv) if e.dsend is not None else [None] * len(e.parts)  # lean + lag: no D_send
 +            for p, Mp, gp, Dp, Sp in zip(e.parts, split_parts(Mn, e.qkv), split_parts(self._ghat_gpu(e), e.qkv),
-+                                         split_parts(D_full, e.qkv), split_parts(e.dsend, e.qkv)):
++                                         split_parts(D_full, e.qkv), Ss):
 +                T = p.transpose
 +                gen = make_gen(dev, "gain", self.step, e.name, p.idx)
 +                Dw, share = wide(Dp, T), None
@@ -3191,7 +3467,7 @@ index 0000000..ee6c55e
 +                    fac, hbm, (1 - mu * mu) * e.c, mu, self.nesterov, gen, measure, share,
 +                )
 +                pi += 1
-+            if send:
++            if send and e.dsend is not None:
 +                e.dsend.copy_(D_full)
 +
 +    def gap_now(self) -> bool:
@@ -3427,7 +3703,8 @@ index 0000000..ee6c55e
 +        """B3: the per-bin and the arithmetic-coder rows; brief L8: the two weight sets' rows (own2, ownhead2); brief L9: the
 +        own heads' rows (ownhead, ownhead2)."""
 +        for rows, name, fields in ((self.bin_rows, "xdc_bins", BIN_FIELDS), (self.rc_rows, "xdc_rc", RC_FIELDS),
-+                                   (self.w_rows, "xdc_w", W_FIELDS), (self.h_rows, "xdc_h", H_FIELDS)):
++                                   (self.w_rows, "xdc_w", W_FIELDS), (self.h_rows, "xdc_h", H_FIELDS),
++                                   (self.s_rows, "xdc_s", S_FIELDS)):
 +            if rows and self.out_dir:
 +                os.makedirs(self.out_dir, exist_ok=True)
 +                path = os.path.join(self.out_dir, f"{name}_r{self.rank:03d}.csv")
@@ -3466,21 +3743,23 @@ index 0000000..ee6c55e
 +def configure(scheme: str, alpha: float, out_dir: Optional[str] = None, diag_every: int = 5, gain_every: int = 10,
 +              ef: bool = False, clock=None, group=None, bins_every: int = 0, rc_every: int = 0, lean: bool = False,
 +              link=None, dark=None, gap=None, catchup=None, avg: int = 0, extrap: float = 0.0, hextrap: float = 0.0,
-+              extrap_gap: int = 1, mextrap: float = 0.0) -> None:
++              extrap_gap: int = 1, mextrap: float = 0.0, snap=None) -> None:
 +    """Switch the emulated codec on for this process (before training starts). clock: two clocks 'k:h:mode'
 +    (k >= 1, h 1, 2, 5, 10, 25 or 50, mode burst or hold; scheme B with error feedback only); None or '' = off.
 +    Scheme N (band noise): alpha = lambda >= 0 (noise energy / |A|^2 per part), group one of NOISE_GROUPS,
 +    no error feedback, no clock. Baselines: S (alpha unused, > 0), K and R (alpha = fraction in (0, 1]).
 +    Accounting (B3, off by default): bins_every / rc_every = K > 0 (scheme B): per-bin CSV / arithmetic coder every
 +    K-th coded step; lean: no shadow momentum and bias sums. link: link impairments 'h:mode:pattern' (parse_link; scheme
-+    B with error feedback, not with clock, lean or rc_every); None or '' = off. avg (brief L8, link own2:d only): average
++    B with error feedback, not with clock or rc_every; lean only with h:acc:lag:d); None or '' = off. avg (brief L8, link own2:d only): average
 +    the two instances' coded weights every avg-th coded step (0 = never); brief L9: also with ownhead2:d. extrap (brief L12,
 +    kappa >= 0; 0 = off): the late bulk of lag:d / the late tail of ownhead[2]:d1+tail:t:d2 applied as x_(n-d) + kappa
 +    (x_(n-d) - x_(n-d-1)); not with gap head or catch-up. Brief L13: extrap also on the bulk of headlag:dh+lag:db; hextrap
 +    (kappa_h >= 0, 0 = off; headlag:d or headlag:dh+lag:db): the late head applied as H_(n-dh) + kappa_h (H_(n-dh) -
 +    H_(n-dh-2)); not with gap head or catch-up. Brief L14: extrap_gap 2 = extrap over two steps, x_(n-d) + kappa (x_(n-d) -
 +    x_(n-d-2)); mextrap (kappa_m >= 0, 0 = off; the same late pieces as extrap, not together with extrap): x_(n-d) + kappa_m
-+    (S_n - S_(n-1)), S the EMA with Muon's mu of the raw late pieces."""
++    (S_n - S_(n-1)), S the EMA with Muon's mu of the raw late pieces. Brief S5: snap 'phi:r' (parse_snap; link per:1 or
++    lag:d, not with gap head, catch-up, dark hold, avg or an extrapolation): the head piece from a snapshot of the first
++    k = phi K microbatches at r x the codec's step (on_forward must run before every training microbatch)."""
 +    global _cfg, _codec
 +    if scheme not in ("B", "E", "N", "S", "K", "R"):
 +        raise ValueError(f"xdc_codec: scheme must be B, E, N, S, K or R, got {scheme!r}")
@@ -3519,8 +3798,10 @@ index 0000000..ee6c55e
 +    if lk is not None:
 +        if scheme != "B" or not ef:
 +            raise ValueError(f"xdc_codec: the link impairments ({link!r}) need scheme B and error feedback")
-+        if ck is not None or lean or rc_every:
-+            raise ValueError(f"xdc_codec: the link impairments ({link!r}) take neither a clock nor lean nor rc_every")
++        if ck is not None or rc_every:
++            raise ValueError(f"xdc_codec: the link impairments ({link!r}) take neither a clock nor rc_every")
++        if lean and not lean_link_ok(lk):  # 2026-12-27: lean wired and tested for plain lag:d with mode acc only
++            raise ValueError(f"xdc_codec: lean mode takes only the link pattern h:acc:lag:d, got {link!r}")
 +    if isinstance(avg, bool) or not isinstance(avg, int) or avg < 0:
 +        raise ValueError(f"xdc_codec: avg must be an integer >= 0, got {avg!r}")
 +    if avg and (lk is None or lk.get("late") not in ("own2", "ownhead2")):
@@ -3569,7 +3850,36 @@ index 0000000..ee6c55e
 +        if gap == "head" or catchup not in (None, ""):
 +            raise ValueError("xdc_codec: hextrap does not go with gap head or catch-up")
 +        _cfg["hextrap"] = float(hextrap)
++    sn = parse_snap(snap)
++    if sn is not None:  # brief S5 (only when set)
++        plain = lk is not None and lk.get("late") is None and not lk["head"] and (
++            (lk["kind"] == "per" and lk["k"] == 1 and not lk["lag"]) or lk["kind"] == "lag")
++        if not plain:
++            raise ValueError(f"xdc_codec: snap ({snap!r}) needs the link pattern per:1 or lag:d, got {link!r}")
++        if gap == "head" or catchup not in (None, "") or dark == "hold" or avg or extrap or hextrap or mextrap:
++            raise ValueError("xdc_codec: snap does not go with gap head, catch-up, dark hold, avg or an extrapolation")
++        _cfg["snap"] = sn
++    if lean and lk is not None and (gap == "head" or catchup not in (None, "") or dark == "hold" or avg or extrap or hextrap
++                                    or mextrap or sn is not None):  # 2026-12-27: not wired for lean
++        raise ValueError("xdc_codec: lean mode with lag:d takes no gap head, catch-up, dark hold, avg, extrapolation or snap")
 +    _codec = _Codec(_cfg)
++
++
++def parse_snap(spec) -> Optional[tuple]:
++    """Brief S5: 'phi:r' -> (phi, r) floats with 0 < phi <= 1 (share of the step's microbatches in the snapshot) and r > 0
++    (snapshot step / the codec's step); None or '' -> None (off)."""
++    if spec is None or spec == "":
++        return None
++    err = ValueError(f"xdc_codec: snap must be phi:r with 0 < phi <= 1 and r > 0, got {spec!r}")
++    if not isinstance(spec, str) or spec.count(":") != 1:
++        raise err
++    try:
++        phi, r = (float(x) for x in spec.split(":"))
++    except ValueError:
++        raise err
++    if not (0 < phi <= 1 and r > 0 and math.isfinite(r)):
++        raise err
++    return (phi, r)
 +
 +
 +def parse_catchup(spec, link, own_ok: bool = True) -> Optional[tuple]:
@@ -3614,6 +3924,14 @@ index 0000000..ee6c55e
 +    """The training iteration about to run (1-based, as logged): seeds and log rows."""
 +    if _codec is not None:
 +        _codec.step = int(step)
++        _codec.sn_mb, _codec.sn_taken = 0, False  # brief S5: a new training step (microbatch count, snapshot)
++
++
++def on_forward(training: bool, num_microbatches: int) -> None:
++    """Brief S5 (snap): called by train/pretrain.py's forward_step wrapper before every microbatch's forward with the model
++    chunk's .training and the step's microbatches per rank; takes the head snapshot before microbatch k + 1."""
++    if _codec is not None:
++        _codec.on_forward(training, num_microbatches)
 +
 +
 +def on_grad_sync(bucket_group, reduce_op) -> None:

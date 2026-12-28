@@ -58,6 +58,18 @@
 #   P + km (S_n - S_(n-1)), S the EMA (Muon's mu) of the raw late pieces; XDC_CODEC_LINK_EXTRAP=k:2 = the raw difference over 2 steps
 #   T1 lag:2 km 1   T2 lag:2 km 2   T3 lag:3 km 2   T4 lag:4 km 3   T5 lag:1 km 1   R6 lag:8 km 7   R7 lag:2 k 0.5:2
 #   R8 headlag:2+lag:2 km 1   R9 headlag:2+lag:4 km 3   R10 ownhead:1+tail:25:4 km 3
+#   Look-ahead in the bulk (2026-12-27, THEORY_link.md 14 point 3; snapshot with muon-spectral of 2026-12-27 or later):
+#   MUON_SPECTRAL=nesthead:0.05:<k> = plain Nesterov in the top 5% of buf's directions, the k-step look-ahead
+#   mu^k buf + (1 - mu^k) g in the bulk (k = 0: H4's heavy ball, k = 1: plain Muon)
+#   D1 k 2, no lag (control)   D2 k 2 lag:1 (Nesterov timing)   D3 k 2 lag:2 (heavy-ball timing)
+#   D4 k 3 lag:2 (Nesterov timing)   D5 k 3 lag:3 (heavy-ball timing)
+#   Bulk one step late emulated in the optimizer (2026-12-27, MUON_SPECTRAL=nesthead:<frac>:<k>:1; snapshot with nesthead late),
+#   perfect link (no XDC_CODEC_LINK): validation of the emulation used on 35B-A3B against the link emulator's runs
+#   O1 nesthead:0.05:1:1 (emulates G1: plain Nesterov, bulk 1 late)   O2 nesthead:0.05:2:1 (emulates D2: k 2, bulk 1 late)
+#   Basis of the emulation's head (2026-12-27, MUON_SPECTRAL=nesthead:<frac>:<k>:1:<basis>; snapshot with the late basis),
+#   perfect link: B1 nesthead:0:1:1 (the whole input one late, no basis; vs Q1 alllag:1)
+#   B2 nesthead:0.05:1:1:prev (head from mu^2 M_(n-1) + (1 - mu^2) G_(n-1), the link's rule; vs G1)   B3 ...:2:1:prev (vs D2)
+#   B4 nesthead:0.05:1:1:nest (head from this step's N_std)   B5 nesthead:0.05:2:1:nest
 #   <id>          501 -> 1000 on normal, 2 nodes x 2:30, checkpoint at 1000
 #   <id>-screen   501-600 on debug, 2 x 0:26, no save (for scripts/pack_screens.sh)
 #   <id>-fast8    501 -> as far as it gets (at most 1000) on debug, 8 nodes x 0:28, no save (lead, 2026-12-25 night: the
@@ -189,7 +201,19 @@ case $n in
     R8) export XDC_CODEC_LINK=5:acc:headlag:2+lag:2 XDC_CODEC_LINK_MEXTRAP=1 ;;
     R9) export XDC_CODEC_LINK=5:acc:headlag:2+lag:4 XDC_CODEC_LINK_MEXTRAP=3 ;;
     R10) export XDC_CODEC_LINK=5:acc:ownhead:1+tail:25:4 XDC_CODEC_LINK_MEXTRAP=3 ;;
-    *) echo "unknown run id $n (REF G1 G4 G5 G6 C2 C3 C4 J1 J2 J3 J4 J5 M1 M2 M3 M4 M5 N1 N2 N3 N4 N5 Q1 Q2 Q3 Q4 Q5 R1 R2 R3 R4 R5 S1 S2 S3 S4 S5 U1 U2 U3 U4 U5 V1 V2 V3 V4 V5 W1 W2 W3 W4 W5 X1 X2 X3 X4 X5 Y1 Y2 Y3 Y4 Y5 Z1 Z2 Z3 Z4 Z5 E1 E2 E3 E4 E5 F1 F2 F3 F4 F5 H1 H2 H3 H4 H5 H6 H7 H8 K1 K2 K3 K4 K5 L1 L2 L3 L4 L5 P1 P2 P3 P4 P5 T1 T2 T3 T4 T5 R6 R7 R8 R9 R10)"; exit 1 ;;
+    D1) export MUON_SPECTRAL=nesthead:0.05:2 ;;                              # 2026-12-27: k-step look-ahead in the bulk, no lag
+    D2) export MUON_SPECTRAL=nesthead:0.05:2 XDC_CODEC_LINK=5:acc:lag:1 ;;   # bulk 1 late: on-time Nesterov timing (vs G1, E1)
+    D3) export MUON_SPECTRAL=nesthead:0.05:2 XDC_CODEC_LINK=5:acc:lag:2 ;;   # bulk 2 late: on-time heavy-ball timing (vs G2, E2)
+    D4) export MUON_SPECTRAL=nesthead:0.05:3 XDC_CODEC_LINK=5:acc:lag:2 ;;   # bulk 2 late: on-time Nesterov timing (vs E3)
+    D5) export MUON_SPECTRAL=nesthead:0.05:3 XDC_CODEC_LINK=5:acc:lag:3 ;;   # bulk 3 late: on-time heavy-ball timing (vs T3, E5)
+    O1) export MUON_SPECTRAL=nesthead:0.05:1:1 ;;   # 2026-12-27: bulk 1 late emulated in the optimizer, k 1 (vs G1 +0.0041)
+    O2) export MUON_SPECTRAL=nesthead:0.05:2:1 ;;   # ... k 2 (vs D2 -0.0020)
+    B1) export MUON_SPECTRAL=nesthead:0:1:1 ;;   # 2026-12-27: the whole Nesterov input one step late (vs Q1 alllag:1 +0.2738)
+    B2) export MUON_SPECTRAL=nesthead:0.05:1:1:prev ;;   # head basis from S_(n-1), the link's rule (vs G1 +0.0041)
+    B3) export MUON_SPECTRAL=nesthead:0.05:2:1:prev ;;   # ... k 2 (vs D2 -0.0020)
+    B4) export MUON_SPECTRAL=nesthead:0.05:1:1:nest ;;   # head basis from this step's N_std
+    B5) export MUON_SPECTRAL=nesthead:0.05:2:1:nest ;;   # ... k 2
+    *) echo "unknown run id $n (REF G1 G4 G5 G6 C2 C3 C4 J1 J2 J3 J4 J5 M1 M2 M3 M4 M5 N1 N2 N3 N4 N5 Q1 Q2 Q3 Q4 Q5 R1 R2 R3 R4 R5 S1 S2 S3 S4 S5 U1 U2 U3 U4 U5 V1 V2 V3 V4 V5 W1 W2 W3 W4 W5 X1 X2 X3 X4 X5 Y1 Y2 Y3 Y4 Y5 Z1 Z2 Z3 Z4 Z5 E1 E2 E3 E4 E5 F1 F2 F3 F4 F5 H1 H2 H3 H4 H5 H6 H7 H8 K1 K2 K3 K4 K5 L1 L2 L3 L4 L5 P1 P2 P3 P4 P5 T1 T2 T3 T4 T5 R6 R7 R8 R9 R10 D1 D2 D3 D4 D5 O1 O2 B1 B2 B3 B4 B5)"; exit 1 ;;
 esac
 case $mode in
     full) export EXP_SUFFIX=ppmon-from500 WALLTIME=02:30:00 ;;

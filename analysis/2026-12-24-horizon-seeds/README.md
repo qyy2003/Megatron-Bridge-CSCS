@@ -7,7 +7,7 @@ Brief: `analysis/2026-12-24-paper-program/README.md`, "Brief A". Three questions
 3. **Band drop (A3).** What does the loss do when a band of singular directions gets no step?
    Plus the two failing two-clock settings (`2:1:hold`, `4:5:hold`) at full length.
 
-Status (2026-12-27 07:30): done: `2:1:hold`, `4:5:hold` (stopped), uniform horizon run (to 2,000), `damp` and its continuation to 1,500, both seed controls. Running since 06:12: horizon control 5707219, B 5707220, two clocks 5707221 (at about step 1,550 / 1,470 / 1,440). Queued: six seed codec runs (eligible since 05:24), decay probe 5710664 / 5710665 (behind the horizon control). Results: sections "Results of 2026-12-27" below and in `analysis/2026-12-24-band-noise-baselines/README.md`; WORKLOG §50–§52.
+Status (2026-12-27 18:50): **brief A is complete**: A1 horizon, A2 seeds (controls and all six codec runs), A3 band drop with continuations. Results: sections "Results of 2026-12-27" below and in `analysis/2026-12-24-band-noise-baselines/README.md`; WORKLOG §50–§52, §60.
 
 ## Setup common to all runs
 
@@ -26,9 +26,9 @@ failing two-clock runs once their latest 50-step mean gap exceeds +0.05.
 
 | name | job | what | limit | state |
 |---|---|---|---|---|
-| h-ctl | 5707219 | control 1,001 → 3,000 from 5566130's step 1,000 | 7:00 | queued 12:52 |
-| h-B | 5707220 | B:1.4 + EF, 1,001 → 3,000 from 5598743's step 1,000 | 9:00 | queued |
-| h-C | 5707221 | B:1.4 + EF + `2:5:hold`, 1,001 → 3,000 from 5690936's step 1,000 | 8:00 | queued |
+| h-ctl | 5707219 | control 1,001 → 3,000 from 5566130's step 1,000 | 7:00 | COMPLETED 12-27 06:12–11:02 (4:49:48, 9.66 node-h): steps 1,001–3,000, skipped / nan 0, no traceback, srun exit 0, key count 0; validation 2.2809 / 2.2045 / 2.1487 / 2.1145 at 1,500 / 2,000 / 2,500 / 3,000; checkpoints 2,000, 2,500, 3,000 kept (`most_recent_k` 3) |
+| h-B | 5707220 | B:1.4 + EF, 1,001 → 3,000 from 5598743's step 1,000 | 9:00 | COMPLETED 12-27 06:13–11:54 (5:40:42, 11.36 node-h): steps 1,001–3,000, skipped / nan 0, `mom_mismatch` 0 in 49,600 rows, 1.405 bits |
+| h-C | 5707221 | B:1.4 + EF + `2:5:hold`, 1,001 → 3,000 from 5690936's step 1,000 | 8:00 | COMPLETED 12-27 06:17–12:02 (5:45:14, 11.51 node-h): steps 1,001–3,000, skipped / nan 0, `mom_mismatch` 0 in 49,600 rows, 0.758 bits |
 | h-E | 5707222 | E:1.89 + EF, 1,001 → 2,000 from 5690625's step 1,000 (`MAX_STEPS=3000`, stops by `train.exit_interval=2000` after validation and save at 2,000) | 4:00 | COMPLETED 12-26 08:58–11:27 (2:28:35, 4.95 node-h): steps 1,001–2,000, stopped at 2,000 by `train.exit_interval`; skipped / nan 0, no traceback; `mom_mismatch` 0 in 12,400 rows; 1.423 / 1.422 bits per value and shadow e_O 0.856 / 0.872 over 1,001–1,500 / 1,501–2,000; validation 2.3046 at 1,500 and 2.2263 at 2,000; checkpoints 1,500 and 2,000; f 6.2 at step 1,500 and 7.0 at 2,000, counted from the restart at 1,001 (`data/inloop/hE/`; the first segment 501–1,000 had 8.5). **No gap yet**: its pair, the horizon control 5707219, has not run |
 | ck21 | 5707228 | B:1.4 + EF + `2:1:hold`, 501 → 1,000 from 5566130's step 500; USR1 at 50-step gap > +0.05 | 2:30 | COMPLETED 12-26 08:59–10:30 (1:31:20, 3.04 node-h): gap at 501 exactly 0, flags 0; gap per 100 steps +0.0196 / +0.0135 / +0.0132 / +0.0121 / **+0.0114 ± 0.0002**, slope 801–1,000 −0.0008 ± 0.0002 per 100, 0.737 bits, validation 2.4430 (+0.0119); never reached +0.05 (largest 50-step mean +0.0238) |
 | ck45 | 5707229 | B:1.4 + EF + `4:5:hold`, same | 2:30 | **stopped by the watchdog** 12-26 09:14 at step 557 (0.52 node-h): 50-step mean +0.1073 over 507–556, gap +0.146 at 557; gap at 501 exactly 0, flags 0, 0.484 bits; checkpoint at 557 |
@@ -103,6 +103,79 @@ after the update of step 1,000. The two are consistent:
 
 The control's loss at 1,001 (2.427920) is the same number as the decay smoke's, which also restarted from 5566130's
 step 1,000. The horizon table (per 500 steps) follows when the runs end.
+
+## Results of 2026-12-27 (2): horizon runs to 3,000 (A1)
+
+Paired gap against the horizon control 5707219 on the same batches (`run_table.py --ctl <5707219's log> --win 500`,
+`data/horizon_table_500.md`; ± = Newey-West s.e., lag 10). Shadow e_O and bias from `inloop_summary.py`
+(`data/inloop/{hB,hC,hE}/`). Validation gaps are against the control's 2.2809 / 2.2045 / 2.1487 / 2.1145.
+
+| run | bits / value | 1,001–1,500 | 1,501–2,000 | 2,001–2,500 | 2,501–3,000 | slope over the last 200 steps, per 100 | validation gap at 1,500 / 2,000 / 2,500 / 3,000 |
+|---|---|---|---|---|---|---|---|
+| B:1.4 + EF 5707220 | 1.405 | +0.0037 ± 0.0001 | +0.0039 ± 0.0000 | +0.0038 ± 0.0000 | **+0.0035 ± 0.0000** | −0.0002 ± 0.0001 | +0.0045 / +0.0042 / +0.0033 / +0.0028 |
+| two clocks `2:5:hold` 5707221 | 0.758 | +0.0047 ± 0.0001 | +0.0039 ± 0.0000 | +0.0034 ± 0.0001 | **+0.0029 ± 0.0000** | −0.0001 ± 0.0001 | +0.0040 / +0.0046 / +0.0030 / +0.0021 |
+| uniform E:1.89 + EF 5707222 (to 2,000) | 1.423 | +0.0231 ± 0.0001 | **+0.0225 ± 0.0001** | – | – | −0.0004 ± 0.0001 | +0.0237 / +0.0219 |
+
+Uniform per 100 steps, 1,001 → 2,000: +0.0219 +0.0229 +0.0234 +0.0235 +0.0236 +0.0232 +0.0230 +0.0223 +0.0223 +0.0218.
+
+| run | shadow e_O (rms) | bias of the shadow error at T = 499 / 999 / 1,499 / 1,999 steps | f = (bias / (e_O / √T))² |
+|---|---|---|---|
+| B:1.4 + EF | 0.573 | 0.0383 / 0.0280 / 0.0234 / 0.0206 | 2.2 / 2.4 / 2.5 / 2.6 |
+| two clocks | 0.692 | 0.0247 / 0.0180 / 0.0150 / 0.0132 | 0.64 / 0.67 / 0.70 / 0.73 |
+| uniform | 0.864 | 0.0974 / 0.0750 | 6.2 / 7.0 |
+
+**Answer to "flat, saturate or grow":**
+- B:1.4 + EF is flat: +0.0035 to +0.0039 in every 500-step block, slope not above zero, validation gap falling
+  from +0.0045 to +0.0028.
+- Two clocks falls slowly, from +0.0047 to +0.0029, and is below B from step 2,001 on at 0.76 bits against 1.41.
+- Uniform saturates: +0.020 at step 1,000, +0.0236 at 1,401–1,500, +0.0218 at 1,901–2,000.
+
+Predictions of 12-25: "B and two clocks ≤ +0.008 at 3,000, slopes ≤ +0.0005 per 100" **holds** (+0.0035 / +0.0029,
+slopes −0.0002 / −0.0001). "Uniform > +0.03 at 2,000" **fails** (+0.0218 over 1,901–2,000). Uniform against B over
+1,501–2,000: 5.8 times.
+
+The bias of the shadow error keeps falling with T in all three runs, a little slower than 1 / √T (f rises
+slowly: the errors of successive steps are positively correlated, most for uniform).
+
+Checks: steps 1,001–3,000 (uniform to 2,000) in every run, skipped / nan 0, no traceback, srun exit 0, key count
+0; `mom_mismatch` / `basis_mismatch` 0 in 49,600 / 49,600 / 12,400 CSV rows; checkpoints at 1,500–3,000 written.
+A run that continues its own checkpoint has no exact first step (gap at 1,001: +0.0037 / +0.0051 / +0.0202, the
+levels at step 1,000 of the earlier segments). Node-hours: control 9.66, B 11.36, two clocks 11.51, uniform 4.95.
+
+## Results of 2026-12-27 (3): seed codec runs (A2), complete
+
+Paired gap over 901–1,000 against each seed's own control on the same batches (`seed_table.py codecs`,
+`data/seed_codecs.md`; ± = Newey-West s.e.), validation gap at 1,000, bits per value.
+
+| codec | seed 0 (control 5566130) | seed 4321 (control 5708350) | seed 8765 (control 5708354) | mean [min, max] of the gap |
+|---|---|---|---|---|
+| B:1.4 + EF | 5598743: **+0.0023 ± 0.0002**; val +0.0039; 1.417 bits | 5708351: **+0.0022 ± 0.0001**; val +0.0030; 1.419 | 5708355: **+0.0028 ± 0.0001**; val +0.0024; 1.422 | **+0.0024** [+0.0022, +0.0028] |
+| uniform E:1.89 + EF | 5690625: **+0.0199 ± 0.0002**; val +0.0203; 1.423 | 5708352: **+0.0201 ± 0.0003**; val +0.0219; 1.426 | 5708356: **+0.0193 ± 0.0002**; val +0.0187; 1.425 | **+0.0198** [+0.0193, +0.0201] |
+| two clocks `2:5:hold` | 5690936: **+0.0040 ± 0.0001**; val +0.0046; 0.772 | 5708353: **+0.0039 ± 0.0001**; val +0.0048; 0.772 | 5708357: **+0.0044 ± 0.0001**; val +0.0037; 0.773 | **+0.0041** [+0.0039, +0.0044] |
+
+Validation gap, mean [min, max]: B +0.0031 [+0.0024, +0.0039]; uniform +0.0203 [+0.0187, +0.0219]; two clocks
++0.0044 [+0.0037, +0.0048].
+
+Per 100 steps (501 → 1,000), new seeds:
+
+| run | 501–600 | 601–700 | 701–800 | 801–900 | 901–1,000 | slope 801–1,000 per 100 |
+|---|---|---|---|---|---|---|
+| seed 4321 B (5708351) | −0.0065 | −0.0036 | −0.0004 | +0.0013 | +0.0022 | +0.0009 ± 0.0002 |
+| seed 4321 uniform (5708352) | −0.0108 | +0.0025 | +0.0124 | +0.0176 | +0.0201 | +0.0027 ± 0.0003 |
+| seed 4321 two clocks (5708353) | −0.0013 | +0.0010 | +0.0026 | +0.0037 | +0.0039 | +0.0003 ± 0.0001 |
+| seed 8765 B (5708355) | −0.0070 | −0.0038 | −0.0008 | +0.0016 | +0.0028 | +0.0011 ± 0.0002 |
+| seed 8765 uniform (5708356) | −0.0114 | +0.0017 | +0.0110 | +0.0166 | +0.0193 | +0.0027 ± 0.0003 |
+| seed 8765 two clocks (5708357) | −0.0015 | +0.0004 | +0.0022 | +0.0041 | +0.0044 | +0.0004 ± 0.0002 |
+
+The three seeds agree within 0.0008 for every codec, and the seed-to-seed spread is 3 to 6 Newey-West s.e. of a
+single run, so the s.e. understates the uncertainty of a gap by that much. Uniform against B: 8.7 / 9.1 / 6.9
+times; "ratio ≥ 5" holds on all three seeds. Two clocks: +0.0039 to +0.0044; "≤ +0.006" holds on all three, at
+0.77 bits against B's 1.42.
+
+Checks on the six runs: loss at step 501 equal to the seed control's to every printed digit, steps 501–1,000,
+skipped / nan 0, no traceback, srun exit 0, key count 0, `mom_mismatch` / `basis_mismatch` 0 in every CSV row
+(12,400 per run; 6,200 for uniform). Node-hours: 2.95 + 2.62 + 3.04 (seed 4321) + 2.98 + 2.56 + 3.02 (seed 8765)
+= 17.17.
 
 ## Analysis scripts
 

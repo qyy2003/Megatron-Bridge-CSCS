@@ -105,6 +105,36 @@ the one-step error are logged), so the shadow e_O and f of the 0.8B table are no
 
 E smoke 5709374 (α 1.95): 1.4029 bits/value over 506–515 against B's 1.3945 (+0.0084), mean paired gap −0.0067 (502–515), 27.2 s per step (control 22.5 s, B 35 s), margin 21.5 / 16.4 GiB (rank 0 / 15). B + E at their limits: 44 node-h (brief C limit 60, stop line 45). Brief C so far: see WORKLOG §36.
 
+## Results (2026-12-27): B:1.4 + EF and E:1.95 + EF on 9B, 501 → 1,000
+
+Paired train-loss gap against the control 5594477 on the same batches, per 100 steps (± = Newey-West s.e., lag 10;
+`data/run_table_9b.md`, `data/inloop/inloop_table.md`). No validation (plan change 4).
+
+| run | bits / value | 501–600 | 601–700 | 701–800 | 801–900 | 901–1,000 | slope 801–1,000 per 100 | step time (control 22.4 s) |
+|---|---|---|---|---|---|---|---|---|
+| B:1.4 + EF 5709255 | 1.398 | −0.0095 ± 0.0007 | −0.0076 ± 0.0004 | −0.0040 ± 0.0003 | −0.0021 ± 0.0003 | **−0.0011 ± 0.0002** | +0.0013 ± 0.0002 | 31.8 s |
+| E:1.95 + EF 5709455 | 1.406 | −0.0124 ± 0.0010 | −0.0042 ± 0.0009 | +0.0032 ± 0.0006 | +0.0075 ± 0.0003 | **+0.0097 ± 0.0002** | +0.0024 ± 0.0001 | 25.1 s |
+
+Reading, as it is:
+- Both runs start **below** the control and rise. The uniform run is above the control from about step 700 (first
+  50-step window with a positive mean ends at 727) and at +0.0104 over 951–1,000; scheme B is still below the
+  control at the end (−0.0008 over 951–1,000).
+- Neither gap is level at step 1,000: the slopes over 801–1,000 are +0.0013 and +0.0024 per 100 steps. The numbers
+  at 901–1,000 are not end values.
+- Uniform minus B over 901–1,000: **+0.0108**. The prediction "9B uniform ≥ 3 × B's" cannot be judged as a ratio,
+  because B's gap is negative; the order (uniform worse than B at equal bits) holds.
+- The early dip also exists at 0.8B (seed-0 B run: negative over the first 100 steps, +0.0025 at 901–1,000); at
+  9B it lasts longer. Not explained here.
+
+Checks, both runs: loss at step 501 equal to the control's to every printed digit, steps 501–1,000, skipped / nan
+0, no traceback, no OOM, srun exit 0, key count 0, `mom_mismatch` / `basis_mismatch` 0 in 23,600 / 11,800 CSV
+rows; checkpoint at 1,000 written. Shadow columns do not exist in lean mode. Node-hours: B 4 × 4:46 = 19.05,
+E 4 × 3:41 = 14.71.
+
+Per rank bin, scheme B (`data/perbin_B_5709255.txt`, summed over ranks, kinds and the per-bin steps): bits per
+value 1.86 (rank 1), 1.52 (to 1%), 1.45, 1.44, 1.43, 1.41, 1.37, 1.38 (50–100%), all 1.391; entropy conditional
+on the dither 1.227 (saving 0.16 bits); noise share 0.06 at rank 1 rising to 0.40 in the bottom half.
+
 ## How to analyse
 
 From the repository root, once the runs are done:

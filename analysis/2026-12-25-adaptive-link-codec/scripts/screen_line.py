@@ -34,6 +34,11 @@ steps, kappa_h K".
 Brief L11: with --xdc-adam in the command line the cell adds "Adam <scheme>[ + EF][, link <spec>] (bits/value B,
 mismatch M)" from the codec's xdc_adam_r*.csv (all ranks and coded steps; B = total bits / total values of the Adam part,
 the exact small tensors at 16; M = adam_mismatch max). The link column then shows "-" when the Muon side has no link.
+Brief S5 (analysis/2026-12-22-wan-link-model): with --xdc-codec-snap P:R in the command line the link cell adds "head snapshot
+P:R (k of K; early bits/value E, head error H x cap, partial batch D x cap)" from the codec's xdc_s_r*.csv (all ranks):
+k / K of the last row, E = sum bits_snap / sum values over all coded steps (the bits/value column holds both the early and
+the late bits), H = mean over the steps (rows from all ranks) of sum hs2 / sum cap2 (desk law 2 (K/k - 1) + r^2 at the
+cap), D = the same with dk2 (the partial batch alone). Runs without the knob: the line as before.
 With --out the line is appended to that markdown file (header written if the file is new); always printed.
 """
 import argparse
@@ -68,6 +73,7 @@ HEXTRAP = re.compile(r"--xdc-codec-link-hextrap\s+(\S+)")
 MEXTRAP = re.compile(r"--xdc-codec-link-mextrap\s+(\S+)")
 EXGAP = re.compile(r"--xdc-codec-link-extrap-gap\s+(\S+)")
 ADAM_LINK = re.compile(r"--xdc-adam-link\s+(\S+)")
+SNAP = re.compile(r"--xdc-codec-snap\s+(\S+)")  # brief S5
 HEADER = ("| id | job | link | bits/value | gap vs ref 5598743 | gap vs control 5566130 | gap 501 | mom / basis mismatch max | "
           "mean send | drop2/A2 | skipped / nan | ms/step | last step |\n"
           "|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
@@ -194,6 +200,49 @@ def head_info(run_dir):
     return dict(hdiff=sum(hd) / len(hd), share=sum(sh) / len(sh))
 
 
+def snap_spec(path):
+    """Brief S5: the --xdc-codec-snap value on the job log's command line (the first line with --xdc-codec-link), or ''."""
+    with open(path, errors="replace") as f:
+        for line in f:
+            if "--xdc-codec-link" in line:
+                m = SNAP.search(line)
+                return m.group(1) if m else ""
+    return ""
+
+
+def snap_info(run_dir):
+    """Brief S5: totals of xdc_s_r*.csv over all ranks; per-step ratios over the steps with rows from all ranks."""
+    bs = vals = 0.0
+    tot, cnt, kk = {}, {}, None
+    for path in sorted(glob.glob(os.path.join(run_dir, "logs", "xdc_codec", "xdc_s_r*.csv"))):
+        with open(path, newline="") as f:
+            for r in csv.DictReader(f):
+                try:
+                    s = int(r["step"])
+                    b, v, hs, dk, cp = (float(r[c]) for c in ("bits_snap", "values", "hs2", "dk2", "cap2"))
+                    k, K = int(r["k"]), int(r["K"])
+                except (TypeError, ValueError, KeyError):
+                    continue  # a line cut by a running job's flush
+                bs += b
+                vals += v
+                t = tot.setdefault(s, [0.0, 0.0, 0.0])
+                t[0] += hs
+                t[1] += dk
+                t[2] += cp
+                cnt[s] = cnt.get(s, 0) + 1
+                if kk is None or s >= kk[0]:
+                    kk = (s, k, K)
+    if not tot:
+        return None
+    full = max(cnt.values())
+    steps = [s for s in sorted(tot) if cnt[s] == full and tot[s][2] > 0]
+    if not steps:
+        return None
+    return dict(early=bs / vals if vals > 0 else NAN, k=kk[1], K=kk[2],
+                hs=sum(tot[s][0] / tot[s][2] for s in steps) / len(steps),
+                dk=sum(tot[s][1] / tot[s][2] for s in steps) / len(steps))
+
+
 def codec_info(run_dir, lo, hi):
     bits = vals = drop = a2 = 0.0
     mm, bm, sends, held, gapped, cus = NAN, NAN, [], set(), set(), {}
@@ -278,8 +327,13 @@ def main():
                 mx, gp = (mm.group(1) if mm else None), (mg.group(1) if mg else None)
                 break
     hb = re.search(r":headlag:([0-9]+)\+lag:([0-9]+)$", spec)
+    sn = snap_spec(a.log)  # brief S5
+    si = snap_info(a.run_dir) if sn else None
     link = ((f"`{spec}`" if spec else "-") + (f" tail from {tm.group(1)}% of the ranks {tm.group(2)} steps late" if tm else "")
             + (f" head {hb.group(1)} late, bulk {hb.group(2)} late" if hb else "")
+            + ((f" head snapshot {sn} (k {si['k']} of K {si['K']}; early bits/value {si['early']:.3f}, head error "
+                f"{si['hs']:.2f} x cap, partial batch {si['dk']:.2f} x cap)" if si else f" head snapshot {sn} (no xdc_s CSV)")
+               if sn else "")
             + (f" head extrapolated over two steps, kappa_h {hx}" if hx else "")
             + (f" late piece extrapolated{' (raw difference over 2 steps)' if gp == '2' else ''}, kappa {ex}" if ex else "")
             + (f" late piece extrapolated by its momentum slope, kappa_m {mx}" if mx else "")

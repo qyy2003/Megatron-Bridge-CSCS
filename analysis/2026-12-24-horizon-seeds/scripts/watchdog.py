@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Watchdog for the brief A jobs (login node; only squeue / sacct / scancel and reads of the job logs).
 
-Every 2 minutes, for every job id in the jobs file (one line: JOBID [gapstop]):
+Every 2 minutes, for every job id in the jobs file (one line: JOBID [gapstop | gapstop=<limit>]):
   - a RUNNING job with no training step 45 min after its start, or whose newest step line has not
     changed for 40 min, is cancelled (a run stalled on iopsstor cannot finish in its limit);
   - a job marked `gapstop` gets `scancel --signal=USR1` (save and exit at the next step) once the
-    mean paired lm-loss gap against the control 5566130 over its latest 50 steps exceeds +0.05.
+    mean paired lm-loss gap against the control 5566130 over its latest 50 steps exceeds +0.05 (or the limit given as `gapstop=<limit>`).
 The jobs file is re-read every round, so jobs can be added while it runs. The job's log is found as
 logs/*-<JOBID>.log. Stops when <dir>/watchdog.stop exists or no listed job is left in the queue for
 6 hours (dependent jobs may be added later).
@@ -61,7 +61,13 @@ def main(d):
         for line in open(os.path.join(d, "watchdog.jobs")):
             p = line.split("#")[0].split()
             if p:
-                jobs[p[0]] = "gapstop" in p[1:]
+                lim = None                      # `gapstop` = stop at +GAP_LIMIT, `gapstop=<x>` = stop at +x
+                for t in p[1:]:
+                    if t == "gapstop":
+                        lim = GAP_LIMIT
+                    elif t.startswith("gapstop="):
+                        lim = float(t.split("=", 1)[1])
+                jobs[p[0]] = lim
         active = 0
         for j, gapstop in jobs.items():
             if j in done:
@@ -98,10 +104,10 @@ def main(d):
                 say(f"{j} CANCELLED: {n} steps, none for {int((now - seen[j][1]) / 60)} min")
             elif gapstop and j not in signalled:
                 g, last = window_gap(run, ctl)
-                if g is not None and g > GAP_LIMIT:
+                if g is not None and g > gapstop:
                     sh("scancel", "--signal=USR1", j)
                     signalled.add(j)
-                    say(f"{j} USR1 sent: mean gap {g:+.4f} over steps {last - GAP_WINDOW + 1}-{last} exceeds +{GAP_LIMIT}")
+                    say(f"{j} USR1 sent: mean gap {g:+.4f} over steps {last - GAP_WINDOW + 1}-{last} exceeds +{gapstop}")
         if active:
             idle_since = None
         else:

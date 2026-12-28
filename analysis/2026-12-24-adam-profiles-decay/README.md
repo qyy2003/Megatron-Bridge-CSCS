@@ -176,8 +176,8 @@ snapshot `src-8f8a7c7111ae`, `MAX_STEPS=3000` as the horizon control, stop at 2,
 | Job | Name | What | Limit | State |
 |---|---|---|---|---|
 | 5710628 | decay-smoke | 15 steps from 5566130's step 1,000, rate falling linearly from step 1,000 to 10% at 1,500 | debug 2 × 0:30 | COMPLETED 8:39. Printed rate 2.9946e-4 at step 1,001 … 2.9190e-4 at 1,015 = 3e-5 + 2.7e-4 (1 − (s − 1000)/500) to all seven digits; 0 skipped / nan steps; 8 gradient-norm files |
-| 5710664 | decay | from the horizon control's (5707219) step-2,000 checkpoint, steps 2,001–2,500, rate 3e-4 → 3e-5 linearly | 2 × 2:30, `afterok:5707219` | pending |
-| 5710665 | const | the same with the schedule untouched (3e-4) | 2 × 2:30, `afterok:5707219` | pending |
+| 5710664 | decay | from the horizon control's (5707219) step-2,000 checkpoint, steps 2,001–2,500, rate 3e-4 → 3e-5 linearly | 2 × 2:30, `afterok:5707219` | COMPLETED 12-27 13:16–14:33 (1:16:57, 2.57 node-h): steps 2,001–2,500, skipped / nan 0, srun exit 0 |
+| 5710665 | const | the same with the schedule untouched (3e-4) | 2 × 2:30, `afterok:5707219` | COMPLETED 12-27 13:16–14:33 (1:16:27, 2.55 node-h): steps 2,001–2,500, skipped / nan 0, srun exit 0 |
 
 **The schedule can be changed on restart**, so the brief's fallback (a short schedule from scratch) is not used. The
 recipe sets `override_opt_param_scheduler`: at a restart the scheduler takes the command line's schedule and only the
@@ -222,4 +222,96 @@ front window, a control or a validation the runs do not cover is refused ("NOT C
 on stderr, exit status 1); nothing is filled. Tested on the smoke only (2026-12-26): the recorder's files there hold
 1,001–1,010 of the 15 steps, so 1,011–1,015 is refused for the lags; the rate matches the formula at
 all 15 steps (largest relative deviation 2e-16).
+
+## D1 run done, analysis submitted (2026-12-27 13:00)
+
+Job 5709399 COMPLETED 08:13–12:52 (1 node, 4:38:49, 4.65 node-h): steps 1–1,050, skipped / nan 0, no traceback,
+srun exit 0, key count 0. Validation 3.3770 at 500 and **2.6551 at 1,000** (Muon control 5566130: 2.9114 / 2.4311;
+same validation index). Traces: halves for steps 450–497 and 1,000–1,047 (192 files), pre / post moments (16 files),
+201 GB.
+
+Submitted: trace check 5726380 (normal, 1 node, 0:15; the command of 5709400 on the run's trace and adamstat
+directories) and the profile job 5726379 (normal, 1 node, 1:00; `WINDOWS="450:48 1000:48"`, output in `data/full/`).
+
+## D1 result (2026-12-27): AdamW beside Muon, per rank bin
+
+Trace check 5726380 (1 node, 0:03:19): all 9 checks pass on both windows; replay of m, v against the post moments
+pooled 5.5e-3 / 1.7e-3 (450–497) and 4.1e-3 / 1.3e-3 (1,000–1,047), worst matrix 1.2e-2. Profile job 5726379
+(normal, 1 node, 0:27:31, 0.46 node-h): self-test passed, both windows complete (122 parts × 48 steps), replay
+PASS, energy shares sum to 1 within 8e-10, no nan. Full tables per matrix kind: `data/full/profiles_w450-497.md`
+and `data/full/profiles_w1000-1047.md` (the raw per-step CSVs beside them are 45 MB).
+
+All kinds pooled; bins = rank 1, to 1%, 1–2%, 2–5%, 5–10%, 10–25%, 25–50%, 50–100%. Muon's numbers are read from
+`analysis/2026-12-24-benches/data/e3_profiles.csv` (bench windows 494 and 1,002), not recomputed. The two
+optimizers are two different trajectories, and each uses its own basis (AdamW: SVD of its first moment).
+
+| window | quantity | optimizer | rank 1 | to 1% | 1–2% | 2–5% | 5–10% | 10–25% | 25–50% | 50–100% |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 450–497 | relative gain | AdamW | 0.99 | 1.05 | 1.07 | 1.08 | 1.09 | 1.10 | 1.12 | 1.14 |
+| | | Muon | 0.42 | 0.93 | 1.21 | 1.45 | 1.71 | 2.15 | 2.73 | 3.78 |
+| 1,000–1,047 | relative gain | AdamW | 0.75 | 0.80 | 0.82 | 0.82 | 0.83 | 0.85 | 0.87 | 0.90 |
+| | | Muon | 0.31 | 0.78 | 1.02 | 1.21 | 1.41 | 1.74 | 2.23 | 3.01 |
+| 450–497 | energy share | AdamW | 0.314 | 0.233 | 0.071 | 0.090 | 0.061 | 0.084 | 0.072 | 0.076 |
+| | | Muon | 0.719 | 0.154 | 0.029 | 0.030 | 0.018 | 0.021 | 0.015 | 0.013 |
+| 1,000–1,047 | energy share | AdamW | 0.269 | 0.168 | 0.061 | 0.090 | 0.076 | 0.120 | 0.106 | 0.110 |
+| | | Muon | 0.758 | 0.114 | 0.021 | 0.024 | 0.018 | 0.026 | 0.020 | 0.019 |
+| 450–497 | noise share | AdamW | 0.011 | 0.047 | 0.110 | 0.177 | 0.247 | 0.312 | 0.358 | 0.381 |
+| | | Muon | 0.011 | 0.059 | 0.124 | 0.190 | 0.278 | 0.345 | 0.393 | 0.421 |
+| 1,000–1,047 | noise share | AdamW | 0.038 | 0.133 | 0.230 | 0.295 | 0.354 | 0.398 | 0.427 | 0.442 |
+| | | Muon | 0.047 | 0.132 | 0.242 | 0.321 | 0.388 | 0.426 | 0.450 | 0.463 |
+| 450–497 | persistence (lags 9–12) | AdamW | −0.00 | 0.00 | 0.02 | 0.04 | 0.09 | 0.18 | 0.29 | 0.36 |
+| | | Muon | −0.00 | 0.01 | 0.02 | 0.05 | 0.09 | 0.14 | 0.19 | 0.24 |
+| 1,000–1,047 | persistence (lags 9–12) | AdamW | 0.00 | 0.02 | 0.06 | 0.12 | 0.22 | 0.38 | 0.61 | 0.74 |
+| | | Muon | 0.01 | 0.02 | 0.08 | 0.14 | 0.26 | 0.39 | 0.52 | 0.66 |
+
+Reading.
+- **Gain.** AdamW's relative gain is nearly flat over the rank bins: bottom half / rank 1 = 1.15 (450) and 1.20
+  (1,000). Muon's rises 9.0 and 9.7 times from rank 1 to the bottom half. The prediction "AdamW sensitivity
+  roughly flat" holds.
+- **Noise share and persistence** have the same shape under both optimizers (noise share from 0.01–0.05 at rank 1 to
+  0.38–0.46 in the bottom half; persistence from 0 to 0.36 / 0.74 against Muon's 0.24 / 0.66).
+- **Energy.** AdamW's gradient has 31% / 27% of its energy in its rank-1 direction and 7.6% / 11% in the bottom half;
+  Muon's 72% / 76% and 1.3% / 1.9%. The bases differ, so this is a comparison of shapes, not of the same directions.
+- **Linearity of the gain** (re-read at 450 and 1,000 as announced): the size of the update change scales
+  linearly, gain(1/2) / gain(1) = 1.001–1.003 (450) and 1.003–1.007 (1,000) in every bin, but the pooled
+  nonlinearity |δu₁ − 2 δu_½| / |δu₁| is 0.14–0.18 (450) and 0.12–0.16 (1,000). So the non-linearity seen at
+  steps 3–10 (0.13–0.20) is not a start-up effect. Not explained here: a perturbation of the noise level changes
+  the update's direction non-proportionally while its size stays proportional.
+
+## D2 result (2026-12-27): the bounce goes away as the learning rate falls
+
+`scripts/decay_table.py decay=5710664 const=5710665 --lr-check decay=2000 --ctl 5707219` → `data/decay_table.md`.
+Per 100 steps; lag-1 / lag-2 = cosine of the whole Muon gradient with the gradient 1 / 2 steps earlier; front =
+largest rank fraction that is uphill in at least 0.9 of a 20-step window (five windows per block).
+
+| steps | run | learning rate, first → last | lag-1 / lag-2 | alternating share | mean \|G\|² (Muon part) | fronts of the five windows | paired loss − control |
+|---|---|---|---|---|---|---|---|
+| 2,001–2,100 | decay | 2.99e-4 → 2.46e-4 | −0.790 / +0.695 | 0.744 | 0.00634 | 25% 25% 25% 25% 10% | −0.0048 ± 0.0011 |
+| | const | 3.00e-4 | −0.816 / +0.715 | 0.765 | 0.00766 | 25% × 5 | +0.0000 |
+| 2,101–2,200 | decay | 2.45e-4 → 1.92e-4 | −0.707 / +0.614 | 0.662 | 0.00435 | 10% 10% 10% 10% 5% | −0.0175 ± 0.0013 |
+| | const | 3.00e-4 | −0.815 / +0.713 | 0.763 | 0.00780 | 25% × 5 | −0.0000 |
+| 2,201–2,300 | decay | 1.91e-4 → 1.38e-4 | −0.532 / +0.425 | 0.480 | 0.00274 | 5% 5% 2% 2% 1% | −0.0302 ± 0.0010 |
+| | const | 3.00e-4 | −0.817 / +0.715 | 0.766 | 0.00790 | 25% × 5 | +0.0000 |
+| 2,301–2,400 | decay | 1.37e-4 → 8.4e-5 | −0.233 / +0.122 | 0.178 | 0.00170 | 1% 1% rank 1 rank 1 rank 1 | −0.0410 ± 0.0009 |
+| | const | 3.00e-4 | −0.822 / +0.724 | 0.773 | 0.00809 | 25% × 5 | +0.0000 |
+| 2,401–2,500 | decay | 8.3e-5 → 3.0e-5 | **−0.009 / −0.016** | −0.004 | 0.00130 | rank 1 rank 1 rank 1 none none | −0.0491 ± 0.0005 |
+| | const | 3.00e-4 | −0.822 / +0.720 | 0.770 | 0.00827 | 25% × 5 | +0.0000 |
+
+Validation at 2,500 (the two runs share `MAX_STEPS` and evaluation history): decay 2.0966, const 2.1491,
+difference **−0.0525**.
+
+Answer. With the rate constant the bounce stays as it was (lag-1 −0.82, lag-2 +0.72, front at 25%, |G|² slowly
+rising). With the rate falling linearly to 10% it fades in step with the rate: lag-1 −0.79 → −0.71 → −0.53 → −0.23
+→ −0.01, the alternating share 0.74 → 0.00, the front retreats from 25% of the ranks to rank 1 and then to nothing,
+and |G|² of the Muon part falls 6.4 times (0.0083 → 0.0013). Over the last 100 steps (rate 28% → 10% of the peak)
+successive gradients are uncorrelated. The train loss falls 0.049 below the control's and the validation loss
+0.0525 below the constant-rate run's in these 500 steps.
+
+Checks. Both runs: loss at step 2,001 equal to the horizon control's to every printed digit, steps 2,001–2,500,
+skipped / nan 0, no traceback, srun exit 0, key count 0. The printed rate of `decay` equals 3e-5 + 2.7e-4 (1 − (s
+− 2000)/500) at every step (largest relative deviation 4e-16). `const` follows the control 5707219 on 2,001–2,500
+in the mean (block means within ±0.00002) but **not digit for digit**: single steps differ by up to 0.0019 (step
+2,217). The two runs differ in the gradient-norm recorder only (on in `const`); the 15-step smoke of 12-25 had
+found the recorder leaves the losses unchanged, so over 500 steps that does not hold to the last digit. Not looked
+into further. Node-hours 2.57 + 2.55 = 5.11.
 

@@ -1,5 +1,5 @@
 # Patch: Muon with an exact, reweighted spectrum (optional set "muon-spectral", after muon-zero1;
-# launch.sh MUON_SPECTRAL=polar|power:<p>|top:<f>|damp:<f>:<a>|band:<lo>:<hi>:<a>|adapt:<gain>:<floor>|nesthead:<f>)
+# launch.sh MUON_SPECTRAL=polar|power:<p>|top:<f>|damp:<f>:<a>|band:<lo>:<hi>:<a>|adapt:<gain>:<floor>|nesthead:<f>[:<k>[:<d>[:<basis>]]])
 #
 # Problem:   to test whether Muon's equal treatment of all singular directions matters (9B Dion vs
 #            Muon, WORKLOG §7), the update must be computable with other spectral weightings.
@@ -51,11 +51,33 @@
 #            N - buf = (1 - mu)(g - buf)). Routed through mode ns (OptimizerConfig muon_spectral_nesthead >= 0
 #            / TensorParallelMuon spectral_nesthead, default -1 = off; Nesterov and TP = 1 required), like band
 #            through damp, so the lines muon-boundary-layer patches stay as they were.
+#            Nesthead look-ahead (launch.sh MUON_SPECTRAL=nesthead:<f>:<k>; 2026-12-27, analysis/2026-12-25-adaptive-
+#            link-codec THEORY_link.md section 14 point 3): the bulk gets the k-step Nesterov look-ahead
+#            mu^k buf + (1 - mu^k) g instead of heavy ball, N = N_std + (mu - mu^k) P_bulk(g - buf) = N + c P_bulk(N - buf),
+#            c = (mu - mu^k) / (1 - mu), mu = the group's momentum (orthogonalize's kwargs); the head keeps plain Muon's
+#            input. OptimizerConfig muon_spectral_nesthead_k / TensorParallelMuon spectral_nesthead_k (float >= 0,
+#            default 0 = nesthead as before, the same code path; 1 = plain Muon's input). Momentum and codec untouched.
+#            Nesthead late (launch.sh MUON_SPECTRAL=nesthead:<f>:<k>:<d>, d = 1; 2026-12-27, the bulk one step late
+#            emulated in the optimizer, without the codec's link): Newton-Schulz of N_std,n + P_bulk(L_(n-1) - N_std,n),
+#            L_n = mu^k buf_n + (1 - mu^k) g_n (nesterov_lookahead_full) kept from the previous step,
+#            P_bulk in this step's buf basis (nesterov_head_late_input; per part, Q / K / V split). OptimizerConfig
+#            muon_spectral_nesthead_late / TensorParallelMuon spectral_nesthead_late (0 or 1, default 0 = off: every
+#            earlier code path unchanged). L per Muon matrix in pinned host memory in buf's dtype (TensorParallelMuon.
+#            _nesthead_late_held, not in the state dict); the first step after a start or a load_state_dict uses N_std.
+#            The momentum buffer and its update are untouched.
+#            Nesthead late basis (launch.sh MUON_SPECTRAL=nesthead:<f>:<k>:1:<basis>; 2026-12-27): whose top singular
+#            directions span the head of the late input. OptimizerConfig muon_spectral_nesthead_basis /
+#            TensorParallelMuon spectral_nesthead_basis: "buf" (default: this step's momentum, the code path above
+#            unchanged), "nest" (this step's N_std), "prev" (S_(n-1) = mu^2 buf_(n-1) + (1 - mu^2) g_(n-1), the codec
+#            link's basis rule; nesthead_head_factors of S_n per part kept for step n + 1 in pinned host memory, fp64,
+#            8 h (max(m, n) + min(m, n)) B per part, TensorParallelMuon._nesthead_basis_held, not in the state dict;
+#            load_state_dict clears it). nesterov_head_late_input_in = nesterov_head_late_input with the head's basis
+#            given (a matrix or its factors). nest / prev need late 1.
 # Porting:   TensorParallelMuon.__init__, orthogonalize and _adaptive_muon_config_to_kwargs in
 #            megatron/core/optimizer/emerging_optimizers.py.
 #
 diff --git a/megatron/core/optimizer/emerging_optimizers.py b/megatron/core/optimizer/emerging_optimizers.py
-index 53ac956..47a4830 100644
+index 53ac956..c523809 100644
 --- a/megatron/core/optimizer/emerging_optimizers.py
 +++ b/megatron/core/optimizer/emerging_optimizers.py
 @@ -9,7 +9,10 @@ To add a new emerging optimizer:
@@ -69,7 +91,7 @@ index 53ac956..47a4830 100644
  from dataclasses import dataclass, field
  from typing import Any, Callable, Dict, Literal, Optional, get_args
  
-@@ -157,6 +160,401 @@ _EMERGING_OPTIMIZERS: Dict[str, EmergingOptimizerEntry] = {}
+@@ -157,6 +160,527 @@ _EMERGING_OPTIMIZERS: Dict[str, EmergingOptimizerEntry] = {}
  # ===========================================================================
  
  
@@ -175,7 +197,9 @@ index 53ac956..47a4830 100644
 +
 +
 +@torch.no_grad()
-+def nesterov_head_input(nest: torch.Tensor, buf: torch.Tensor, frac: float) -> torch.Tensor:
++def nesterov_head_input(
++    nest: torch.Tensor, buf: torch.Tensor, frac: float, lookahead: float = 0.0, mu: Optional[float] = None
++) -> torch.Tensor:
 +    """Muon's Nesterov input with the fresh gradient kept only in the head of the momentum's spectrum.
 +
 +    2026-12-24, launch.sh MUON_SPECTRAL=nesthead:<frac> (way 3 of the dictionary / index splits). Muon with
@@ -193,16 +217,29 @@ index 53ac956..47a4830 100644
 +    a QR of buf times them (the span of U_h, orthonormal to rounding; if buf has rank < h, arbitrary within
 +    buf's null space). h = k (frac = 1): ``nest`` itself (plain Muon); h = 0 (frac = 0): ``buf`` itself (what
 +    nesterov=False orthogonalizes). Computed in fp64, returned in nest's dtype; ``buf`` is not modified.
++
++    ``lookahead`` = k (2026-12-27, launch.sh MUON_SPECTRAL=nesthead:<frac>:<k>; analysis/2026-12-25-adaptive-link-codec
++    THEORY_link.md section 14, point 3): the bulk gets the k-step look-ahead mu^k buf + (1 - mu^k) g instead of heavy
++    ball, the head plain Muon's input as before:
++
++        N_std + (mu - mu^k) P_bulk(g - buf) = nest + c P_bulk(nest - buf),  c = (mu - mu^k) / (1 - mu),
++
++    ``mu`` = the momentum of the lerp (needed for k != 0 only). k = 0 (default): the code path above, unchanged
++    (c = -1); k = 1: ``nest`` itself (c = 0, plain Muon); h = 0 with k != 0: nest + c (nest - buf) everywhere.
 +    """
++    if lookahead != 0.0 and lookahead != 1.0:
++        coeff = nesterov_lookahead_coeff(mu, lookahead)
 +    b = buf.double()
 +    wide = b.size(0) < b.size(1)
 +    if wide:
 +        b = b.t()
 +    k = b.size(1)  # min(m, n); b is m x k with m >= k
 +    h = min(k, max(0, math.ceil(frac * k)))
-+    if h >= k:
++    if h >= k or lookahead == 1.0:
 +        return nest
 +    if h == 0:
++        if lookahead != 0.0:  # P_bulk = I: mu^k buf + (1 - mu^k) g everywhere
++            return (nest.double() + coeff * (nest.double() - buf.double())).to(nest.dtype)
 +        return buf
 +    _, vecs = torch.linalg.eigh(b.t() @ b)  # ascending
 +    v = vecs[:, -h:]  # top h singular vectors on the smaller side, k x h
@@ -214,7 +251,118 @@ index 53ac956..47a4830 100644
 +    x = x - (x @ v) @ v.t()  # P_bulk(nest - buf)
 +    if wide:
 +        x = x.t()
++    if lookahead != 0.0:  # k-step look-ahead in the bulk
++        return (nest.double() + coeff * x).to(nest.dtype)
 +    return (nest.double() - x).to(nest.dtype)
++
++
++def nesterov_lookahead_coeff(mu: Optional[float], lookahead: float) -> float:
++    """c = (mu - mu^k) / (1 - mu), so that N_std + (mu - mu^k)(g - buf) = nest + c (nest - buf) (nesterov_head_input)."""
++    if mu is None or not 0.0 <= mu < 1.0:
++        raise ValueError(f"nesthead look-ahead k needs a momentum 0 <= mu < 1, got {mu}")
++    if not (math.isfinite(lookahead) and lookahead >= 0.0):
++        raise ValueError(f"nesthead look-ahead needs a number k >= 0, got {lookahead}")
++    return (mu - mu ** lookahead) / (1.0 - mu)
++
++
++def nesterov_lookahead_full(nest: torch.Tensor, buf: torch.Tensor, lookahead: float, mu: Optional[float]) -> torch.Tensor:
++    """The k-step look-ahead on the whole matrix, mu^k buf + (1 - mu^k) g = nest + c (nest - buf), c = nesterov_lookahead_coeff.
++
++    2026-12-27, nesthead late (launch.sh MUON_SPECTRAL=nesthead:<frac>:<k>:1): L_n, kept for step n + 1. ``nest`` = Muon's
++    Nesterov input g.lerp(buf, mu), ``buf`` = the momentum after this step's lerp. Computed in fp64, returned in buf's dtype;
++    k = 1 gives nest exactly (c = 0), k = 0 gives buf (c = -1).
++    """
++    c = nesterov_lookahead_coeff(mu, lookahead)
++    n = nest.double()
++    return (n + c * (n - buf.double())).to(buf.dtype)
++
++
++def nesterov_head_late_input(nest: torch.Tensor, buf: torch.Tensor, late: torch.Tensor, frac: float) -> torch.Tensor:
++    """Muon's Nesterov input in the head of the momentum's spectrum and ``late`` in the bulk: nest + P_bulk(late - nest).
++
++    2026-12-27, nesthead late (launch.sh MUON_SPECTRAL=nesthead:<frac>:<k>:1): the bulk of the update one step late,
++    emulated in the optimizer without a link. With late = L_(n-1) = mu^k buf_(n-1) + (1 - mu^k) g_(n-1) (nesterov_lookahead_full of
++    the previous step) this is
++
++        P_head(N_std,n) + P_bulk(L_(n-1)),  P_bulk(X) = (I - U_h U_h^T) X (I - V_h V_h^T),
++
++    U_h, V_h = the top h = ceil(frac min(m, n)) singular directions of ``buf`` (this step's momentum), computed as in
++    nesterov_head_input. The momentum itself stays on time. h = min(m, n): ``nest`` itself; h = 0: ``late`` (in nest's
++    dtype). Computed in fp64, returned in nest's dtype; no argument is modified.
++    """
++    b = buf.double()
++    wide = b.size(0) < b.size(1)
++    if wide:
++        b = b.t()
++    k = b.size(1)  # min(m, n); b is m x k with m >= k
++    h = min(k, max(0, math.ceil(frac * k)))
++    if h >= k:
++        return nest
++    if h == 0:
++        return late.to(nest.dtype)
++    _, vecs = torch.linalg.eigh(b.t() @ b)  # ascending
++    v = vecs[:, -h:]  # top h singular vectors on the smaller side, k x h
++    u, _ = torch.linalg.qr(b @ v)  # orthonormal basis of the top h on the larger side, m x h
++    x = late.double() - nest.double()
++    if wide:
++        x = x.t()
++    x = x - u @ (u.t() @ x)
++    x = x - (x @ v) @ v.t()  # P_bulk(late - nest)
++    if wide:
++        x = x.t()
++    return (nest.double() + x).to(nest.dtype)
++
++
++def nesthead_head_factors(src: torch.Tensor, frac: float) -> Optional[tuple[torch.Tensor, torch.Tensor]]:
++    """The head's basis of nesterov_head_late_input taken from ``src``: (u, v) in fp64, src oriented tall (wide transposed).
++
++    2026-12-27, nesthead late basis (launch.sh MUON_SPECTRAL=nesthead:<frac>:<k>:1:<basis>): v = the top h = ceil(frac k)
++    singular vectors of src on its smaller side (k x h, k = min(m, n)), u = an orthonormal basis of src v on the larger
++    side (max(m, n) x h), computed with the operations nesterov_head_input / nesterov_head_late_input use for buf. None
++    when h = 0 or h = k (no basis is needed there). ``src`` is not modified.
++    """
++    b = src.double()
++    if b.size(0) < b.size(1):
++        b = b.t()
++    k = b.size(1)  # min(m, n); b is m x k with m >= k
++    h = min(k, max(0, math.ceil(frac * k)))
++    if h == 0 or h >= k:
++        return None
++    _, vecs = torch.linalg.eigh(b.t() @ b)  # ascending
++    v = vecs[:, -h:]  # top h singular vectors on the smaller side, k x h
++    u, _ = torch.linalg.qr(b @ v)  # orthonormal basis of the top h on the larger side, m x h
++    return u, v
++
++
++def nesterov_head_late_input_in(nest: torch.Tensor, late: torch.Tensor, frac: float, head) -> torch.Tensor:
++    """nesterov_head_late_input with the head's basis given instead of buf's: nest + P_bulk(late - nest).
++
++    2026-12-27, nesthead late basis (launch.sh MUON_SPECTRAL=nesthead:<frac>:<k>:1:<basis>). ``head`` = a matrix of nest's
++    shape (its top h singular directions, computed as nesterov_head_late_input computes buf's, so that
++    nesterov_head_late_input_in(nest, late, frac, S) = nesterov_head_late_input(nest, S, late, frac); basis nest: N_std,n)
++    or factors (u, v) as nesthead_head_factors returns them (basis prev: kept from the previous step). h = min(m, n):
++    ``nest`` itself; h = 0: ``late`` (in nest's dtype); neither uses ``head``. Computed in fp64, returned in nest's dtype;
++    no argument is modified.
++    """
++    wide = nest.size(0) < nest.size(1)
++    k = min(nest.size(0), nest.size(1))
++    h = min(k, max(0, math.ceil(frac * k)))
++    if h >= k:
++        return nest
++    if h == 0:
++        return late.to(nest.dtype)
++    factors = nesthead_head_factors(head, frac) if isinstance(head, torch.Tensor) else head
++    if factors is None:
++        raise RuntimeError("nesthead late basis: no head factors although 0 < h < min(m, n)")
++    u, v = factors
++    x = late.double() - nest.double()
++    if wide:
++        x = x.t()
++    x = x - u @ (u.t() @ x)
++    x = x - (x @ v) @ v.t()  # P_bulk(late - nest)
++    if wide:
++        x = x.t()
++    return (nest.double() + x).to(nest.dtype)
 +
 +
 +class SpectralStepAdapter:
@@ -471,7 +619,7 @@ index 53ac956..47a4830 100644
  class TensorParallelMuon(OrthogonalizedOptimizer):
      """Tensor Parallel Muon optimizer."""
  
-@@ -178,9 +576,25 @@ class TensorParallelMuon(OrthogonalizedOptimizer):
+@@ -178,9 +702,28 @@ class TensorParallelMuon(OrthogonalizedOptimizer):
          extra_scale_factor: float = 1.0,
          pg_collection: Optional[ProcessGroupCollection] = None,
          tp_mode: Literal["blockwise", "duplicated", "distributed"] = "duplicated",
@@ -485,6 +633,9 @@ index 53ac956..47a4830 100644
 +        spectral_every: int = 1,
 +        spectral_lo: float = 0.0,
 +        spectral_nesthead: float = -1.0,
++        spectral_nesthead_k: float = 0.0,
++        spectral_nesthead_late: int = 0,
++        spectral_nesthead_basis: str = "buf",
      ) -> None:
          if num_ns_steps < 1:
              raise ValueError(f"num_ns_steps must be at least 1, got {num_ns_steps}")
@@ -497,7 +648,7 @@ index 53ac956..47a4830 100644
  
          def scaled_orthogonalize_fn(
              grad: torch.Tensor,
-@@ -208,6 +622,68 @@ class TensorParallelMuon(OrthogonalizedOptimizer):
+@@ -208,6 +751,97 @@ class TensorParallelMuon(OrthogonalizedOptimizer):
              scale_factor = get_muon_scale_factor(size[0], size[1], mode=scale_mode)
              return orth_grad * scale_factor * extra_scale_factor
  
@@ -538,6 +689,35 @@ index 53ac956..47a4830 100644
 +            ):
 +                raise ValueError("muon_spectral_nesthead supports tensor parallel size 1 only (no GTP remat)")
 +            self.spectral_nesthead = float(spectral_nesthead)
++        # nesthead k (launch.sh MUON_SPECTRAL=nesthead:<frac>:<k>, 2026-12-27): the bulk gets the k-step look-ahead
++        # mu^k buf + (1 - mu^k) g; 0 = heavy ball (nesthead as before, the same code path), 1 = plain Muon
++        self.spectral_nesthead_k = float(spectral_nesthead_k)
++        if self.spectral_nesthead_k != 0.0:
++            if self.spectral_nesthead is None:
++                raise ValueError("muon_spectral_nesthead_k needs muon_spectral_nesthead >= 0 (mode nesthead)")
++            nesterov_lookahead_coeff(momentum, self.spectral_nesthead_k)  # raises unless 0 <= mu < 1 and k >= 0
++        # nesthead late (launch.sh MUON_SPECTRAL=nesthead:<frac>:<k>:1, 2026-12-27): the bulk gets the previous step's
++        # k-step look-ahead L_(n-1) (nesterov_head_late_input), the head and the momentum stay on time. L lives in pinned
++        # host memory in the momentum's dtype (_nesthead_late_held, not in the state dict: the first step after a start
++        # or a load uses N_std). 0 = off (the code paths above unchanged)
++        self.spectral_nesthead_late = int(spectral_nesthead_late)
++        self._nesthead_late_held = {}
++        if self.spectral_nesthead_late not in (0, 1) or self.spectral_nesthead_late != spectral_nesthead_late:
++            raise ValueError(f"muon_spectral_nesthead_late must be 0 or 1, got {spectral_nesthead_late!r}")
++        if self.spectral_nesthead_late:
++            if self.spectral_nesthead is None:
++                raise ValueError("muon_spectral_nesthead_late needs muon_spectral_nesthead >= 0 (mode nesthead)")
++            nesterov_lookahead_coeff(momentum, self.spectral_nesthead_k)  # raises unless 0 <= mu < 1 (k = 0 too)
++        # nesthead late basis (launch.sh MUON_SPECTRAL=nesthead:<frac>:<k>:1:<basis>, 2026-12-27): whose top singular directions
++        # span the head of the late input. "buf" (default) = this step's momentum (the code path above unchanged), "nest" =
++        # this step's N_std, "prev" = S_(n-1) = mu^2 buf_(n-1) + (1 - mu^2) g_(n-1) (the codec link's basis rule), its head
++        # factors kept from the previous step in pinned host memory in fp64 (_nesthead_basis_held, not in the state dict)
++        self.spectral_nesthead_basis = spectral_nesthead_basis
++        self._nesthead_basis_held = {}
++        if spectral_nesthead_basis not in ("buf", "nest", "prev"):
++            raise ValueError(f"muon_spectral_nesthead_basis must be buf, nest or prev, got {spectral_nesthead_basis!r}")
++        if spectral_nesthead_basis != "buf" and not self.spectral_nesthead_late:
++            raise ValueError("muon_spectral_nesthead_basis nest / prev needs muon_spectral_nesthead_late = 1")
 +
 +        def damped_update_fn(
 +            grad: torch.Tensor,
@@ -566,16 +746,16 @@ index 53ac956..47a4830 100644
          self.pg_collection = pg_collection
          self.tp_mode = tp_mode
          self.split_qkv = split_qkv
-@@ -278,6 +754,8 @@ class TensorParallelMuon(OrthogonalizedOptimizer):
+@@ -278,6 +912,8 @@ class TensorParallelMuon(OrthogonalizedOptimizer):
          Returns:
              The orthogonalized gradient tensor.
          """
 +        if self.spectral_nesthead is not None:  # muon-spectral nesthead: the fresh term in the head only
-+            grad = self._nesthead_input(p, grad)
++            grad = self._nesthead_input(p, grad, kwargs.get("momentum"))
          # TODO(deyuf): switch to group
          if self.pg_collection:
              tp_group = (
-@@ -314,18 +792,80 @@ class TensorParallelMuon(OrthogonalizedOptimizer):
+@@ -314,18 +950,205 @@ class TensorParallelMuon(OrthogonalizedOptimizer):
                  grad.view(num_query_groups, qkv_split_dim, -1), qkv_split_shapes, dim=1
              )
              qkv_grads = [g.reshape(-1, grad_shape[-1]) for g in qkv_grads]
@@ -616,7 +796,13 @@ index 53ac956..47a4830 100644
 +            self.spectral_adapter.end_step()
 +        return loss
 +
-+    def _nesthead_input(self, p: torch.Tensor, grad: torch.Tensor) -> torch.Tensor:
++    def load_state_dict(self, state_dict: Dict[str, Any]) -> None:
++        if self.spectral_nesthead_late:  # nesthead late: L is not in the state dict; the next step uses N_std
++            self._nesthead_late_held = {}
++            self._nesthead_basis_held = {}  # basis prev: nor are the head factors (the next step uses N_std)
++        super().load_state_dict(state_dict)
++
++    def _nesthead_input(self, p: torch.Tensor, grad: torch.Tensor, mu: Optional[float] = None) -> torch.Tensor:
 +        """Mode nesthead: the Nesterov input with the fresh gradient kept in the head of buf's spectrum only.
 +
 +        OrthogonalizedOptimizer.step lerps state["momentum_buffer"] (= buf) towards p.grad (= g) and passes
@@ -625,15 +811,24 @@ index 53ac956..47a4830 100644
 +        Q, K, V of a fused QKV matrix (split as orthogonalize splits them, then concatenated back, so its own
 +        split sees the new input), else the whole matrix. frac 0: buf itself (P_bulk = I in every part, as
 +        nesterov=False); frac 1: grad itself (plain Muon). The momentum is not changed.
++        Look-ahead k = spectral_nesthead_k (2026-12-27) with mu = the group's momentum (orthogonalize's kwargs):
++        the bulk gets mu^k buf + (1 - mu^k) g (nesterov_head_input); k 0: as before, k 1: grad itself.
 +        """
 +        frac = self.spectral_nesthead
++        lookahead = self.spectral_nesthead_k
 +        buf = self.state[p]["momentum_buffer"]
-+        if frac == 0.0:
++        if self.spectral_nesthead_late:  # late 1 (2026-12-27): before the shortcuts below (k 1 is not plain Muon here)
++            return self._nesthead_late_input(p, grad, buf, mu)
++        if lookahead == 1.0:
++            return grad
++        if frac == 0.0 and lookahead == 0.0:
 +            return buf
 +        if frac == 1.0:
 +            return grad
++        if lookahead != 0.0 and mu is None:
++            raise RuntimeError("nesthead look-ahead k: orthogonalize got no momentum in its kwargs")
 +        if not (self.split_qkv and self.is_qkv_fn(p)):  # type: ignore[misc]
-+            return nesterov_head_input(grad, buf, frac)
++            return nesterov_head_input(grad, buf, frac, lookahead, mu)
 +        grad_shape = grad.shape
 +        qkv_split_shapes = getattr(p, "qkv_split_shapes", None)
 +        if qkv_split_shapes is None:
@@ -649,17 +844,127 @@ index 53ac956..47a4830 100644
 +            torch.split(buf.view(num_query_groups, qkv_split_dim, -1), qkv_split_shapes, dim=1),
 +        )
 +        parts = [
-+            nesterov_head_input(n.reshape(-1, grad_shape[-1]), b.reshape(-1, grad_shape[-1]), frac).view(
-+                num_query_groups, -1, grad_shape[-1]
-+            )
++            nesterov_head_input(
++                n.reshape(-1, grad_shape[-1]), b.reshape(-1, grad_shape[-1]), frac, lookahead, mu
++            ).view(num_query_groups, -1, grad_shape[-1])
 +            for n, b in parts
 +        ]
 +        return torch.cat(parts, dim=1).view(grad_shape)
 +
++    def _nesthead_late_input(
++        self, p: torch.Tensor, nest: torch.Tensor, buf: torch.Tensor, mu: Optional[float]
++    ) -> torch.Tensor:
++        """Mode nesthead with late 1 (launch.sh MUON_SPECTRAL=nesthead:<frac>:<k>:1, 2026-12-27): the bulk one step late.
++
++        With M_n = mu M_(n-1) + (1 - mu) G_n (buf) and the bulk of G arriving one step late, the bulk's momentum is M_(n-1)
++        and its k-step look-ahead input L_(n-1) = mu^k M_(n-1) + (1 - mu^k) G_(n-1) (= N^(k-1)_n - (1 - mu^k)(G_n - G_(n-1))).
++        So no link is needed: the momentum stays as it is (on time), L_n = nesterov_lookahead_full(nest, buf) is kept for
++        the next step, and Newton-Schulz gets N_std,n + P_bulk(L_(n-1) - N_std,n) (nesterov_head_late_input; P_bulk in
++        this step's buf basis, per separately orthogonalized part: Q, K, V of a fused QKV matrix split as _nesthead_input
++        splits them). First step after a start or a load (no L yet): N_std. k = 1 emulates plain Muon with the bulk one
++        step late, k = 2 the two-step look-ahead with the bulk one step late. L is kept per matrix in pinned host memory
++        in buf's dtype (4 B per value for fp32 buf) and copied to the device for this step only (blocking copies).
++        Basis (spectral_nesthead_basis, 2026-12-27): "buf" as above; "nest": the head from this step's N_std
++        (nesterov_head_late_input_in); "prev": from S_(n-1) = mu^2 buf_(n-1) + (1 - mu^2) g_(n-1), factors kept at step n - 1
++        (_nesthead_prev_heads); the first step after a start or a load has neither L nor factors and uses N_std.
++        """
++        if mu is None:
++            raise RuntimeError("nesthead late: orthogonalize got no momentum in its kwargs")
++        held = self._nesthead_late_held.get(p)
++        late = None if held is None else held.to(nest.device)  # L_(n-1)
++        cur = nesterov_lookahead_full(nest, buf, self.spectral_nesthead_k, mu)  # L_n
++        if held is None:
++            held = torch.empty(cur.shape, dtype=cur.dtype, device="cpu", pin_memory=cur.is_cuda)
++            self._nesthead_late_held[p] = held
++        held.copy_(cur)
++        basis = self.spectral_nesthead_basis
++        heads = self._nesthead_prev_heads(p, nest, buf, cur, mu) if basis == "prev" else None  # factors of S_(n-1)
++        del cur
++        if late is None or (basis == "prev" and heads is None):
++            return nest
++        frac = self.spectral_nesthead
++        if not (self.split_qkv and self.is_qkv_fn(p)):  # type: ignore[misc]
++            if basis == "buf":
++                return nesterov_head_late_input(nest, buf, late, frac)
++            return nesterov_head_late_input_in(nest, late, frac, nest if basis == "nest" else heads[0])
++        grad_shape = nest.shape
++        qkv_split_shapes = getattr(p, "qkv_split_shapes", None)
++        if qkv_split_shapes is None:
++            qkv_split_shapes = self.qkv_split_shapes
++        if qkv_split_shapes is None or grad_shape[0] % sum(qkv_split_shapes) != 0:
++            raise RuntimeError(
++                f"Muon QKV split (nesthead late): grad_shape={tuple(grad_shape)}, split_shapes={qkv_split_shapes}"
++            )
++        qkv_split_dim = sum(qkv_split_shapes)
++        num_query_groups = grad_shape[0] // qkv_split_dim
++        parts = zip(
++            *(torch.split(x.view(num_query_groups, qkv_split_dim, -1), qkv_split_shapes, dim=1) for x in (nest, buf, late))
++        )
++        if basis != "buf":  # the head from this part's N_std (nest) or from its kept factors (prev)
++            out = []
++            for j, (n, _, l) in enumerate(parts):
++                n = n.reshape(-1, grad_shape[-1])
++                out.append(nesterov_head_late_input_in(
++                    n, l.reshape(-1, grad_shape[-1]), frac, n if basis == "nest" else heads[j]
++                ).view(num_query_groups, -1, grad_shape[-1]))
++            return torch.cat(out, dim=1).view(grad_shape)
++        parts = [
++            nesterov_head_late_input(
++                n.reshape(-1, grad_shape[-1]), b.reshape(-1, grad_shape[-1]), l.reshape(-1, grad_shape[-1]), frac
++            ).view(num_query_groups, -1, grad_shape[-1])
++            for n, b, l in parts
++        ]
++        return torch.cat(parts, dim=1).view(grad_shape)
++
++    def _nesthead_parts(self, p: torch.Tensor, x: torch.Tensor) -> list:
++        """x (p's shape) as Muon's separately orthogonalized 2-D parts: Q, K, V of a fused QKV matrix (split as
++        _nesthead_late_input splits them), else [x]."""
++        if not (self.split_qkv and self.is_qkv_fn(p)):  # type: ignore[misc]
++            return [x]
++        qkv_split_shapes = getattr(p, "qkv_split_shapes", None)
++        if qkv_split_shapes is None:
++            qkv_split_shapes = self.qkv_split_shapes
++        if qkv_split_shapes is None or x.shape[0] % sum(qkv_split_shapes) != 0:
++            raise RuntimeError(
++                f"Muon QKV split (nesthead late basis): shape={tuple(x.shape)}, split_shapes={qkv_split_shapes}"
++            )
++        qkv_split_dim = sum(qkv_split_shapes)
++        groups = x.shape[0] // qkv_split_dim
++        return [t.reshape(-1, x.shape[-1]) for t in torch.split(x.view(groups, qkv_split_dim, -1), qkv_split_shapes, dim=1)]
++
++    def _nesthead_prev_heads(
++        self, p: torch.Tensor, nest: torch.Tensor, buf: torch.Tensor, cur: torch.Tensor, mu: float
++    ) -> Optional[list]:
++        """Basis prev (2026-12-27): the head factors (u, v) per part kept at the previous step (None before the first
++        step and after a load), and keeps this step's for the next one: the factors of S_n = mu^2 buf_n + (1 - mu^2) g_n
++        (nesterov_lookahead_full with k = 2; ``cur`` = L_n is S_n when k = 2), the codec link's rule (Basis.build of
++        mu^2 M + (1 - mu^2) g after a step, for the next step's cut). Per part nesthead_head_factors (None where h is 0 or
++        min(m, n)); held in pinned host memory in fp64, 8 h (max(m, n) + min(m, n)) B per part with h = ceil(frac min(m, n)),
++        and copied to the device for this step only (blocking copies): 0 B resident on the GPU."""
++        held = self._nesthead_basis_held.get(p)
++        prev = None if held is None else [
++            None if f is None else (f[0].to(nest.device), f[1].to(nest.device)) for f in held
++        ]
++        src = cur if self.spectral_nesthead_k == 2.0 else nesterov_lookahead_full(nest, buf, 2.0, mu)
++        new = [nesthead_head_factors(s, self.spectral_nesthead) for s in self._nesthead_parts(p, src)]
++        if held is None:
++            held = [
++                None if f is None else tuple(  # the factors' own strides: the device copy multiplies as they do
++                    torch.empty_strided(t.shape, t.stride(), dtype=t.dtype, device="cpu", pin_memory=t.is_cuda) for t in f
++                )
++                for f in new
++            ]
++            self._nesthead_basis_held[p] = held
++        for kept, f in zip(held, new):
++            if f is not None:
++                kept[0].copy_(f[0])
++                kept[1].copy_(f[1])
++        return prev
++
  
  class TensorParallelAdaptiveMuon(TensorParallelMuon, AdaptiveMuon):
      """Tensor Parallel Adaptive Muon optimizer.
-@@ -444,6 +984,16 @@ def _muon_config_to_kwargs(config, model_chunks, pg_collection) -> Dict[str, Any
+@@ -444,6 +1267,19 @@ def _muon_config_to_kwargs(config, model_chunks, pg_collection) -> Dict[str, Any
  def _adaptive_muon_config_to_kwargs(config, model_chunks, pg_collection) -> Dict[str, Any]:
      """Convert OptimizerConfig to TensorParallelAdaptiveMuon constructor kwargs."""
      kwargs = _muon_config_to_kwargs(config, model_chunks, pg_collection)
@@ -673,14 +978,17 @@ index 53ac956..47a4830 100644
 +    kwargs.pop("spectral_every", None)
 +    kwargs.pop("spectral_lo", None)
 +    kwargs.pop("spectral_nesthead", None)
++    kwargs.pop("spectral_nesthead_k", None)
++    kwargs.pop("spectral_nesthead_late", None)
++    kwargs.pop("spectral_nesthead_basis", None)
      kwargs.update(_kwargs_from_config(TensorParallelAdaptiveMuon, "adaptive_muon", config))
      return kwargs
  
 diff --git a/megatron/core/optimizer/optimizer_config.py b/megatron/core/optimizer/optimizer_config.py
-index 24f9a03..87b1075 100644
+index 24f9a03..c723639 100644
 --- a/megatron/core/optimizer/optimizer_config.py
 +++ b/megatron/core/optimizer/optimizer_config.py
-@@ -285,6 +285,55 @@ class OptimizerConfig:
+@@ -285,6 +285,73 @@ class OptimizerConfig:
      muon_extra_scale_factor: float = 1.0
      """Additional scale factor for the muon update."""
  
@@ -732,6 +1040,24 @@ index 24f9a03..87b1075 100644
 +    buf + (1 - momentum)(g - buf), P_bulk(X) = (I - U_h U_h^T) X (I - V_h V_h^T), U_h, V_h = the top
 +    ceil(frac min(m, n)) singular directions of the momentum buf (per separately orthogonalized part): the
 +    fresh gradient g enters only in the head. 0 = Nesterov off (N = buf), 1 = plain Muon (nesterov_head_input)."""
++
++    muon_spectral_nesthead_k: float = 0.0
++    """With muon_spectral_nesthead >= 0 only (launch.sh MUON_SPECTRAL=nesthead:<frac>:<k>, 2026-12-27): k >= 0, the
++    bulk of buf's spectrum gets the k-step Nesterov look-ahead momentum^k buf + (1 - momentum^k) g, i.e. Newton-Schulz
++    of N_std + (momentum - momentum^k) P_bulk(g - buf), N_std = Nesterov's input. 0 = heavy ball in the bulk (nesthead
++    as before, the same code path), 1 = plain Muon, 2 / 3 = two / three steps of look-ahead (nesterov_head_input)."""
++
++    muon_spectral_nesthead_late: int = 0
++    """With muon_spectral_nesthead >= 0 only (launch.sh MUON_SPECTRAL=nesthead:<frac>:<k>:<d>, 2026-12-27): d = 1 emulates the
++    bulk of the update arriving one step late, without a link: Newton-Schulz of N_std,n + P_bulk(L_(n-1) - N_std,n), L_n =
++    momentum^k buf_n + (1 - momentum^k) g_n kept from the previous step in pinned host memory (buf's dtype), P_bulk in this
++    step's buf basis; the momentum stays on time; the first step after a start or a load uses N_std. 0 = off (default)."""
++
++    muon_spectral_nesthead_basis: str = "buf"
++    """With muon_spectral_nesthead_late = 1 only (launch.sh MUON_SPECTRAL=nesthead:<frac>:<k>:1:<basis>, 2026-12-27): whose top
++    singular directions span the head of the late input. "buf" (default) = this step's momentum (as above), "nest" = this
++    step's Nesterov input N_std,n, "prev" = momentum^2 buf_(n-1) + (1 - momentum^2) g_(n-1) (the codec link's basis rule;
++    its head factors kept from the previous step in pinned host memory, fp64, not in the state dict)."""
 +
      muon_scalar_optimizer: str = 'adam'
      """Optimizer for nonlinear parameters (embeddings, biases, norms) when using muon.

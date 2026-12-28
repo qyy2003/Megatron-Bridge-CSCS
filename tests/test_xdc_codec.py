@@ -191,6 +191,34 @@ One node, two GPUs, one process per "datacenter":
    EMA; lag:2 and headlag:2+lag:1 with extrap 0.5:2: the raw difference over two steps bitwise; ownhead:1+tail:25:2 and
    ownhead2:1+tail:25:2 with kappa_m 1 against H, T and the EMA in float64; (c) lag:2, lag:2 extrap 1, headlag:2+lag:1
    extrap 1, ownhead:1+tail:25:2 extrap 1 = the L13 module (capstor code snapshot p-a7c74e4388c8, sha256 checked) bitwise.
+24. Head from a snapshot of the first k microbatches (brief S5, 2026-12-27; part 2): run_link(micro=K) accumulates K
+   microbatch gradients per step in the bf16 buffer and calls on_forward before every one (validation calls in between).
+   (a) parse_snap, configure refusals (no per:1 / lag:d pattern, gap head, catch-up, extrapolations) and acceptance; the
+   step's k: a phi with non-integer k stops the run, validation is ignored, K followed from step to step, a K changing
+   within a step stops; the snapshot's reduce-scatter in an instance of two ranks (SUM, AVG) = the scaled copies' sum to
+   bf16 rounding, the buffer untouched; refusals (reduction under way, main_grad outside the buffer, fp32 accumulation);
+   a run without on_forward stops at the first coded exchange. (b) per:1 / lag:1 with snap 1:1 = per:1 / lag:1 bitwise
+   (messages, eps, sums, momenta, weights, every CSV column but bits, bits to 1e-12); per:1 with 0.75:0.5 and 0.5:1, lag:1
+   and lag:2 with 0.75:0.5, per:1 0.75:0.5 with K 4 -> 8: E = K / k x the test's own copy of the buffer after k microbatches
+   bitwise (and the exact mean of the first k to bf16 accumulation), today's message and head piece re-encoded here from the
+   recorded state bitwise, the snapshot head re-quantized here bitwise (symbols too), message as sent = message + (head_s -
+   head piece) in bf16, eps = X - message, view (per:1) / head_s_n + bulk_(n-d) (lag), telescoped total, xdc_s rows (k, K, bits_snap +
+   bits_rest = bits, hs2 and dk2 recomputed here); training's own gradient, the uncoded values and Adam bitwise as without
+   the knob; the first coded step's message = per:1's; weights identical on both. (c) per:1 and lag:1, with and without
+   microbatches = the L14 module (capstor code snapshot p-3cf1f31759dd, sha256 checked) bitwise.
+25. Lean mode with lag:d (2026-12-27, 9B G1 / D2 on 4 nodes; part 1): (a) configure: lean takes h:acc:lag:d (h 5 / 1,
+   d 1-3) and refuses every other link pattern and mode (drop, per, rand, out, pkt, lag+pkt, per+lag, alllag, headlag,
+   headlag+lag, own, own:inf, own2, ownhead, ownhead2, +tail) and lag:d with gap head, catch-up, extrap, mextrap or snap,
+   each of which configure accepts without lean. (b) 5:acc:lag:1, 5:acc:lag:2, 1:acc:lag:3 (9 steps, bins every 2, clip at
+   step 4), lean against non-lean: decoded sums, momenta, weights, Muon's input, the view as sent, message, residual,
+   head / bulk / late pieces, the pure messages' sum bitwise every step; main CSV identical but the six lean columns
+   (nan), bits included; bins CSV identical but sig2 / nu2n (below); lag_checks on the lean run. acc and D_send hold nothing that is read: in
+   the non-lean run acc is 0 after every exchange, and a non-lean run with acc and D_send set to NaN before every
+   exchange and every optimizer step is bitwise the clean run (everything above, every CSV column but timings; bins CSV
+   but sig2 / nu2n, which are within 1e-12: float64 CUDA index_add_ sums whose order varies from run to run, shown by
+   the same non-lean configuration run twice; nu2 feeds noise_caps, caps and messages stayed identical). Lean
+   keeps no acc / D_send, the late-bulk ring and the residual / previous gradient in pinned host memory, frees the
+   symbols and the shard copies (psum included) after the step.
 
 XDC_TEST_PART=1/2 or 2/2 (tests/run_xdc_adam_tests.sbatch with PARALLEL=1 and TESTS entries tests/test_xdc_codec.py:1/2,
 ...:2/2, 2026-12-26, brief L13): only the sections of that part run (part 2 = PART2 below, part 1 = the others), with
@@ -220,7 +248,7 @@ PART = os.environ.get("XDC_TEST_PART", "")  # brief L13: "1/2" or "2/2" = a subs
 OUT = os.path.join(ROOT, "logs", f"xdc-codec-unit-{os.environ.get('SLURM_JOB_ID', 'local')}" + (f"-p{PART[0]}" if PART else ""))
 # the sections of part 2 (the long glue sections of briefs L3, L4, L6, the bench and the newest), about 40% of the time
 PART2 = {"gap-pure", "gap-glue", "perlag-pure", "perlag-glue", "delay-pure", "delay-glue", "bench", "headdelay-pure",
-         "headdelay-glue", "mextrap-pure", "mextrap-glue"}
+         "headdelay-glue", "mextrap-pure", "mextrap-glue", "snap-pure", "snap-glue"}
 # the module before the two clocks (patch sha256 39a76457...; snapshot of 5598743 / 5604116)
 OLD_MODULE = os.environ.get("XDC_OLD_MODULE", "/iopsstor/scratch/cscs/yqin/mbcscs/code/mb-c0e164ed2a_mlm-a0f793dfa4_p-f5a3e8fb582d/"
                             "3rdparty/Megatron-LM/megatron/core/optimizer/xdc_codec.py")
@@ -1438,7 +1466,7 @@ def test_link_pure():
 
 
 def run_link(tag, steps, link=None, clock=None, packet=LINK_PK, extra=None, mod=None, adam=False, spy=False, adam_avg=False,
-             applied=False):
+             applied=False, micro=None, state=False, poison=False):
     """B1.4 + EF in the glue with link impairments (or a clock, or neither). Per coded step and matrix (float64 copies):
     message as sent (own view before the all-reduce, units of A), A, eps and acc after the exchange, what was dropped;
     fp32 copies for bitwise checks (A32, eps32, the full message msg32, the view in fp32 view32 and as sent view16, lag's
@@ -1451,7 +1479,16 @@ def run_link(tag, steps, link=None, clock=None, packet=LINK_PK, extra=None, mod=
     Brief L8: adam_avg (with adam): the Adam parameter's gradient depends on this rank's own Muon weights and is averaged
     over both ranks by an all-reduce before the step (R["adam_gdiff"]: it differed between the ranks on some step);
     applied: Muon's input per step and matrix (main.grad after before_step); R["wrows"]: the rows of xdc_w_r<rank>.csv;
-    R["models"], R["mains"]: the glue's model and main params after the run."""
+    R["models"], R["mains"]: the glue's model and main params after the run.
+    Brief S5: micro = K (or a function of the step index giving K): K microbatch gradients (gradient_mb / (2 K), each
+    rounded to bf16) added into the zeroed bf16 buffer, plus uncoded values in its first 8 entries, with on_forward(True,
+    K) before every microbatch (if the module has it) and two validation calls on_forward(False, K) after the step; with
+    snap in extra the buffer after k = phi K microbatches is copied (info kbuf). state: the part state before each
+    exchange (basis factors, gains, gbar, cap; info st). info snapd / sq: the module's snapshot record and head symbols;
+    R["srows"]: the rows of xdc_s_r<rank>.csv; R["ok_w"]: the Muon weights identical on both datacenters every step.
+    2026-12-27 (section 25): poison = acc and D_send set to NaN before every exchange and every before_step (proof that
+    nothing reads them); R["acc0"]: acc all zero after every exchange; lean runs skip the independent bit count here
+    (lean frees the symbols at the encode; section 25 compares the CSV bits with the non-lean run's)."""
     M = X if mod is None else mod
     out = os.path.join(OUT, tag)
     kw = dict(extra or {})
@@ -1490,13 +1527,40 @@ def run_link(tag, steps, link=None, clock=None, packet=LINK_PK, extra=None, mod=
         aopt = torch.optim.AdamW([wa], lr=1e-3, weight_decay=0.1)
     R = dict(rec=[], info=[], ok_sum=True, ok_mom=True, ok_basis=True, ok_kinds=True, zero_lost=True, n_lost=0, held=[],
              adam=[], exp_bits=defaultdict(float), dlv=defaultdict(float), blk=defaultdict(float), npk=defaultdict(float),
-             cdc=cdc, applied=[], adam_gdiff=False)
+             cdc=cdc, applied=[], adam_gdiff=False, ok_w=True, acc0=True)
+    on_fwd = getattr(M, "on_forward", None)  # brief S5 (older modules have none)
+    sphi = float(str(kw["snap"]).split(":")[0]) if kw.get("snap") else None
     for t in range(steps):
         sp_t[0] = t
         M.set_step(100 + t)
-        for name, mp in zip(names, models):
-            mp.main_grad.copy_((gradient(name, t, mp.shape) / 2).to(torch.bfloat16))
+        kbuf, Kt = None, None
+        if micro is None:
+            for name, mp in zip(names, models):
+                mp.main_grad.copy_((gradient(name, t, mp.shape) / 2).to(torch.bfloat16))
+        else:  # brief S5: K microbatches accumulated in the bf16 buffer, the codec told before every forward
+            Kt = micro(t) if callable(micro) else int(micro)
+            kt = int(round(sphi * Kt)) if sphi else None
+            grad_data.zero_()
+            for i in range(Kt):
+                if i == kt:
+                    kbuf = grad_data.clone()  # the test's own copy after k microbatches
+                if on_fwd is not None:
+                    on_fwd(True, Kt)
+                grad_data[:8].add_(torch.full((8,), 0.01 * (i + 1) * (RANK + 1), device=DEV).to(torch.bfloat16))
+                for name, mp in zip(names, models):
+                    mp.main_grad.add_((gradient_mb(name, t, i, mp.shape) / (2 * Kt)).to(torch.bfloat16))
+        st_rec = {}
+        if poison and t >= 1:  # section 25: whatever acc / D_send hold must not reach any number
+            for e in cdc.entries:
+                for b in (e.acc, e.dsend):
+                    if b is not None:
+                        b.fill_(float("nan"))
+        if state and t >= 1:  # brief S5: the part state the exchange encodes with
+            st_rec = {e.name: [(p.basis.U.clone(), p.basis.hh.clone(), p.basis.tau.clone(), p.basis.d.clone(), p.gains.clone(),
+                                p.gbar.clone(), p.cap.clone()) for p in e.parts] for e in cdc.entries}
         M.on_grad_sync(group, dist.ReduceOp.SUM)
+        if t >= 1:  # section 25: acc after the exchange
+            R["acc0"] &= all(e.acc is None or int(torch.count_nonzero(e.acc)) == 0 for e in cdc.entries)
         info = {}
         if t >= 1:
             for e in cdc.entries:
@@ -1511,7 +1575,10 @@ def run_link(tag, steps, link=None, clock=None, packet=LINK_PK, extra=None, mod=
                                     late=d.get("late"),
                                     psum32=(e.slice(e.rec.psum).float().clone() if getattr(e.rec, "psum", None) is not None
                                             else None),  # brief L9: the pure messages' mean
-                                    ms=d.get("ms"))  # brief L14: (S before, S after) of the momentum-slope extrapolation
+                                    ms=d.get("ms"),  # brief L14: (S before, S after) of the momentum-slope extrapolation
+                                    snapd=d.get("snap"), st=st_rec.get(e.name), K=Kt,  # brief S5
+                                    kbuf=e.slice(kbuf).clone() if kbuf is not None else None,
+                                    sq=[p.sq.clone() if getattr(p, "sq", None) is not None else None for p in e.parts])
             if lk is not None:
                 kind = cdc._link_now()
                 R["ok_kinds"] &= same_on_both(torch.tensor([LINK_KIND_ID[kind]], device=DEV))
@@ -1524,6 +1591,11 @@ def run_link(tag, steps, link=None, clock=None, packet=LINK_PK, extra=None, mod=
         clip = 0.8 if t == 4 else 1.0
         for mp, main in zip(models, mains):
             main.grad = mp.main_grad.float() * clip
+        if poison and t >= 1:  # section 25
+            for e in cdc.entries:
+                for b in (e.acc, e.dsend):
+                    if b is not None:
+                        b.fill_(float("nan"))
         M.before_step(opt)
         if applied:  # brief L8: what Muon steps on
             R["applied"].append({name: main.grad.clone() for name, main in zip(names, mains)})
@@ -1538,7 +1610,7 @@ def run_link(tag, steps, link=None, clock=None, packet=LINK_PK, extra=None, mod=
             muon.orthogonalize = uspy
         held = bool(hold_step())  # what LayerWise / DistributedOptimizer.step_with_ready_grads ask
         R["held"].append(held)
-        if lk is not None and t >= 1:  # bits and delivered bulk counted here from the masks (pkt) or the kind
+        if lk is not None and t >= 1 and not getattr(cdc, "lean", False):  # bits and delivered bulk counted here from the masks (pkt) or the kind
             hb, kind = cdc.hb, cdc._link_now()
             for e in cdc.entries:
                 for p in e.parts:
@@ -1561,6 +1633,9 @@ def run_link(tag, steps, link=None, clock=None, packet=LINK_PK, extra=None, mod=
                         R["dlv"][(100 + t, p.kind)] += float((S & bulk).sum())
                     elif kind == "send":
                         b = allb
+                        if getattr(cdc, "snap", None) is not None:  # brief S5: rest of today's message + snapshot head
+                            ent = X.entropy_per_bin(p.q, bm)
+                            b = X.two_clock_bits(p.sq, bm, hb, False) + sum(ent[i] + X.SIDE for i in range(hb + 1, X.NB))
                         R["dlv"][(100 + t, p.kind)] += float(bulk.sum())
                     elif kind == "head":
                         H = bm <= hb
@@ -1591,6 +1666,11 @@ def run_link(tag, steps, link=None, clock=None, packet=LINK_PK, extra=None, mod=
                               st["exp_avg_sq"].clone() if "exp_avg_sq" in st else None,
                               float(st["step"]) if "step" in st else 0.0))
         M.after_step(opt)
+        if micro is not None and on_fwd is not None:  # brief S5: validation microbatches between steps (ignored)
+            on_fwd(False, Kt)
+            on_fwd(False, Kt)
+        if micro is not None:  # brief S5: the Muon weights on both datacenters
+            R["ok_w"] &= all(same_on_both(m.detach()) for m in mains)
         R["ok_sum"] &= same_on_both(grad_data)
         R["ok_mom"] &= all(same_on_both(muon.state[p]["momentum_buffer"]) for p in mains if "momentum_buffer" in muon.state[p])
         if adam and R["adam"][-1][1] is not None:
@@ -1609,6 +1689,8 @@ def run_link(tag, steps, link=None, clock=None, packet=LINK_PK, extra=None, mod=
     R["wrows"] = list(csv.DictReader(open(path))) if os.path.exists(path) else []
     path = os.path.join(out, f"xdc_h_r{RANK:03d}.csv")  # brief L9: ownhead / ownhead2 head-agreement rows
     R["hrows"] = list(csv.DictReader(open(path))) if os.path.exists(path) else []
+    path = os.path.join(out, f"xdc_s_r{RANK:03d}.csv")  # brief S5: head snapshot rows
+    R["srows"] = list(csv.DictReader(open(path))) if os.path.exists(path) else []
     R["models"], R["mains"] = models, mains
     flags = [float(r[k]) for r in R["rows"] for k in ("mom_mismatch", "basis_mismatch") if r[k] not in ("", "nan")]
     R["flags_ok"] = all(f == 0 for f in flags) and len(flags) > 0
@@ -4143,6 +4225,463 @@ def test_mextrap_glue():
                   and same_adam and a["hrows"] == c["hrows"], f"{len(a['rows'])} rows")
 
 
+# ------------------------------------------------------------------------------------------------
+# 24. Head from a snapshot of the first k microbatches (brief S5)
+# ------------------------------------------------------------------------------------------------
+
+# the L14 module (capstor code snapshot of brief L14, p-3cf1f31759dd): reference for "without the knob unchanged"
+L14_MODULE = os.environ.get("XDC_L14_MODULE", "/capstor/scratch/cscs/yqin/mbcscs/code-l14/mb-c0e164ed2a_mlm-a0f793dfa4_p-3cf1f31759dd/"
+                            "3rdparty/Megatron-LM/megatron/core/optimizer/xdc_codec.py")
+L14_SHA256 = "caa4c7f97a6a48785bdbce4568c9859209886953188728ba279809f10f2a28e3"
+S5_STEPS = 7
+S5_K = 4
+
+
+def load_l14_module():
+    import hashlib
+
+    if not os.path.exists(L14_MODULE):
+        return None, "missing"
+    sha = hashlib.sha256(open(L14_MODULE, "rb").read()).hexdigest()
+    if sha != L14_SHA256:
+        return None, f"sha256 {sha[:16]}"
+    spec_o = importlib.util.spec_from_file_location("xdc_codec_l14", L14_MODULE)
+    mod = importlib.util.module_from_spec(spec_o)
+    spec_o.loader.exec_module(mod)
+    return mod, sha[:16]
+
+
+def gradient_mb(name, t, i, shape):
+    """Brief S5: microbatch i's gradient at step t: the step's shared signal (as gradient) plus this datacenter's own noise
+    of the microbatch (rms 1)."""
+    r, c = shape
+    seed = zlib.crc32(f"{name}:{t}".encode()) % (2**31)
+    g = torch.Generator(device=DEV)
+    g.manual_seed(seed)
+    U = torch.randn(r, 4, generator=g, device=DEV)
+    V = torch.randn(4, c, generator=g, device=DEV)
+    sig = U @ V / 4 + 0.3 * torch.randn(r, c, generator=g, device=DEV)
+    g.manual_seed(seed + 7919 * (i + 1) + 1000 * (RANK + 1))
+    return sig + torch.randn(r, c, generator=g, device=DEV)
+
+
+def test_snap_pure():
+    ok = (X.parse_snap(None) is None and X.parse_snap("") is None and X.parse_snap("0.875:0.5") == (0.875, 0.5)
+          and X.parse_snap("1:1") == (1.0, 1.0))
+    check("parse_snap: off for None / '', phi:r as floats", ok)
+    bad = []
+    for s in ("0:0.5", "1.5:0.5", "0.5:0", "0.5:-1", "0.5", "a:b", "0.5:0.5:1", "nan:1", "0.5:inf", "0.5:nan", "-0.5:1"):
+        try:
+            X.parse_snap(s)
+            bad.append(s)
+        except ValueError:
+            pass
+    check("parse_snap refuses phi outside (0, 1], r <= 0 or not finite, malformed specs", not bad, f"accepted: {bad}")
+    bad = []
+    for lk, extra in ((None, {}), ("5:acc:per:2", {}), ("5:acc:own:1", {}), ("5:acc:own:inf", {}), ("5:acc:ownhead:1", {}),
+                      ("5:acc:own2:1", {}), ("5:acc:ownhead2:1", {}), ("5:acc:alllag:2", {}), ("5:acc:headlag:2", {}),
+                      ("5:acc:headlag:2+lag:1", {}), ("5:acc:lag:1+pkt:0.3", {}), ("5:acc:per:2+lag:1", {}),
+                      ("5:acc:rand:0.5", {}), ("5:acc:out:50:5", {}), ("5:acc:pkt:0.1", {}), ("5:acc:ownhead:1+tail:25:2", {}),
+                      ("5:acc:per:2", dict(gap="head")), ("5:acc:lag:1", dict(gap="head")), ("5:acc:lag:1", dict(catchup="2")),
+                      ("5:acc:per:1", dict(catchup="0.5")), ("5:acc:lag:1", dict(extrap=1.0)), ("5:acc:lag:1", dict(mextrap=1.0))):
+        try:
+            X.configure("B", 1.4, None, ef=True, link=lk, snap="0.875:0.5", **extra)
+            bad.append((lk, extra))
+        except ValueError:
+            pass
+    check("configure refuses snap without per:1 / lag:d, and with gap head, catch-up or an extrapolation", not bad,
+          f"accepted: {bad}")
+    ok = True
+    for lk, s in (("5:acc:per:1", "0.875:0.5"), ("5:acc:lag:1", "0.75:1"), ("5:drop:lag:3", "1:1"), ("25:acc:per:1", "0.5:0.5")):
+        try:
+            X.configure("B", 1.4, None, ef=True, link=lk, snap=s)
+            ok &= X._codec.snap == X.parse_snap(s) and X._cfg.get("snap") == X.parse_snap(s)
+        except ValueError:
+            ok = False
+    check("configure accepts snap with per:1 and lag:d (acc / drop, any head size)", ok)
+    X.configure("B", 1.4, None, ef=True, link="5:acc:lag:1")
+    check("without snap: no snapshot in the configuration, snap None", X._codec.snap is None and "snap" not in X._cfg)
+    # the step's k: an integer, validation ignored, K followed, a K changing within a step refused
+    X.configure("B", 1.4, None, ef=True, link="5:acc:per:1", snap="0.75:0.5")
+    X.set_step(1)
+    X.on_forward(False, 2)
+    ok_val = X._codec.sn_mb == 0
+    msg = ""
+    try:
+        X.on_forward(True, 2)
+        ok_raise = False
+    except RuntimeError as e:
+        ok_raise, msg = True, str(e)
+    check("snap 0.75 with K = 2 (k = 1.5): on_forward stops the run with a clear message; a validation call is ignored",
+          ok_val and ok_raise and "integer" in msg and "K = 2" in msg, msg)
+    X.set_step(2)
+    for _ in range(4):
+        X.on_forward(True, 4)
+    a = (X._codec.sn_k, X._codec.sn_K, X._codec.sn_mb)
+    X.set_step(3)
+    for _ in range(8):
+        X.on_forward(True, 8)
+    b = (X._codec.sn_k, X._codec.sn_K, X._codec.sn_mb)
+    check("k = phi K follows K from step to step (K 4 -> k 3, K 8 -> k 6), set_step restarts the count",
+          a == (3, 4, 4) and b == (6, 8, 8), f"{a} {b}")
+    X.set_step(4)
+    X.on_forward(True, 4)
+    try:
+        X.on_forward(True, 8)
+        ok = False
+    except RuntimeError:
+        ok = True
+    check("a K that changes within a step stops the run", ok)
+    # the snapshot's reduce-scatter inside an instance of two ranks (both processes as one instance)
+    cdc = X._codec
+    g = torch.Generator(device=DEV)
+    g.manual_seed(31 + RANK)
+    n = 1000
+    gd = torch.randn(n, generator=g, device=DEV).to(torch.bfloat16)
+    before = gd.clone()
+    bucket = SimpleNamespace(grad_data=gd, gradient_scaling_factor=0.5, params_with_extra_main_grads=[])
+    grp = SimpleNamespace(buckets=[bucket], intra_distributed_optimizer_instance_size=WORLD,
+                          intra_distributed_optimizer_instance_rank=RANK, intra_distributed_optimizer_instance_group=dist.group.WORLD,
+                          ddp_config=SimpleNamespace(reduce_scatter_with_fp32_accumulation=False), grad_reduce_handle=None,
+                          grad_reduce_dispatched=False)
+    alls = [torch.empty_like(gd) for _ in range(WORLD)]
+    dist.all_gather(alls, gd)
+    tot = sum((a * 0.5).float() for a in alls)
+    half = n // WORLD
+    for op, div, nm in ((dist.ReduceOp.SUM, 1.0, "SUM"), (dist.ReduceOp.AVG, float(WORLD), "AVG")):
+        cdc.reduce_op = op
+        sh = cdc._snap_bucket(grp, bucket).clone()
+        want = (tot / div)[RANK * half : (RANK + 1) * half]
+        err = rel(sh.float(), want)
+        check(f"snapshot reduce-scatter ({nm}) in an instance of {WORLD} ranks: this rank's shard of the sum of the scaled "
+              f"copies, to bf16 rounding", err < 4e-3 and sh.numel() == half,
+              f"rel {err:.1e}, = round(sum) bitwise: {torch.equal(sh, want.to(torch.bfloat16))}")
+    check("snapshot reduce-scatter: the gradient buffer itself unchanged (bitwise)", torch.equal(gd, before))
+    refused = []
+    cdc.sn_k, cdc.sn_K = 3, 4
+    cdc.sn_groups = {1: SimpleNamespace(buckets=[bucket], grad_reduce_handle=None, grad_reduce_dispatched=True)}
+    for what, fn in (
+        ("a reduction under way", lambda: cdc._take_snapshot()),
+        ("main_grad outside the buffer", lambda: cdc._snap_bucket(grp, SimpleNamespace(
+            grad_data=gd, params_with_extra_main_grads=[SimpleNamespace(main_grad_copy_in_grad_buffer=torch.zeros(1))]))),
+        ("fp32 accumulation", lambda: cdc._snap_bucket(SimpleNamespace(
+            ddp_config=SimpleNamespace(reduce_scatter_with_fp32_accumulation=True)), bucket)),
+    ):
+        try:
+            fn()
+        except RuntimeError:
+            refused.append(what)
+    check("the snapshot stops the run with a reduction under way, a main_grad outside the buffer or fp32 accumulation",
+          len(refused) == 3, f"refused: {refused}")
+    msg = ""
+    try:
+        run_link("s5-nohook", 3, link="5:acc:per:1", extra=dict(snap="0.75:0.5"))
+        ok = False
+    except RuntimeError as e:
+        ok, msg = "on_forward" in str(e), str(e)
+    check("snap without the forward_step hook: the first coded exchange stops the run", ok, msg)
+
+
+def snap_checks(tag, R, phi, r, d, steps, Kf):
+    """Brief S5: every coded step and matrix against copies kept here: E, today's message and head piece re-encoded from the
+    recorded state, the snapshot head re-quantized, message as sent, eps, view, telescoped total, xdc_s rows."""
+    cdc = R["cdc"]
+    hb = cdc.hb
+    okE = okmsg = okhead = oksq = okms = okeps = okview = oklate = True
+    eE = tel = ehs = edk = 0.0
+    hs2 = defaultdict(float)
+    dk2 = defaultdict(float)
+    for e in cdc.entries:
+        prev = None
+        for t in range(1, steps):
+            st = R["info"][t][e.name]
+            sd = st["snapd"]
+            K = Kf(t)
+            k = int(round(phi * K))
+            eps0 = prev if prev is not None else torch.zeros_like(st["eps32"])
+            Ew = st["A32"] if k == K else st["kbuf"].float() * (2 * K / k)
+            okE &= sd is not None and st["K"] == K and torch.equal(sd["E"], Ew)
+            ex = sum(gradient_mb(e.name, t, i, e.shape).double() for i in range(k)) / k
+            eE = max(eE, rel(Ew.double(), ex))
+            Xin = st["A32"] + eps0
+            Xk = Ew + eps0
+            for p, fac, Xp, Kp, M0, H0, Hs, sq in zip(e.parts, st["st"], X.split_parts(Xin, e.qkv), X.split_parts(Xk, e.qkv),
+                                                     X.split_parts(sd["msg0"], e.qkv), X.split_parts(sd["head0"], e.qkv),
+                                                     X.split_parts(st["head"], e.qkv), st["sq"]):
+                T = p.transpose
+                U, hh, tau, dd, gains, gbar, cap = fac
+                B = X.Basis(U, hh, tau, dd)
+                bm = p.bmap()
+                Hf = (bm <= hb).float()
+                Xw = X.wide(Xp, T).contiguous()
+                gen = X.make_gen(DEV, "xdc", 100 + t, e.name, p.idx, RANK)
+                o = X.encode_link(Xw, B, bm, gains, gbar, cap, 1.4, gen, hb, "send", None, None, torch.bfloat16, True)
+                okmsg &= torch.equal(o["msg"], X.wide(M0, T)) and torch.equal(o["head"], X.wide(H0, T))
+                Kw = X.wide(Kp, T).contiguous()
+                stk = X.b_steps(1.4, X.s64(Kw).div(Kw.numel()).sqrt().float(), gains, gbar, cap) * r
+                gen2 = X.make_gen(DEV, "xdc" if (phi == 1 and r == 1) else "xdcsnap", 100 + t, e.name, p.idx, RANK)
+                Ck = B.fwd(Kw)
+                Chk, qk = X.quantize(Ck, stk[bm], gen2)
+                rh = B.inv(Chk * Hf)
+                hs = torch.where(torch.isfinite(rh), rh, torch.zeros_like(rh)).to(torch.bfloat16).float()
+                okhead &= torch.equal(hs, X.wide(Hs, T))
+                oksq &= sq is not None and torch.equal((qk * Hf).to(torch.int32), sq)
+                C = B.fwd(Xw)
+                hs2[(100 + t, p.kind)] += float(X.s64(hs - B.inv(C * Hf)))
+                dk2[(100 + t, p.kind)] += float(X.s64((Ck - C) * Hf))
+            ms = (sd["msg0"] + (st["head"] - sd["head0"])).to(torch.bfloat16).float()
+            okms &= torch.equal(st["msg32"], ms) and torch.equal(st["bulk"], sd["msg0"] - sd["head0"])
+            okeps &= torch.equal(st["eps32"], Xin - ms)
+            if d == 0:
+                okview &= torch.equal(st["view16"], (ms / 2).to(st["view16"].dtype))
+            else:
+                want = R["info"][t - d][e.name]["bulk"] if t - d >= 1 else None
+                oklate &= (st["late"] is None) == (want is None) and (want is None or torch.equal(st["late"], want))
+                v = st["head"] + want if want is not None else st["head"]
+                okview &= torch.equal(st["view32"], v) and torch.equal(st["view16"], (v / 2).to(st["view16"].dtype))
+            prev = st["eps32"]
+        sm = sum(R["info"][t][e.name]["msg32"].double() for t in range(1, steps)) + prev.double()
+        sa = sum(R["info"][t][e.name]["A32"].double() for t in range(1, steps))
+        tel = max(tel, rel(sm, sa))
+    check(f"{tag}: E = K / k x the copy of the buffer after k microbatches kept here, bitwise (k = K: A)", okE)
+    check(f"{tag}: E = the mean of the first k microbatch gradients to the bf16 buffer's rounding", eE < 1e-2, f"max rel {eE:.1e}")
+    check(f"{tag}: today's message and its head piece = re-encoded here from the recorded state, bitwise", okmsg)
+    check(f"{tag}: the snapshot's head piece = re-quantized here (r x the step rule on X_k, its dither stream), bitwise; "
+          f"head symbols bitwise", okhead and oksq)
+    check(f"{tag}: message as sent = today's message + (snapshot head - its head piece) in bf16, bulk = message - head piece, "
+          f"bitwise", okms)
+    check(f"{tag}: eps = A + eps_prev - message as sent, bitwise", okeps)
+    if d == 0:
+        check(f"{tag}: view as sent = message as sent / 2 in bf16, bitwise", okview)
+    else:
+        check(f"{tag}: view = snapshot head of n + bulk of n - {d} (fp32, as sent its bf16 / 2), the late bulk = the bulk piece "
+              f"of n - {d}, none before step 1 + {d}, bitwise", okview and oklate)
+    check(f"{tag}: telescoped total: sum of the messages as sent + final eps = sum of A", tel < 1e-5, f"max rel {tel:.1e}")
+    csv_bits = {(int(x["step"]), x["kind"]): float(x["bits"]) for x in R["rows"]}
+    ok_rows = len(R["srows"]) == len(R["rows"]) and len(R["srows"]) > 0
+    for x in R["srows"]:
+        key = (int(x["step"]), x["kind"])
+        K = Kf(key[0] - 100)
+        ok_rows &= int(x["K"]) == K and int(x["k"]) == int(round(phi * K))
+        ok_rows &= abs(float(x["bits_snap"]) + float(x["bits_rest"]) - csv_bits[key]) <= 1e-12 * csv_bits[key]
+        ok_rows &= all(math.isfinite(float(x[c])) and float(x[c]) > 0 for c in ("bits_snap", "bits_rest", "hs2", "hx2", "cap2"))
+        ehs = max(ehs, abs(float(x["hs2"]) - hs2[key]) / hs2[key])
+        edk = max(edk, abs(float(x["dk2"]) - dk2[key]) / max(dk2[key], 1e-30))
+    check(f"{tag}: xdc_s rows for every coded step and kind: k, K, bits_snap + bits_rest = the main CSV's bits",
+          ok_rows, f"{len(R['srows'])} rows")
+    check(f"{tag}: xdc_s hs2 = |head_s - H(X)|^2 and dk2 = |H(X_k) - H(X)|^2 recomputed here", ehs < 1e-6 and edk < 1e-6,
+          f"rel {ehs:.1e} / {edk:.1e}")
+    berr = max(abs(float(x["bits"]) - R["exp_bits"][(int(x["step"]), x["kind"])]) / R["exp_bits"][(int(x["step"]), x["kind"])]
+               for x in R["rows"])
+    check(f"{tag}: CSV bits = today's message outside the head + the snapshot's head symbols (own count)", berr < 1e-9,
+          f"max rel {berr:.1e}")
+    rat = [float(x["hs2"]) / float(x["cap2"]) for x in R["srows"]]
+    print(f"[r{RANK}] {tag}: bits/value {R['bits']:.4f}, hs2/cap2 mean {sum(rat) / len(rat):.3f} (desk law "
+          f"{2 * (1 / phi - 1) + r * r:.3f} at the cap)", flush=True)
+
+
+def snap_same_as(tag, R, P, steps):
+    """Brief S5: training's own gradient, the uncoded values and the Adam parameter bitwise as in the run without the knob P;
+    the first coded step's message = P's; weights identical on both datacenters."""
+    okA = all(torch.equal(R["info"][t][n]["A32"], P["info"][t][n]["A32"]) for t in range(1, steps) for n in R["info"][t])
+    okU = all(torch.equal(a[0][:8], b[0][:8]) for a, b in zip(R["rec"], P["rec"])) and len(R["rec"]) == steps
+    okD = all(torch.equal(x[0], y[0]) for x, y in zip(R["adam"], P["adam"])) and len(R["adam"]) == steps
+    ok1 = all(torch.equal(R["info"][1][n]["snapd"]["msg0"], P["info"][1][n]["msg32"]) for n in R["info"][1])
+    check(f"{tag}: training's own gradient (the reduced buffer at the exchange) bitwise as without the knob, every step", okA)
+    check(f"{tag}: uncoded values exchanged exactly and Adam parameter bitwise as without the knob, every step", okU and okD)
+    check(f"{tag}: first coded step (same state): today's message = per:1's bitwise", ok1)
+    check(f"{tag}: Muon weights identical on both datacenters every step", R["ok_w"])
+
+
+def test_snap_glue():
+    steps, K = S5_STEPS, S5_K
+    keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+    keep_nb = [f for f in keep if f != "bits"]
+    P1 = run_link("s5-per1-mb", steps, link="5:acc:per:1", micro=K, adam=True)
+    G1 = run_link("s5-lag1-mb", steps, link="5:acc:lag:1", micro=K, adam=True)
+    # phi = 1, r = 1 (the message's own dither stream): per:1 / lag:1 bitwise
+    for spec, ref in (("5:acc:per:1", P1), ("5:acc:lag:1", G1)):
+        R = run_link(f"s5-{X.link_tag(X.parse_link(spec))}-snap1x1", steps, link=spec, micro=K, extra=dict(snap="1:1"), adam=True)
+        tag = f"{spec} snap 1:1"
+        link_common_checks(tag, R, steps)
+        ok = all(torch.equal(a[n]["msg32"], b[n]["msg32"]) and torch.equal(a[n]["eps32"], b[n]["eps32"])
+                 and torch.equal(a[n]["view16"], b[n]["view16"]) for a, b in zip(R["info"][1:], ref["info"][1:]) for n in a)
+        berr = max(abs(float(x["bits"]) - float(y["bits"])) / float(y["bits"]) for x, y in zip(R["rows"], ref["rows"]))
+        same_adam = all(torch.equal(x[0], y[0]) for x, y in zip(R["adam"], ref["adam"]))
+        nbad = sum(int((a[n]["msg32"] != b[n]["msg32"]).sum()) for a, b in zip(R["info"][1:], ref["info"][1:]) for n in a)
+        check(f"{tag} = {spec} bitwise: messages, eps, views every step", ok, f"message values that differ: {nbad}")
+        check(f"{tag} = {spec} bitwise: decoded sums, momenta, weights, Adam every step", same_run(R["rec"], ref["rec"])
+              and same_adam)
+        check(f"{tag} = {spec}: every CSV column but bits bitwise, bits to 1e-12",
+              same_rows(R["rows"], ref["rows"], keep_nb) and berr < 1e-12, f"bits rel {berr:.1e}")
+        ok = all(int(x["k"]) == K and int(x["K"]) == K for x in R["srows"]) and len(R["srows"]) == len(R["rows"])
+        check(f"{tag}: xdc_s rows with k = K = {K}", ok)
+    # 0 < phi < 1 on per:1
+    for s, phi, r in (("0.75:0.5", 0.75, 0.5), ("0.5:1", 0.5, 1.0)):
+        tag = f"5:acc:per:1 snap {s}"
+        R = run_link(f"s5-per1-snap{s.replace(':', 'x')}", steps, link="5:acc:per:1", micro=K, extra=dict(snap=s), adam=True,
+                     state=True)
+        link_common_checks(tag, R, steps)
+        snap_checks(tag, R, phi, r, 0, steps, lambda t: K)
+        snap_same_as(tag, R, P1, steps)
+    # lag:1, lag:2: the snapshot head on time, today's bulk d late
+    for dl in (1, 2):
+        spec = f"5:acc:lag:{dl}"
+        tag = f"{spec} snap 0.75:0.5"
+        R = run_link(f"s5-lag{dl}-snap0.75x0.5", steps, link=spec, micro=K, extra=dict(snap="0.75:0.5"), adam=True, state=True)
+        link_common_checks(tag, R, steps)
+        snap_checks(tag, R, 0.75, 0.5, dl, steps, lambda t: K)
+        snap_same_as(tag, R, P1, steps)
+    # K changing between steps (4 -> 8): k 3 -> 6
+    Kf = lambda t: 4 if t < 3 else 8  # noqa: E731
+    R = run_link("s5-per1-snap0.75x0.5-K4to8", steps, link="5:acc:per:1", micro=Kf, extra=dict(snap="0.75:0.5"), state=True)
+    link_common_checks("5:acc:per:1 snap 0.75:0.5, K 4 -> 8", R, steps)
+    snap_checks("5:acc:per:1 snap 0.75:0.5, K 4 -> 8", R, 0.75, 0.5, 0, steps, Kf)
+    # without the knob: the L14 module bitwise (with and without microbatches)
+    l14, info = load_l14_module()
+    check("L14 module loaded (unchanged-paths comparison)", l14 is not None, f"{L14_MODULE}: {info}")
+    if l14 is not None:
+        for spec, mb in (("5:acc:per:1", None), ("5:acc:lag:1", None), ("5:acc:per:1", K), ("5:acc:lag:1", K)):
+            tg = X.link_tag(X.parse_link(spec)) + ("-mb" if mb else "")
+            a = run_link(f"s5-new-{tg}", 6, link=spec, adam=True, micro=mb)
+            c = run_link(f"s5-l14-{tg}", 6, link=spec, adam=True, micro=mb, mod=l14)
+            same_adam = all(torch.equal(x[0], y[0]) for x, y in zip(a["adam"], c["adam"]))
+            check(f"{spec}{' with ' + str(mb) + ' microbatches' if mb else ''}: = the L14 module bitwise (sums, momenta, weights, "
+                  f"Adam every step; every CSV column; no xdc_s rows)", same_run(a["rec"], c["rec"])
+                  and same_rows(a["rows"], c["rows"], keep) and same_adam and not a["srows"], f"{len(a['rows'])} rows")
+
+
+# ------------------------------------------------------------------------------------------------
+# 25. Lean mode with lag:d (2026-12-27, 9B G1 / D2 on 4 nodes, WORKLOG 62)
+# ------------------------------------------------------------------------------------------------
+
+LEAN_REFUSED_LINKS = ("5:drop:lag:1", "5:acc:per:2", "5:acc:per:1", "5:acc:rand:0.1", "5:acc:rand:0.1+h", "5:acc:out:5:1",
+                      "5:acc:pkt:0.1", "5:acc:lag:1+pkt:0.1", "5:acc:per:2+lag:1", "5:acc:alllag:1", "5:acc:headlag:1",
+                      "5:acc:headlag:1+lag:2", "5:acc:own:1", "5:acc:own:inf", "5:acc:own2:1", "5:acc:ownhead:1",
+                      "5:acc:ownhead2:1", "5:acc:ownhead:1+tail:10:2")
+LEAN_REFUSED_KW = ((dict(gap="head"), "gap head"), (dict(catchup="0.5"), "catch-up"), (dict(extrap=0.5), "extrap"),
+                   (dict(mextrap=0.5), "mextrap"), (dict(snap="1:1"), "snap"))
+
+
+def test_leanlag_pure():
+    def accepted(**kw):
+        try:
+            X.configure("B", 1.4, None, ef=True, **kw)
+            return True
+        except ValueError:
+            return False
+        finally:
+            X._codec = X._cfg = None
+
+    ok_acc = all(accepted(link=s, lean=True) for s in ("5:acc:lag:1", "5:acc:lag:2", "1:acc:lag:3"))
+    check("lean: configure takes h:acc:lag:d (5:acc:lag:1, 5:acc:lag:2, 1:acc:lag:3)", ok_acc)
+    bad_nl = [s for s in LEAN_REFUSED_LINKS if not accepted(link=s)]
+    bad_l = [s for s in LEAN_REFUSED_LINKS if accepted(link=s, lean=True)]
+    check(f"lean: every other link pattern / mode refused ({len(LEAN_REFUSED_LINKS)}), each accepted without lean",
+          not bad_nl and not bad_l, f"refused without lean {bad_nl}, accepted with lean {bad_l}")
+    bad_nl = [w for kw, w in LEAN_REFUSED_KW if not accepted(link="5:acc:lag:1", **kw)]
+    bad_l = [w for kw, w in LEAN_REFUSED_KW if accepted(link="5:acc:lag:1", lean=True, **kw)]
+    check("lean: lag:1 with gap head, catch-up, extrap, mextrap or snap refused, each accepted without lean",
+          not bad_nl and not bad_l, f"refused without lean {bad_nl}, accepted with lean {bad_l}")
+    check("lean_link_ok: lag:d with mode acc only", X.lean_link_ok(X.parse_link("5:acc:lag:2"))
+          and not X.lean_link_ok(X.parse_link("5:drop:lag:2")) and not X.lean_link_ok(None))
+
+
+# The bins CSV columns sig2 and nu2n are float64 per-bin sums made with CUDA index_add_ (bin_mean_squares; lean's
+# chunked sig2 in Part.bin_stats), whose order of atomic adds varies from run to run: two non-lean runs of the same
+# configuration differ there at ~1e-14 relative (unit test 5726736). nu2 also feeds noise_caps, so in principle this
+# variation could change a cap; in these tests caps and messages were identical in every run (checked bitwise above
+# through the messages, sums and the main CSV). These two columns are compared within BINS_VAR_REL; every other bins
+# column bitwise. The sums are left as they are (lead, 2026-12-27).
+BINS_VAR_COLS = ("sig2", "nu2n")
+BINS_VAR_REL = 1e-12
+
+
+def bins_same(A, B):
+    """Two bins CSVs (lists of rows): every column but BINS_VAR_COLS identical, those within BINS_VAR_REL relative.
+    Returns (ok, max relative difference in BINS_VAR_COLS, rows where they differ)."""
+    ok = len(A) == len(B) and len(A) > 0 and all(a.keys() == b.keys() for a, b in zip(A, B))
+    worst, nd = 0.0, 0
+    for a, b in zip(A, B):
+        ok &= all(a[k] == b[k] for k in a if k not in BINS_VAR_COLS)
+        d = [abs(float(a[k]) - float(b[k])) / max(abs(float(a[k])), abs(float(b[k])), 1e-300) for k in BINS_VAR_COLS]
+        worst = max([worst] + d)
+        nd += any(a[k] != b[k] for k in BINS_VAR_COLS)
+    return ok and worst <= BINS_VAR_REL, worst, nd
+
+
+def leanlag_same(tag, Ra, Rb, steps, nan_cols=()):
+    """Everything training sees and every logged number of two run_link records, bitwise (rows but nan_cols and
+    timings)."""
+    check(f"{tag}: decoded sums, momenta, weights bitwise (every step)", same_run(Ra["rec"], Rb["rec"]))
+    ok = len(Ra["applied"]) == len(Rb["applied"]) == steps and all(
+        a.keys() == b.keys() and all(torch.equal(a[k], b[k]) for k in a) for a, b in zip(Ra["applied"], Rb["applied"]))
+    check(f"{tag}: Muon's input (main.grad after before_step) bitwise (every step)", ok)
+    keys = ("view16", "A32", "eps32", "msg32", "view32", "head", "bulk", "late", "psum32")
+    diff = []
+    for t, (a, b) in enumerate(zip(Ra["info"], Rb["info"])):
+        for name in a:
+            for k in keys:
+                x, y = a[name][k], b[name][k]
+                if (x is None) != (y is None) or (x is not None and not torch.equal(x.to(DEV), y.to(DEV))):
+                    diff.append((t, name, k))
+    n_t = sum(1 for a in Ra["info"] if a)
+    check(f"{tag}: view as sent, A, residual, message, view, head / bulk / late pieces, pure messages' sum bitwise "
+          f"({n_t} coded steps)", not diff and len(Ra["info"]) == len(Rb["info"]) == steps and n_t == steps - 1, f"{diff[:5]}")
+    psum_ok = all(v["psum32"] is not None for a in Ra["info"][1:] for v in a.values())
+    check(f"{tag}: the pure messages' sum exists on every coded step", psum_ok)
+    keep = [c for c in X.LOG_FIELDS if c not in nan_cols]
+    check(f"{tag}: main CSV identical (every column but timings{' and ' + ', '.join(nan_cols) if nan_cols else ''}; "
+          f"bits, acc2, eps2 included)", same_rows(Ra["rows"], Rb["rows"], keep), f"{len(Ra['rows'])} rows")
+    ok, worst, nd = bins_same(Ra["bins"], Rb["bins"])
+    check(f"{tag}: bins CSV identical but sig2 / nu2n (within {BINS_VAR_REL:g} relative, index_add_ order)", ok,
+          f"{len(Ra['bins'])} rows, sig2 / nu2n differ in {nd}, max rel {worst:.1e}")
+
+
+def test_leanlag_glue():
+    steps = 9
+    nanc = ("eO2", "O2", "dM2", "M2", "bS2", "b1_2")
+    for spec, d in (("5:acc:lag:1", 1), ("5:acc:lag:2", 2), ("1:acc:lag:3", 3)):
+        tg = spec.replace(":", "")
+        kw = dict(link=spec, applied=True, extra=dict(bins_every=2))
+        Rn = run_link(f"lnl-{tg}-ref", steps, **kw)
+        check(f"{spec} non-lean: acc all zero after every exchange", Rn["acc0"])
+        # the cause of the bins tolerance: the same non-lean configuration twice (no lean, no poison)
+        R2 = run_link(f"lnl-{tg}-ref2", steps, **kw)
+        check(f"{spec} non-lean twice: decoded sums, momenta, weights and main CSV bitwise (the reference for the bins "
+              f"tolerance)", same_run(Rn["rec"], R2["rec"]) and same_rows(Rn["rows"], R2["rows"], X.LOG_FIELDS))
+        ok, worst, nd = bins_same(Rn["bins"], R2["bins"])
+        check(f"{spec} non-lean twice: bins CSV identical but sig2 / nu2n, which vary from run to run without lean "
+              f"(CUDA index_add_ order; within {BINS_VAR_REL:g})", ok,
+              f"{len(Rn['bins'])} rows, sig2 / nu2n differ in {nd}, max rel {worst:.1e}")
+        Rp = run_link(f"lnl-{tg}-poison", steps, poison=True, **kw)
+        leanlag_same(f"{spec} non-lean with acc and D_send NaN before every exchange and step = clean", Rn, Rp, steps)
+        Rl = run_link(f"lnl-{tg}-lean", steps, link=spec, applied=True, extra=dict(bins_every=2, lean=True))
+        link_common_checks(f"{spec} lean", Rl, steps)
+        lag_checks(f"{spec} lean", Rl, d, steps)
+        leanlag_same(f"{spec} lean = non-lean", Rn, Rl, steps, nanc)
+        rows_l = Rl["rows"]
+        check(f"{spec} lean: the six lean columns nan, send 1, acc2 0", len(rows_l) > 0 and all(
+            r[c] == "nan" for r in rows_l for c in nanc) and all(float(r["send"]) == 1.0 and float(r["acc2"]) == 0.0
+                                                                for r in rows_l))
+        cdc = Rl["cdc"]
+        ring = [b for e in cdc.entries for b in e.lag_bulk if b is not None]
+        place = (all(e.acc is None and e.dsend is None and e.mstar is None for e in cdc.entries)
+                 and len(ring) == d * len(cdc.entries) and all(b.device.type == "cpu" and b.is_pinned() for b in ring)
+                 and all(e.resid.device.type == "cpu" and e.resid.is_pinned() and e.ghat.device.type == "cpu"
+                         and e.ghat.is_pinned() and all(p.q is None and p.bias_s is None for p in e.parts) for e in cdc.entries)
+                 and all(r.own is None and r.msg is None and r.exact is None and r.psum is None for r in cdc.recs.values()))
+        check(f"{spec} lean: no acc / D_send / shadow; late-bulk ring ({d} slots per matrix), residual, previous gradient "
+              f"in pinned host memory; symbols and shard copies (psum included) freed after the step", place,
+              f"host transfers {cdc.t_host:.3f} s")
+        rn = Rn["cdc"]
+        check(f"{spec} non-lean: acc / D_send on the GPU, ring on the GPU (as before)",
+              all(e.acc is not None and e.acc.is_cuda and e.dsend is not None and e.dsend.is_cuda for e in rn.entries)
+              and all(b.is_cuda for e in rn.entries for b in e.lag_bulk if b is not None))
+        print(f"[r{RANK}] {spec}: bits/value lean {Rl['bits']:.4f}, non-lean {Rn['bits']:.4f}", flush=True)
+    X._codec = None
+
+
 def main():
     global INTRA
     groups = [dist.new_group([r]) for r in range(WORLD)]
@@ -4167,6 +4706,8 @@ def main():
                      ("extrap-pure", test_extrap_pure), ("extrap-glue", test_extrap_glue),
                      ("headdelay-pure", test_headdelay_pure), ("headdelay-glue", test_headdelay_glue),
                      ("mextrap-pure", test_mextrap_pure), ("mextrap-glue", test_mextrap_glue),
+                     ("snap-pure", test_snap_pure), ("snap-glue", test_snap_glue),
+                     ("leanlag-pure", test_leanlag_pure), ("leanlag-glue", test_leanlag_glue),
                      ("bench", test_bench), ("timing", test_timing)):
         if PART and (name in PART2) != (PART.split("/")[0] == "2"):  # brief L13: the other part's section
             continue

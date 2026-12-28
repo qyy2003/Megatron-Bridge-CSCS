@@ -132,6 +132,11 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
     parser.add_argument("--xdc-codec-link-mextrap", type=float, default=0.0,
                         help="Brief L14: the late piece of lag:d / headlag:dh+lag:db / +tail applied as P + kappa_m (S_n - "
                              "S_(n-1)), S the EMA (Muon's mu) of the raw late pieces; 0 = off; not with --xdc-codec-link-extrap.")
+    parser.add_argument("--xdc-codec-snap", default="",
+                        help="phi:r (brief S5; with --xdc-codec-link per:1 or lag:d): the head piece of every message from a "
+                             "snapshot of the instance's reduced gradient after the first k = phi K of the step's K "
+                             "microbatches (times K / k), quantized at r x the codec's step with its own dither; the rest "
+                             "of the message as without it; forward_step is wrapped to count the training microbatches.")
     parser.add_argument("--xdc-codec-bins-every", type=int, default=0,
                         help="Scheme B: per rank bin CSV (bits, conditional entropy, noise / cap share, gains) every N "
                              "coded steps (0: off).")
@@ -938,7 +943,7 @@ class XdcCodecCallback:
                  clock: str = "", bins_every: int = 0, rc_every: int = 0, lean: bool = False, link: str = "",
                  link_dark: str = "", link_gap: str = "", link_catchup: str = "", link_avg: int = 0,
                  link_extrap: float = 0.0, link_hextrap: float = 0.0, link_extrap_gap: int = 1,
-                 link_mextrap: float = 0.0) -> None:
+                 link_mextrap: float = 0.0, link_snap: str = "") -> None:
         from megatron.core.optimizer import xdc_codec
 
         scheme, _, alpha = spec.partition(":")
@@ -978,6 +983,8 @@ class XdcCodecCallback:
             extra["extrap_gap"] = link_extrap_gap
         if link_mextrap:  # momentum-slope extrapolation (brief L14), only when set
             extra["mextrap"] = link_mextrap
+        if link_snap:  # head from a snapshot of the first k microbatches (brief S5), only when set
+            extra["snap"] = link_snap
         xdc_codec.configure(scheme, alpha_f, out_dir or None, diag_every, gain_every, ef=ef, **extra)
         self.mod = xdc_codec
         # Planned stops (exit timer, exit signal, batch-size step) leave train() through sys.exit
@@ -989,6 +996,20 @@ class XdcCodecCallback:
 
     def on_train_step_start(self, context) -> None:
         self.mod.set_step(context.state.train_state.step + 1)
+
+    def wrap_snap(self, forward_step):
+        """Brief S5 (--xdc-codec-snap): ``forward_step`` that first tells the codec whether the model chunk trains (in
+        validation it does not, and the codec ignores the call) and the step's microbatches per rank; the codec takes its
+        head snapshot before the forward of microbatch k + 1 (same signature, so Bridge still injects the state)."""
+        from megatron.core.num_microbatches_calculator import get_num_microbatches
+
+        mod = self.mod
+
+        def snap_forward_step(state, data_iterator, model, return_schedule_plan: bool = False):
+            mod.on_forward(bool(getattr(model, "training", True)), get_num_microbatches())
+            return forward_step(state, data_iterator, model, return_schedule_plan)
+
+        return snap_forward_step
 
     def on_train_end(self, context) -> None:
         self.mod.finish()
@@ -1424,14 +1445,19 @@ def main(argv: list[str] | None = None) -> None:
         callbacks.register("on_train_step_start", gradstat.on_train_step_start)
         callbacks.register("on_train_step_end", gradstat.on_train_step_end)
         callbacks.register("on_train_end", gradstat.on_train_end)
+    if args.xdc_codec_snap and not args.xdc_codec:
+        raise SystemExit("--xdc-codec-snap needs --xdc-codec (B with --xdc-codec-ef and --xdc-codec-link per:1 or lag:d)")
     if args.xdc_codec:  # before the batch-size step callback, which may exit
         codec = XdcCodecCallback(args.xdc_codec, args.xdc_codec_dir, args.xdc_codec_diag_every,
                                  args.xdc_codec_gain_every, args.xdc_codec_ef, args.xdc_codec_clock,
                                  args.xdc_codec_bins_every, args.xdc_codec_rc_every, args.xdc_codec_lean,
                                  args.xdc_codec_link, args.xdc_codec_link_dark, args.xdc_codec_link_gap,
                                  args.xdc_codec_link_catchup, args.xdc_codec_link_avg, args.xdc_codec_link_extrap,
-                                 args.xdc_codec_link_hextrap, args.xdc_codec_link_extrap_gap, args.xdc_codec_link_mextrap)
+                                 args.xdc_codec_link_hextrap, args.xdc_codec_link_extrap_gap, args.xdc_codec_link_mextrap,
+                                 link_snap=args.xdc_codec_snap)
         callbacks.register("on_train_step_start", codec.on_train_step_start)
+        if args.xdc_codec_snap:  # brief S5: the codec counts the training microbatches and takes the head snapshot
+            forward_step = codec.wrap_snap(forward_step)
         if (":own2:" in args.xdc_codec_link or ":ownhead2:" in args.xdc_codec_link) and cfg.checkpoint.save:
             # brief L8 (own2), L9 (ownhead2): the two instances' coded Muon weights differ; which instance's copy a
             # checkpoint would hold is not defined by this emulation, so saving is refused (the screens set
