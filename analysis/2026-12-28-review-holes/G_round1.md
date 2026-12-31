@@ -639,3 +639,92 @@ Per-band error: the G4 runs wrote no xdc_nb CSV (XDC_CODEC_BINS_EVERY not set), 
 - `data/g1r_perband.md`: g2_perband.py output (S, SB, B:1.4 per-band runs; windows 502-550, 551-600; S.5 reference rows). Groups `g14_win20` (screens, 20-step windows) and `g23_checks` (per-band runs against the originals) are in `data/g1r_rt_*.md`.
 - `data/g1r_decay_table.md`: decay_table output (learning rate, lags, |G|² and fronts of 5710664 / 5710665).
 - `data/inloop/<job>/`: inloop_summary output (`inloop.md`, `inloop_kinds.csv`, `inloop_steps.csv`) per codec run.
+
+# 2026-12-31: G2.2, `SB` + EF horizon 1,001-3,000 (5734165, pair 5707219)
+
+Run 5734165: `SB` + EF from 5726057's step-1,000 checkpoint, steps 1,001-3,000, 2 nodes, COMPLETED (exit 0, 5:29:47).
+Control 5707219 (5566130 continued from its step 1,000). Beside it the `S` horizon 5733851 (1,001-2,000, same control).
+Tables: `data/g22sb_rt_win500.md`, `data/g22sb_rt_win100.md` (run_table output, command in the first line),
+`data/g22sb_checks.md` (`scripts/g22sb_checks.py`), `data/inloop/5734165/` (inloop_summary). Single run: the
+resolution is the seed spread, 0.0010-0.0015 for `SB`; the Newey-West columns of the raw files are not an uncertainty.
+
+## Answer
+
+| expectation (G2.2) | result | holds / fails |
+|---|---|---|
+| `SB` at 2,501-3,000 ≤ +0.006 and not rising | +0.0019 over 2,501-3,000; per 100 steps +0.0019 / +0.0019 / +0.0020 / +0.0020 / +0.0018; slope over 2,801-3,000 −0.0003 per 100 | **holds** |
+
+## Checks
+
+- Skipped 0, nan 0 (all 2,000 steps); codec mismatch rows 0 of 49,600; Traceback 0; W&B key count 0 (log + job script);
+  log ends "training complete" at 3,000; checkpoints saved at 1,500 / 2,000 / 2,500 / 3,000.
+  (The 8 log lines containing "mismatch" are PyTorch's AccumulateGrad stream warning, not codec flags.)
+- First step is not an exact-0 check (the run starts from the codec run's own weights). Checked instead:
+  - the log loads `...xdcSBef-gdp2-max1000-ppmon-from500/checkpoints` (5726057's) at iteration 1,000 (`ckpt_step 1000`; load_optim and load_rng True);
+  - learning rate and consumed samples equal 5707219's at all 2,000 steps (same batches);
+  - continuity of the gap: 5726057 against 5566130 at step 1,000 −0.000508 (mean 991-1,000 −0.0002, 901-1,000 −0.0000);
+    5734165 against 5707219 at step 1,001 −0.000174. Step 1,001's loss is computed on the step-1,000 weights, so the
+    gap there should be of the size of the 5726057 gap at its last steps; it is.
+  - codec restart: the codec CSV starts at step 1,002 (1,999 coded steps), so the step-1,001 update is uncoded, as at
+    step 501 of 5726057.
+
+## Gap per 500 steps (train loss, against 5707219)
+
+| run | job | gap at 1,001 | 1,001-1,500 | 1,501-2,000 | 2,001-2,500 | 2,501-3,000 | slope last 200 /100 |
+|---|---|---|---|---|---|---|---|
+| `SB` h | 5734165 | −0.000174 | +0.0015 | +0.0020 | +0.0021 | +0.0019 | −0.0003 |
+| `S` h | 5733851 | +0.008498 | +0.0109 | +0.0090 | | | −0.0004 (1,801-2,000) |
+| `SB` − `S` | | | −0.0094 | −0.0070 | | | |
+
+## Gap per 100 steps
+
+| run | 1,001 | 1,101 | 1,201 | 1,301 | 1,401 | 1,501 | 1,601 | 1,701 | 1,801 | 1,901 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `SB` h | +0.0010 | +0.0015 | +0.0018 | +0.0015 | +0.0018 | +0.0017 | +0.0018 | +0.0020 | +0.0023 | +0.0023 |
+| `S` h | +0.0107 | +0.0115 | +0.0114 | +0.0107 | +0.0104 | +0.0098 | +0.0093 | +0.0087 | +0.0088 | +0.0084 |
+| `SB` − `S` | −0.0098 | −0.0099 | −0.0096 | −0.0092 | −0.0085 | −0.0082 | −0.0075 | −0.0067 | −0.0065 | −0.0060 |
+
+| run | 2,001 | 2,101 | 2,201 | 2,301 | 2,401 | 2,501 | 2,601 | 2,701 | 2,801 | 2,901 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `SB` h | +0.0022 | +0.0020 | +0.0021 | +0.0022 | +0.0020 | +0.0019 | +0.0019 | +0.0020 | +0.0020 | +0.0018 |
+
+Slope of the per-step gap (OLS, per 100 steps): 2,801-3,000 −0.00025; 2,501-3,000 −0.00002; 2,001-3,000 −0.00004.
+
+## Validation gap (against 5707219; both resumed at 1,000 with MAX_STEPS 3,000, same evaluation history)
+
+| step | `SB` h | `S` h |
+|---|---|---|
+| 1,500 | +0.0012 | +0.0100 |
+| 2,000 | +0.0025 | +0.0084 |
+| 2,500 | +0.0019 | |
+| 3,000 | +0.0015 | |
+
+## Codec columns (inloop_summary, kind all, per 100 steps)
+
+- bits/value 1.000 in every window. e_O shadow rises slowly 0.573 → 0.597 (`S` h 0.775 → 0.791). e_G 0.921-0.961
+  (largest 0.961 at 1,701-1,800), drifting down to 0.921 at 2,901-3,000 (`S` h 0.949 → 0.992, rising).
+
+## Notes (what is measured, what is a reading)
+
+- Measured: from 1,101 on the `SB` gap stays in +0.0015 to +0.0023 per 100 steps for 1,900 steps. Every change between
+  windows, and between the four 500-step windows (+0.0015 / +0.0020 / +0.0021 / +0.0019), is ≤ 0.0008, below the seed
+  spread. The level itself (+0.0019 at 2,501-3,000) is just above the seed spread (1.3-1.9 times 0.0010-0.0015).
+- Measured: `SB` − `S` narrows from −0.0098 to −0.0060 over 1,001-2,000; most of this is `S` falling (+0.0115 → +0.0084),
+  `SB` rises by +0.0008 over the same steps (below the resolution).
+- Reading: at step 1,000 `SB` was rising at +0.0011 per 100 (G2.1); continued, that would give about +0.02 by 3,000. It
+  does not continue: the rise stops near +0.002 by about step 1,200. The dip did not mask a growing loss on this horizon.
+- Reading: the restart costs `SB` much less than `S` (mean 1,001-1,010 +0.0033 against +0.0151; 1,011-1,100 +0.0007
+  against +0.0102).
+- Validation is +0.0012 to +0.0025, of the size of the train gap.
+
+## Not explained
+
+1. **Step 1,002.** The per-step gap is +0.0095 at 1,002 and alternates in the next steps (+0.0008 / +0.0067 / +0.0049 /
+   +0.0008), and the run's grad norm is 0.136 at 1,002 (control 0.133) against 0.075-0.111 after and 0.063-0.081 in
+   5726057's last ten steps. This is the largest grad norm of the run. The step-1,001 update is the uncoded one; at
+   5726057's start (step 502) the grad norm was 0.150 against the control's 0.242, so the same uncoded first step from
+   the control's state did not bring the run to the control's level. Not looked into further.
+2. **The jump 901-1,000 → 1,001-1,100** (−0.0000 → +0.0010) sits across a change of control (5566130 → 5707219, same
+   weights) and the codec restart; these logs do not separate the two.
+3. **Relation to G3.3.** `SB` from the control's step 2,000 (5735464, constant rate) does not beat `S` there; here `SB`
+   started at 500 stays below `S` through 2,000. The two runs start from different weights; not compared further here.

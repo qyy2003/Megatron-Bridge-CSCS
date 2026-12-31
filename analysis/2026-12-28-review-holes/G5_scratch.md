@@ -313,3 +313,109 @@ so it is a stand-in, not like for like; the G5c runs from step 1 give 0.922 (SB)
 G5a bracket (2026-12-29): control at peak 1.2e-3 (both optimizers were best at 6e-4, the top of the range), job **5748784**, `launch_g5.sh lr1.2e-3`, src-8f8a7c7111ae, normal 2 x 2:45, 1 -> 1,000, monitor + recorder, checkpoints 500 / 1,000; pair 5566130 / 5735457.
 Script diff vs 5735457: `--time` 3:30 -> 2:45 (`train.exit_duration_in_mins` 195 -> 150, derived), `optimizer.lr` 6e-4 -> 1.2e-3, names / paths; key count 0; no smoke (rate override checked by 5734154 and the two controls).
 No runs from its step 500. At this rate the run may diverge; that would be a result (the bracket's upper side).
+
+## G5a from step 500 at 1.5e-4 / 6e-4, and the control at 1.2e-3 (2026-12-31)
+
+Tables: `data/g5a_from500_run_table.md` (`run_table.py --ctl <rate's control log>`, three rates, and the ratios per
+window), `data/g5a_lr1.2e-3.md` (`scripts/g5a_ctl.py` with 1.2e-3 added, `seed_table.py controls` per 100 / per 20
+steps). No script changed. Run names / scripts: 5707434 is `xdcNT0.05` (`--xdc-codec N:T:0.05`), 5707437 `xdcNL0.05`
+(`N:L:0.05`); all eight new scripts carry their scheme (`N:T:0.05` / `N:L:0.05` / `X` + `--xdc-codec-ef --xdc-codec-link`
+with `5:acc:headlag:1` / `5:acc:lag:1`), `optimizer.lr` = the control's and `checkpoint.load` = the control's run, step 500.
+
+**Checks (all nine pass).** 5744063-5744073 (eight jobs): COMPLETED 0:0, 1:25:46-1:27:28, srun exit 0, steps 501-1,000
+(500), gap at 501 +0.000000 exact (lm and mtp equal to the control's), skipped 0, nan 0, mismatch rows 0 of 12,400,
+tracebacks 0, printed learning rate equal to the control's at all 500 steps, checkpoint 1,000 written (tracker 1000).
+5748784: COMPLETED 0:0, 2:29:26, srun 0, steps 1-1,000, skipped / nan 0, tracebacks 0, LR / 5566130's = 4 within 1e-6 at
+every step (one printed value off the exact product, step 411: 9.863999E-04 against 4 x 2.466E-04, print rounding), lm /
+mtp equal to 5566130 at steps 1-2, checkpoints 500 / 1,000, recorder 800 files 1-1,000, monitor 1-1,000. W&B key count 0
+in all nine job scripts and logs.
+
+**Gaps per 100 steps** (each run against its own rate's control; validation at 1,000 same history as the control):
+
+| run | rate | 501-600 | 601-700 | 701-800 | 801-900 | 901-1,000 | slope last 200 /100 | validation 1,000 |
+|---|---|---|---|---|---|---|---|---|
+| `N:T:0.05` | 1.5e-4 (5744063) | -0.0020 | +0.0042 | +0.0068 | +0.0083 | +0.0090 | +0.0005 | +0.0099 |
+| | 3e-4 (5707434) | -0.0019 | +0.0034 | +0.0063 | +0.0070 | +0.0077 | +0.0006 | +0.0077 |
+| | 6e-4 (5744070) | -0.0018 | +0.0036 | +0.0059 | +0.0070 | +0.0074 | +0.0004 | +0.0078 |
+| `N:L:0.05` | 1.5e-4 (5744064) | +0.0080 | +0.0297 | +0.0382 | +0.0423 | +0.0445 | +0.0023 | +0.0475 |
+| | 3e-4 (5707437) | +0.0044 | +0.0215 | +0.0288 | +0.0325 | +0.0351 | +0.0025 | +0.0360 |
+| | 6e-4 (5744071) | +0.0030 | +0.0186 | +0.0257 | +0.0292 | +0.0318 | +0.0026 | +0.0327 |
+| head late | 1.5e-4 (5744065) | +0.0738 | +0.0724 | +0.0639 | +0.0585 | +0.0536 | -0.0045 | +0.0544 |
+| | 3e-4 (5734157) | +0.0750 | +0.0681 | +0.0592 | +0.0541 | +0.0502 | -0.0037 | +0.0496 |
+| | 6e-4 (5744072) | +0.0712 | +0.0674 | +0.0596 | +0.0541 | +0.0507 | -0.0038 | +0.0472 |
+| bulk late | 1.5e-4 (5744068) | +0.0008 | -0.0006 | -0.0005 | +0.0005 | +0.0008 | +0.0002 | +0.0019 |
+| | 3e-4 (5734158) | +0.0043 | +0.0025 | +0.0026 | +0.0023 | +0.0024 | -0.0001 | +0.0021 |
+| | 6e-4 (5744073) | +0.0052 | +0.0036 | +0.0036 | +0.0028 | +0.0022 | -0.0006 | +0.0019 |
+| **L/T** (901-1,000; validation) | 1.5e-4 / 3e-4 / 6e-4 | | | | | **4.97 / 4.55 / 4.29** | | 4.79 / 4.69 / 4.18 |
+| **head/bulk** (901-1,000) | 1.5e-4 / 3e-4 / 6e-4 | | | | | not defined / 21.1 / 22.8 | | 28.6 / 24.1 / 24.3 |
+
+L/T = gap of `N:L:0.05` / gap of `N:T:0.05` in the same 100-step window, as in `G_round1.md` (G3 table, "L/T 500"
+column), headline window 901-1,000. Per window 601-700 / 701-800 / 801-900: 7.00 / 5.59 / 5.11 (1.5e-4), 6.41 / 4.55 /
+4.66 (3e-4), 5.21 / 4.39 / 4.16 (6e-4); not defined at 501-600 (T gap negative, the dip).
+
+**Expectation "L/T ≥ 3 at both rates": holds** (measured: 4.97 at 1.5e-4, 4.29 at 6e-4, 901-1,000; every window
+601-1,000 ≥ 4.16 at both rates; validation 4.79 / 4.18). It survives one resolution unit on the T gap (0.0008: 4.5-5.5
+and 3.9-4.8). The order 4.97 > 4.55 > 4.29 follows the rate but is within what one resolution unit on T allows (about
+±10%): not resolved. Together with the earlier rows the G5a line reads: flip later at 1.5e-4 holds, top-1% share lower
+at 1.5e-4 fails, L/T ≥ 3 holds.
+
+**Against 3e-4, measured, with the resolution** (0.0008, the 3e-4 control's seed spread; no seed spread at 1.5e-4 / 6e-4,
+and none for the N or X runs at any rate), at 901-1,000:
+- `N:T`: 1.5e-4 +0.0013 (1.6 units), 6e-4 -0.0003 (below). `N:L`: 1.5e-4 +0.0094, 6e-4 -0.0033 (both above): the L cost
+  falls with the rate, T barely moves.
+- Head late: 1.5e-4 +0.0034 (above; 3e-4 seeds +0.0496 to +0.0502), 6e-4 +0.0005 (below). About +0.05 at every rate,
+  falling at -0.004 to -0.0045 per 100 steps.
+- Bulk late: 1.5e-4 -0.0016 (two units: the bulk one step late costs nothing measurable at 1.5e-4, every window within
+  ±0.0008 of 0); 6e-4 -0.0002 (below) at 901-1,000, but 6e-4 starts higher (+0.0052 at 501-600, about +0.001 above 3e-4
+  over 501-900) and falls (slope -0.0006). So head/bulk at 1.5e-4 has a denominator within the resolution of 0: the
+  printed 63.6 means "bulk late costs below 0.0008", not a ratio. At 6e-4 the ratio (22.8) equals 3e-4's (21.1; seeds
+  21-26) within its spread.
+
+**Beside the control facts above** (flip 81 / 57 / 39, at a summed LR of 9.96e-4 / 9.92e-4 / 9.36e-4; lag-1 / lag-2 at
+901-1,000 -0.823 / +0.712, -0.796 / +0.680, -0.819 / +0.705; front 50% from 600 / 400 / 300; top-1% share 0.915 / 0.910 /
+0.908; validation at 1,000 2.5531 / 2.4311 / 2.3727): from step 500 the precision rule (L/T) and the head-late cost are
+the same at all three rates within about one resolution unit of T / of the 3e-4 head seed range; the rates differ in the
+L cost (higher at the lower rate) and in the bulk-late cost (0 at 1.5e-4).
+
+*Reading, not measured:* the rules do not need a rate near 3e-4 over this factor-4 range. A larger L cost at 1.5e-4 could
+be because the lower-rate control is further from its minimum at the same step (its loss at 901-1,000 is 0.128 above
+3e-4's), but no run tests that.
+
+### Control at peak 1.2e-3 (5748784)
+
+| steps | 1.5e-4 | 3e-4 | 6e-4 | 1.2e-3 | 1.2e-3 - 6e-4 |
+|---|---|---|---|---|---|
+| 1-100 | 10.7325 | 9.8955 | 9.0071 | 8.1913 | -0.8158 |
+| 401-500 | 3.3525 | 3.0266 | 2.8313 | 2.7284 | -0.1029 |
+| 501-600 | 3.0456 | 2.8006 | 2.6647 | 2.6029 | -0.0618 |
+| 601-700 | 2.8484 | 2.6518 | 2.5470 | 2.5058 | -0.0412 |
+| 701-800 | 2.7208 | 2.5546 | 2.4699 | 2.4381 | -0.0318 |
+| 801-900 | 2.6305 | 2.4864 | 2.4154 | 2.3885 | -0.0269 |
+| 901-1,000 | 2.5588 | 2.4305 | 2.3692 | 2.3465 | -0.0227 |
+| validation 500 | 3.1885 | 2.9114 | 2.7539 | 2.6712 | -0.0827 |
+| validation 1,000 | 2.5531 | 2.4311 | 2.3727 | 2.3507 | -0.0220 |
+
+- **6e-4 is no longer the best rate: 1.2e-3 is** (measured): below 6e-4 in all ten windows and at both validations,
+  -0.0227 at 901-1,000 and -0.0220 in validation at 1,000 (28 resolution units; 4 x the largest seed-control window
+  difference after step 500, 0.005; no seed spread at 1.2e-3). The lead shrinks by a factor 0.67 / 0.77 / 0.85 / 0.84 per
+  100 steps over 601-1,000, and the step 6e-4 -> 1.2e-3 gains a third of the step 3e-4 -> 6e-4 (-0.0227 against -0.0613).
+  The best rate is again at the top of the range tried; the bracket's upper side is not found (open decision 2).
+- **Flip 29 / 28 / 28** (raw / 5-step / 10 in a row; crossing 27.7), at a summed LR (1..28) of **9.74e-4** (1..29:
+  1.044e-3): it again falls at about 1e-3 (others 9.36e-4-9.96e-4). 39 / 28 = 1.39 (sqrt 2 = 1.41). LR at the flip
+  6.7e-5, lm loss 9.50.
+- Lag-1 / lag-2 (whole gradient): 2-20 +0.467 / +0.453, 21-40 -0.395 / +0.550, 101-200 -0.736 / +0.444, 401-500 -0.760 /
+  +0.538, 901-1,000 -0.812 / +0.700 (6e-4: -0.819 / +0.705). Lag-2 in 101-500 is again lower the higher the rate (101-200:
+  0.444 against 0.500 / 0.655 / 0.767). Front: 5% at 100 (6e-4 2%), 25% at 200, 50% from 300 (as 6e-4).
+- **Grad-norm spikes at 1.2e-3, none at 6e-4** (measured, job log): grad norm 0.745 (450), 1.596 (511), 0.532 (531),
+  1.633 (553), 0.525 (611), 0.408 (624) against a median of 0.147 over 501-600 (6e-4: max 0.215 over 501-600). No loss
+  excursion: at 553-565 the run stays 0.052-0.070 below 6e-4, as before. The lag-1 cosine is weaker in the 20-step blocks
+  with a spike: 501-520 -0.420, 541-560 -0.383 (6e-4: -0.82 in every block), and in 561-580 -0.625, which has no spike
+  above 2.5 x the median; 100-step lag-1 at 501-600 -0.537 (6e-4 -0.822). From 601 on -0.80 to -0.81.
+  *Reading:* the first sign of instability at this rate; not a divergence.
+
+**Unexplained / open (2026-12-31).** (1) Bulk late costs nothing measurable at 1.5e-4 (|gap| ≤ 0.0008 in every window,
+validation +0.0019) against +0.0024 at 3e-4 and a falling +0.0052 -> +0.0022 at 6e-4; the bulk-late validation gap
+(+0.0019) is the same at all three rates while the train gaps differ. (2) The L cost falls with the rate (+0.0445 /
++0.0351 / +0.0318) while T stays at +0.0074-0.0090. (3) The lag-1 weakening at 561-580 at 1.2e-3 without a large spike.
+(4) Whether 1.2e-3 stays ahead past 1,000, and where the best rate is (no run above 1.2e-3). (5) All rates other than 3e-4
+are single runs with no seed spread of their own.

@@ -3002,6 +3002,109 @@ Node-hours of brief G at 21:50: 127.1 (73 jobs finished); 17 pending.
 **12-29 23:22, check-ins stopped at the user's request ("Could you stop checking? I will let you know once the queue is over").** The 3-hourly check-in is deleted; no scheduled job remains. State at my last look (21:51): 17 brief G jobs pending, none running: `SB` horizon 5734165; 9B 5735471 / 5735472; plain Transformer from step 500 5743869-5743872; learning-rate runs from step 500 5744063-5744065, 5744068, 5744070-5744073; controls at 1.2e-3 5748784 (Muon), 5748776 (AdamW). None of them has a watchdog stop. Open when the queue is done: first-step checks (`st2.py`), tables for each (tables worker: horizon, 9B; from-scratch worker: G5a runs and the 1.2e-3 control; plain-Transformer worker: G5b; AdamW worker: 1.2e-3 control).
 
 
+**12-31 (evening), new lead session takes over the analysis from `analysis/2026-12-28-review-holes/HANDOFF.md`.** The queue of brief G is done except 5748776 (AdamW 1.2e-3, pending). Tasks 1-4 of the hand-off go to Opus workers, at most three at a time, analysis only (no submission). The workers write the record files; I recompute their key numbers from the logs with my own script (not theirs) before a row goes in here.
+
+**12-31, 9B worker hand-back, G2.4 (`G2_9b.md` section "Results of 5735471 ...", `data/g2_9b_tables.md`, `scripts/g2_9b_table.py`).**
+
+Checks on 5735471 (`SB` + EF, lean) / 5735472 (`S` + EF, lean), both COMPLETED 0:0, 4 nodes, 4:41:38 / 3:53:56 = 18.8 + 15.6 = 34.4 node-h: 500 steps 501-1,000, gap at 501 exactly 0 against 5594477, skipped / nan 0, tracebacks 0, learning rate equal to the control's on all steps, key count 0 in logs and job scripts (all these recomputed by me); mismatch rows 0 of 23,600 / 11,800 (worker's count; `S` has no basis row). My recomputation of every gap, slope and step time below agrees with the worker's to the printed digit.
+
+| steps | `SB` 5735471 | `S` 5735472 | B 5709255 | E 5709455 | `SB` - `S` | `SB` - B |
+|---|---|---|---|---|---|---|
+| 501-600 | -0.0029 | +0.0051 | -0.0095 | -0.0124 | -0.0080 | +0.0066 |
+| 601-700 | -0.0004 | +0.0097 | -0.0076 | -0.0042 | -0.0101 | +0.0072 |
+| 701-800 | +0.0010 | +0.0106 | -0.0040 | +0.0032 | -0.0096 | +0.0050 |
+| 801-900 | +0.0014 | +0.0096 | -0.0021 | +0.0075 | -0.0082 | +0.0035 |
+| 901-1,000 | +0.0013 | +0.0095 | -0.0011 | +0.0097 | -0.0083 | +0.0023 |
+| slope, last 200 (per 100 steps) | -0.0000 | -0.0002 | +0.0013 | +0.0024 | | |
+| bits per value | 1.000 | 1.001 | 1.398 | 1.404 | | |
+| s / step (control 22.5) | 32.7 | 27.0 | 33.2 | 25.4 | | |
+
+Measured: `SB` - `S` = -0.0083 at 901-1,000 and negative in all five windows (0.8B: -0.0074 to -0.0077 on three seeds), so `SB` < `S` carries over to 9B. `SB` - B = +0.0023 at 901-1,000: `SB` ends above B at 9B, the opposite sign to 0.8B (-0.0014 to -0.0023 on three seeds), at 1.000 against 1.398 bits; the difference shrinks in every window because B rises and `SB` is flat. **No validation gap can be given:** none of the five 9B logs, the control included, has a validation line (interval 2,000, no final evaluation). **No seed spread exists at 9B;** with the 0.8B spreads as an assumed resolution, `SB`'s own gap from step 601 on is below it and `SB` - B at 901-1,000 is about 1.5 times it. Unexplained: `SB`'s early dip is smaller at 9B than at 0.8B (-0.0029 against -0.0078 over 501-600) while B's is larger (-0.0095 against -0.0069), which is what turns the sign of `SB` - B; lean runs record nothing that could say why. `S` costs +0.0095 at 9B against +0.0073 at 0.8B.
+
+**12-31, tables worker hand-back, G2.2 `SB` horizon (`G_round1.md` section "2026-12-31: G2.2, `SB` + EF horizon 1,001-3,000", `data/g22sb_*`, `data/inloop/5734165/`, `scripts/g22sb_checks.py`).**
+
+Checks on 5734165 (COMPLETED 0:0, 2 nodes, 5:29:47 = 11.0 node-h): 2,000 steps 1,001-3,000, skipped / nan 0, tracebacks 0, key count 0 in log and job script, learning rate equal to 5707219's on all steps (recomputed by me); mismatch rows 0 of 49,600 (worker's count). The first step is not an exact-0 check (the run starts from 5726057's own step-1,000 checkpoint, load confirmed at log line 2384). In its place: gap at 1,001 = -0.000174, which continues 5726057's -0.0005 at step 1,000 against 5566130; consumed samples equal to the control's on all steps and the codec CSV starting at 1,002 (worker's checks). My recomputation of every gap, the slope and the validation losses agrees with the worker's to the printed digit.
+
+| | gap at 1,001 | 1,001-1,500 | 1,501-2,000 | 2,001-2,500 | 2,501-3,000 | slope, last 200 (per 100 steps) |
+|---|---|---|---|---|---|---|
+| `SB` + EF 5734165 | -0.0002 | +0.0015 | +0.0020 | +0.0021 | +0.0019 | -0.0003 |
+| `S` + EF 5733851 (to 2,000) | +0.0085 | +0.0109 | +0.0090 | | | -0.0004 |
+| `SB` - `S` | | -0.0094 | -0.0070 | | | |
+| validation gap, `SB` | | +0.0012 (1,500) | +0.0025 (2,000) | +0.0019 (2,500) | +0.0015 (3,000) | |
+| validation gap, `S` | | +0.0100 (1,500) | +0.0084 (2,000) | | | |
+
+`SB` per 100 steps, 1,001-3,000: +0.0010 / +0.0015 / +0.0018 / +0.0015 / +0.0018 / +0.0017 / +0.0018 / +0.0020 / +0.0023 / +0.0023 / +0.0022 / +0.0020 / +0.0021 / +0.0022 / +0.0020 / +0.0019 / +0.0019 / +0.0020 / +0.0020 / +0.0018. `SB` - `S` per 100 steps, 1,001-2,000: -0.0098 / -0.0099 / -0.0096 / -0.0092 / -0.0085 / -0.0082 / -0.0075 / -0.0067 / -0.0065 / -0.0060.
+
+**G2.2 holds:** the gap at 2,501-3,000 is +0.0019 (limit +0.006) and not rising (slope -0.0003 per 100 steps over the last 200; -0.00002 over the last 500, worker's fit). The level is 1.3-1.9 times the `SB` seed spread (0.0010-0.0015); every change between windows after step 1,100 is below it. `SB` - `S` is above it but narrows from -0.0098 to -0.0060 over 1,001-2,000, mostly because `S` falls. Reading: `SB`'s rise at the end of 501-1,000 stops near +0.002 by about step 1,200; the early dip did not hide a loss that keeps growing.
+
+Unexplained: (1) the per-step gap jumps to +0.0095 at step 1,002 and alternates for a few steps, with the run's gradient norm at 1,002 at the control's level (0.136 against 0.133) after the uncoded restart step; at 5726057's own start (step 502) the uncoded step did not bring the norm to the control's (0.150 against 0.242). (2) The step from -0.0000 (901-1,000) to +0.0010 (1,001-1,100) coincides with both the change of control log (5566130 to 5707219, same weights) and the codec restart; the logs cannot separate them. (3) `SB` started at step 500 stays below `S` through 2,000 here, while `SB` started from the control's step 2,000 (G3.3, 5735464) was not below `S`; not compared further.
+
+**12-31, from-scratch worker hand-back, G5a runs from step 500 and the Muon control at 1.2e-3 (`G5_scratch.md` section "G5a from step 500 at 1.5e-4 / 6e-4, and the control at 1.2e-3 (2026-12-31)", `data/g5a_from500_run_table.md`, `data/g5a_lr1.2e-3.md`; no script changed).**
+
+Checks on 5744063-5744065, 5744068, 5744070-5744073 (all COMPLETED 0:0): 500 steps 501-1,000, gap at 501 exactly 0 against each run's own control (5735456 / 5735457), skipped / nan 0, tracebacks 0, learning rate equal to the control's on all steps, key count 0 in logs and job scripts (recomputed by me); mismatch rows 0 of 12,400 each (worker's count). Scheme and rate of every job read from its job script by me: 5707434 is `N:T:0.05`, 5707437 is `N:L:0.05`. 5748784 (COMPLETED 0:0, 2:29:26): 1,000 steps, skipped / nan 0, steps 1-2 equal to 5566130's, learning rate 4 x 5566130's within 5e-7 relative at every step. My recomputation of every gap, slope, validation gap, the control losses, the summed rate at the flip and the spike list agrees with the worker's (one last-digit difference: 1.2e-3 minus 6e-4 at 801-900 is -0.0268 by my sum, -0.0269 by the worker's); the flip step is from my rerun of `seed_table.py`, the lag-1 blocks over 501-600 are the worker's.
+
+| run | rate (job) | 501-600 | 601-700 | 701-800 | 801-900 | 901-1,000 | slope, last 200 (per 100) | validation gap at 1,000 |
+|---|---|---|---|---|---|---|---|---|
+| `N:T:0.05` | 1.5e-4 (5744063) | -0.0020 | +0.0042 | +0.0068 | +0.0083 | +0.0090 | +0.0005 | +0.0099 |
+| `N:T:0.05` | 3e-4 (5707434) | -0.0019 | +0.0034 | +0.0063 | +0.0070 | +0.0077 | +0.0006 | +0.0077 |
+| `N:T:0.05` | 6e-4 (5744070) | -0.0018 | +0.0036 | +0.0059 | +0.0070 | +0.0074 | +0.0004 | +0.0078 |
+| `N:L:0.05` | 1.5e-4 (5744064) | +0.0080 | +0.0297 | +0.0382 | +0.0423 | +0.0445 | +0.0023 | +0.0475 |
+| `N:L:0.05` | 3e-4 (5707437) | +0.0044 | +0.0215 | +0.0288 | +0.0325 | +0.0351 | +0.0025 | +0.0360 |
+| `N:L:0.05` | 6e-4 (5744071) | +0.0030 | +0.0186 | +0.0257 | +0.0292 | +0.0318 | +0.0026 | +0.0327 |
+| head late | 1.5e-4 (5744065) | +0.0738 | +0.0724 | +0.0639 | +0.0585 | +0.0536 | -0.0045 | +0.0544 |
+| head late | 3e-4 (5734157) | +0.0750 | +0.0681 | +0.0592 | +0.0541 | +0.0502 | -0.0037 | +0.0496 |
+| head late | 6e-4 (5744072) | +0.0712 | +0.0674 | +0.0596 | +0.0541 | +0.0507 | -0.0038 | +0.0472 |
+| bulk late | 1.5e-4 (5744068) | +0.0008 | -0.0006 | -0.0005 | +0.0005 | +0.0008 | +0.0002 | +0.0019 |
+| bulk late | 3e-4 (5734158) | +0.0043 | +0.0025 | +0.0026 | +0.0023 | +0.0024 | -0.0001 | +0.0021 |
+| bulk late | 6e-4 (5744073) | +0.0052 | +0.0036 | +0.0036 | +0.0028 | +0.0022 | -0.0006 | +0.0019 |
+
+| at 901-1,000 | 1.5e-4 | 3e-4 | 6e-4 |
+|---|---|---|---|
+| L/T (gap of `N:L` over gap of `N:T`) | 4.97 | 4.55 | 4.29 |
+| L/T on the validation gaps | 4.79 | 4.69 | 4.18 |
+| head / bulk | not defined (bulk gap within +-0.0008 of 0) | 21.1 | 22.8 |
+
+**G5a "L/T at least 3 at both rates" holds:** 4.97 at 1.5e-4 and 4.29 at 6e-4 at 901-1,000, at least 4.16 in every window from 601 on (worker's per-window ratios). The order by rate (higher L/T at the lower rate) is within what one resolution unit on the T gap allows, so it is not resolved. Head / bulk is 22.8 at 6e-4 (3e-4: 21.1, seed range 21-26); at 1.5e-4 the bulk-late gap is below the resolution in every window, so no ratio is given. The resolution is the 3e-4 seed spread (0.0008); no seed spread exists at the other rates or for the `N` / `X` runs at any rate. Against 3e-4 at 901-1,000: `N:L` +0.0094 at 1.5e-4 and -0.0033 at 6e-4 (above), `N:T` +0.0013 at 1.5e-4 (1.6 units), head late +0.0034 at 1.5e-4, bulk late -0.0016 at 1.5e-4; the 6e-4 differences of `N:T`, head late and bulk late are below it.
+
+Muon control at 1.2e-3 (5748784) beside the other controls:
+
+| | 1.5e-4 | 3e-4 | 6e-4 | 1.2e-3 | 1.2e-3 - 6e-4 |
+|---|---|---|---|---|---|
+| train 901-1,000 | 2.5588 | 2.4305 | 2.3692 | 2.3465 | -0.0227 |
+| validation at 500 | 3.1885 | 2.9114 | 2.7539 | 2.6712 | -0.0827 |
+| validation at 1,000 | 2.5531 | 2.4311 | 2.3727 | 2.3507 | -0.0220 |
+| flip step (raw) | 81 | 57 | 39 | 29 | |
+
+**6e-4 is no longer the best Muon rate:** 1.2e-3 is lower in all ten 100-step windows and at both validations, so the best rate is again at the top of the range tried and is not bracketed. Its lead over 6e-4 shrinks: -0.0617 / -0.0412 / -0.0318 / -0.0268 / -0.0227 over 501-1,000. The flip is at step 29 / 28 / 28 (raw / 5-step / 10 in a row); the summed learning rate is 9.74e-4 over steps 1-28 and 1.044e-3 over 1-29, so it again falls at about 1e-3. Lag-1 / lag-2 at 901-1,000: -0.812 / +0.700. Not expected: gradient-norm spikes at 1.2e-3 that 6e-4 does not have (steps 450: 0.745, 511: 1.596, 531: 0.532, 553: 1.633, 611: 0.525, 624: 0.408; median 0.147 over 501-600; 6e-4's maximum there is 0.215), with no loss excursion; lag-1 over 501-600 is -0.537 against -0.822 at 6e-4 and back to about -0.80 from 601 (worker's blocks). Reading (worker's): a first sign of instability at this rate, not a divergence.
+
+Unexplained: (1) bulk late costs nothing measurable in the train loss at 1.5e-4 (within +-0.0008) while its validation gap is +0.0019, the same as at the other two rates (+0.0019 to +0.0021) where the train gaps differ. (2) The cost of `N:L` falls as the rate rises (+0.0445 / +0.0351 / +0.0318) while `N:T` stays at +0.0074 to +0.0090. (3) Lag-1 is weakened over 561-580 at 1.2e-3 with no large spike in that block. (4) Where the best Muon rate is; nothing above 1.2e-3 has been run.
+
+**12-31, plain-Transformer worker hand-back, G5b (`G5b_plain.md` section "Analysis of the control and the five runs (2026-12-31, Task 4 of HANDOFF.md)", `data/g5b_*`, `scripts/g5b_run_table.py`, `scripts/g5b_table.py`).**
+
+Checks on 5736051 (control, 1-1,000) and 5743869-5743872 (501-1,000), all COMPLETED 0:0: skipped / nan 0, tracebacks 0, key count 0 in logs and job scripts, gap at 501 exactly 0 for the four runs, learning rate equal to the control's on all steps, and the control's rate equal to 5566130's at all 1,000 steps (recomputed by me); mismatch rows 0 of 8,000 each and the share 0.978 from 5745189 (worker's). `run_table.py` cannot read the plain logs (its pattern needs the `mtp_1 loss` column, which this model does not have); the worker's `scripts/g5b_run_table.py` makes that column optional and gives the identical table on the four hybrid runs (worker's diff). My recomputation of every gap, slope, validation gap, the control losses and the summed rate at the flip agrees with the worker's to the printed digit; flip step and lags are from my rerun of `seed_table.py`.
+
+| | plain Transformer (control 5736051) | hybrid at 3e-4 (control 5566130) |
+|---|---|---|
+| flip step | 38 | 57 |
+| summed learning rate at the flip | 4.45e-4 | 9.92e-4 |
+| lag-1 / lag-2 at 901-1,000 | -0.820 / +0.634 | -0.796 / +0.680 |
+| front at 990 | 25% | 50% |
+| top-1% share | 0.978 | 0.910 |
+| train 901-1,000 | 2.5237 | 2.4305 |
+| validation at 500 / 1,000 | 3.0887 / 2.5224 | 2.9114 / 2.4311 |
+
+| run | 501-600 | 601-700 | 701-800 | 801-900 | 901-1,000 | slope, last 200 (per 100) | validation gap at 1,000 | hybrid 901-1,000 / validation |
+|---|---|---|---|---|---|---|---|---|
+| `N:T:0.05` 5743869 | -0.0018 | +0.0065 | +0.0103 | +0.0121 | +0.0135 | +0.0016 | +0.0159 | +0.0077 / +0.0077 |
+| `N:L:0.05` 5743870 | +0.0088 | +0.0368 | +0.0510 | +0.0621 | +0.0697 | +0.0074 | +0.0733 | +0.0351 / +0.0360 |
+| head late 5743871 | +0.0845 | +0.0861 | +0.0792 | +0.0735 | +0.0686 | -0.0044 | +0.0677 | +0.0502 / +0.0496 |
+| bulk late 5743872 | +0.0003 | -0.0032 | -0.0028 | -0.0031 | -0.0032 | -0.0001 | -0.0027 | +0.0024 / +0.0021 |
+| L/T | | | | | 5.2 | | 4.6 | 4.6 / 4.7 |
+
+Measured: on the plain Transformer the bottom half is again the costlier band, L/T = 5.2 at 901-1,000 (hybrid 4.6), and the head one step late costs +0.0686 (hybrid +0.0502). The bulk one step late ends **below** the control, -0.0032, level from 601 on and -0.0027 in validation, so head / bulk is not defined (hybrid: 21). The brief's expectation for G5b is "unknown", so nothing holds or fails. No seed spread exists for the plain model; with the hybrid's 0.0008 as an assumed resolution, -0.0032 is about four units, but the nothing-late share run 5745189 shows per-step differences up to 0.0062 on this model against 0.0028 on the hybrid (worker's number).
+
+Unexplained: (1) bulk late below the control on one run, against +0.0024 on three seeds of the hybrid. (2) The flip comes at a summed learning rate of 4.45e-4, not at the hybrid's about 1e-3 (the rate schedule is the same at every step), so the "fixed summed rate" does not carry over to this model. (3) The front recedes from 2% at step 90 to none at 190 and then stops at 25% (worker's table; not examined per bin). (4) Both noise gaps are about twice the hybrid's at the same injected energy (1.75x and 1.99x) and both still rise.
+
 ## 69. Brief N, part N2a (worker B): 9B `lag:1` submitted, `headlag:1` refused in lean mode (2026-12-30)
 
 Brief `analysis/2026-12-30-nsdi-wan-systems/BRIEF_N.md` (N2a only; Stage 0, N1, N4b: worker A). Record:

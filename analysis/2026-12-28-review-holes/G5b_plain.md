@@ -136,3 +136,111 @@ Smoke 5743854 (nid[006559,006567], srun exit 0): step 501 lm loss 3.117120 = 573
 CSVs 560 rows, mismatch rows 0, eA2 = 0 on every row, eps2 0, bits 0; "applied 1 coded step(s) late" in the log; no Traceback.
 Step time 5.56-5.67 s on coded steps (control 4.46 s; hybrid codec runs 9.1 s against 7.84 s); 4.2 min from job start to step 501.
 Wall time 1:25: 4.2 + 499 x 5.6 s + evaluation / save ~ 56 min, exit at 70 min.
+
+## Analysis of the control and the five runs (2026-12-31, Task 4 of HANDOFF.md)
+
+All numbers from job logs (and codec CSV flags / xdc_nb CSVs in the run directories). Tables: `data/g5b_tables.md`
+(`python3.11 -B scripts/g5b_table.py`: checks, control loss, flip-step facts, gaps per 100 / 20 steps, L / T, head / bulk,
+validation gaps), `data/g5b_run_table.md` (pairing with run_table.py; plain through the new wrapper
+`scripts/g5b_run_table.py`), `data/g5b_controls_lags.md` (`seed_table.py controls`, same definitions as
+`data/g5a_controls_lags.md`), `data/g5b_share.md` (`scripts/g5a_share.py`, unchanged). Hybrid = the 0.8B Qwen3.5 model at
+3e-4 (control 5566130, runs 5707434 `N:T`, 5707437 `N:L` (run names `xdcNT0.05` / `xdcNL0.05` confirm), 5734157 / 5734158).
+
+**Tool note.** `run_table.py` finds no step in the plain logs ("no step logged"): its iteration regex requires an
+`mtp_1 loss` column, which the plain model (no MTP) does not print. `scripts/g5b_run_table.py` replaces only that regex
+(mtp optional); on the four hybrid runs it prints the identical table (diff empty).
+
+### Checks (all pass)
+
+| job | what | steps | first-step gap vs 5736051 | skipped / nan | mismatch rows | tracebacks | srun / complete | key count (log + 2 scripts) |
+|---|---|---|---|---|---|---|---|---|
+| 5736051 | control | 1-1,000 | - (lr equal to 5566130's at every step) | 0 / 0 | - | 0 | 0 / yes | 0 |
+| 5743869 | `N:T:0.05` | 501-1,000 | +0.000000 exact | 0 / 0 | 0 of 8,000 | 0 | 0 / yes | 0 |
+| 5743870 | `N:L:0.05` | 501-1,000 | +0.000000 exact | 0 / 0 | 0 of 8,000 | 0 | 0 / yes | 0 |
+| 5743871 | head late (X + EF, `5:acc:headlag:1`) | 501-1,000 | +0.000000 exact | 0 / 0 | 0 of 8,000 | 0 | 0 / yes | 0 |
+| 5743872 | bulk late (X + EF, `5:acc:lag:1`) | 501-1,000 | +0.000000 exact | 0 / 0 | 0 of 8,000 | 0 | 0 / yes | 0 |
+| 5745189 | share (X + EF, `5:acc:per:1`, nothing late) | 501-600 | +0.000000 exact | 0 / 0 | 0 of 1,600 flag cells (800 rows) | 0 | 0 / no save, by design | 0 |
+
+Also: lr equal to the control's at every step in all five runs; 499 coded steps, bits 0 in all; injected lambda 0.0500
+(mean) in both N runs; e_A 0.0000 in the three X runs; "applied 1 coded step(s) late" in the two late runs. sacct:
+all COMPLETED 0:0 (control 1:22:56; runs 0:53:11-0:53:41; share 0:13:52 on debug). Median step time 4.49 s (control),
+5.60-5.67 s (runs).
+
+### Control facts (measured), beside the hybrid at 3e-4
+
+| | plain 5736051 | hybrid 5566130 (lags 5553596) |
+|---|---|---|
+| flip step raw / 5-step / 10 in a row | **38 / 38 / 38** | 57 / 57 / 57 |
+| cumulative lr at the flip (sum 1..flip) | 4.45e-4 | 9.92e-4 |
+| lag-1 / lag-2, 21-40 | +0.839 / +0.847 | +0.757 / +0.741 |
+| 41-60 | -0.808 / +0.773 | +0.554 / +0.761 |
+| 101-200 | -0.815 / +0.627 | -0.743 / +0.655 |
+| 401-500 | -0.821 / +0.558 | -0.793 / +0.561 |
+| 501-600 | -0.829 / +0.597 | -0.778 / +0.578 |
+| 801-900 | -0.745 / +0.581 | -0.791 / +0.665 |
+| 901-1,000 | -0.820 / +0.634 | -0.796 / +0.680 |
+| front at 90 / 190 / 290 / 390 / 490 / 590-990 | 2% / none / 10% / 25% / 25% / 25% | rank 1 / 10% / 25% / 50% / 50% / 50% |
+| top-1% share of the exact gradient, 501-600 (551-600) | **0.978** (0.981) | 0.910 (0.913) |
+| top-1% share of N*, 501-600 | 0.946 | 0.809 |
+| train loss 901-1,000 | 2.5237 | 2.4305 |
+| validation at 500 / 1,000 | 3.0887 / 2.5224 | 2.9114 / 2.4311 |
+
+The share 0.978 is confirmed from 5745189's xdc_nb CSVs (10 sampled steps 502-592). The nothing-late share run is not
+bitwise the control after step 501: gap 502-600 mean +0.00007, max per-step |gap| 0.0062 (hybrid 3e-4 share run 5745536:
+-0.00004 / 0.0028).
+
+### Runs from step 500: paired gaps (measured)
+
+| steps | plain N:T | plain N:L | plain L/T | plain head late | plain bulk late | hybrid N:T | hybrid N:L | hybrid L/T | hybrid head late | hybrid bulk late | hybrid head/bulk |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 501-600 | -0.0018 | +0.0088 | - | +0.0845 | +0.0003 | -0.0019 | +0.0044 | - | +0.0750 | +0.0043 | 17.6 |
+| 601-700 | +0.0065 | +0.0368 | 5.7 | +0.0861 | -0.0032 | +0.0034 | +0.0215 | 6.4 | +0.0681 | +0.0025 | 27.7 |
+| 701-800 | +0.0103 | +0.0510 | 4.9 | +0.0792 | -0.0028 | +0.0063 | +0.0288 | 4.6 | +0.0592 | +0.0026 | 22.7 |
+| 801-900 | +0.0121 | +0.0621 | 5.1 | +0.0735 | -0.0031 | +0.0070 | +0.0325 | 4.7 | +0.0541 | +0.0023 | 23.1 |
+| 901-1,000 | **+0.0135** | **+0.0697** | **5.2** | **+0.0686** | **-0.0032** | +0.0077 | +0.0351 | 4.6 | +0.0502 | +0.0024 | 21 |
+| slope last 200, per 100 | +0.0016 | +0.0074 | | -0.0044 | -0.0001 | +0.0006 | +0.0025 | | -0.0037 | -0.0001 | |
+| validation gap at 1,000 | +0.0159 | +0.0733 | 4.6 | +0.0677 | -0.0027 | +0.0077 | +0.0360 | 4.7 | +0.0496 | +0.0021 | 24 |
+
+L / T = gap of `N:L` / gap of `N:T` in the same window (as G3's "L/T 500" column and band-noise README: 901-1,000);
+head / bulk likewise. Plain head / bulk is not defined: the bulk-late gap is negative from 541 on (per 20 steps -0.0017
+to -0.0040, `data/g5b_tables.md`). Per 20 steps over 501-560 both models show the N:T dip (-0.003 to -0.004) and plain
+N:L is below 0 only in 501-520.
+
+**Resolution.** No seed spread exists for the plain model. I use the hybrid's 0.0008 as an assumed resolution; it is an
+assumption, not a measurement for this model (and the plain nothing-late run's per-step jitter, max 0.0062, is about
+twice the hybrid's 0.0028). Below 0.0008: plain - hybrid N:T at 501-600 (0.0001), both bulk-late slopes, plain
+bulk late at 501-600 (+0.0003). Everything in bold is several units above it, including bulk late -0.0032 (4 units).
+
+### What is measured and what is a reading
+
+Measured:
+- The plain control flips at step 38 (hybrid 57), at a cumulative learning rate of 4.45e-4 (hybrid 9.92e-4, and
+  9.4e-4-1.0e-3 at 1.5e-4 / 6e-4 on the hybrid). Same schedule: the lr is equal at every step.
+- After the flip the oscillation is as strong as the hybrid's (lag-1 -0.75 to -0.88, lag-2 +0.55 to +0.67), but the
+  uphill front stops at 25% from step 390 on (hybrid 50%).
+- The gradient is far more concentrated: top 1% holds 0.978 of the exact gradient's energy (hybrid 0.91).
+- L / T = 5.2 at 901-1,000 (4.9-5.7 from 601 on; 4.6 in validation); hybrid 4.6. Both noise gaps are about twice the
+  hybrid's (N:T 1.75x, N:L 1.99x at 901-1,000), and both still rise (slopes +0.0016 / +0.0074).
+- Head late costs +0.0686 at 901-1,000 (hybrid +0.0502), falling (slope -0.0044).
+- Bulk late is below the control: -0.0032 at 901-1,000, level (hybrid +0.0024); validation -0.0027.
+
+Readings (not measured):
+- Precision rule (the same noise energy costs more in the bottom half than in the top 1%) carries over to the plain
+  Transformer with a similar ratio; if the G5a criterion "L / T >= 3" is applied, it holds here.
+- Timing rule: the head one step late costs more than in the hybrid; the bulk one step late costs nothing (it even
+  helps). The bulk (other 95% of directions) carries a smaller energy share in the plain model (shares of the bands below the
+  top 1%, U / M / L = 1-10% / 10-50% / 50-100%: 0.016 / 0.005 / 0.001 against 0.059 / 0.024 / 0.007; the 5% split itself
+  is not in the xdc_nb groups), which may be why its delay costs less; this does not explain a
+  negative sign.
+
+### Unexplained / open
+
+1. **Bulk late below the control** (-0.0032, level over 601-1,000; validation -0.0027). On the hybrid it costs +0.0024
+   on three seeds. Only one plain run; no plain seed spread; not explained.
+2. **The flip is at a different summed learning rate** (4.45e-4 vs about 1e-3 at three rates on the hybrid). So the
+   "fixed summed rate" of G5a is not a constant across models; why, not known.
+3. **The front recedes and stops at 25%**: 2% at 90, none at 190 (uphill 0.697 / 0.580 in the 25-50% / 50-100% bins),
+   10% at 290, 25% from 390 to 990. Not looked at per bin.
+4. Both noise gaps are twice the hybrid's at the same injected energy; the plain control is 0.093 higher in train loss
+   at 901-1,000, a different model, so the absolute sizes are not comparable directly.
+5. The brief's expectation for G5b is "unknown": nothing to hold or fail.
