@@ -1,0 +1,16 @@
+{
+ "T0_s": 10.0,
+ "wire_bits_per_step_and_direction": 1930000000.0,
+ "segments": [
+  {
+   "step": 501,
+   "mbit": null,
+   "rho_nominal": null
+  },
+  {
+   "step": 504,
+   "mbit": 386.0,
+   "rho_nominal": 2.0
+  }
+ ]
+}

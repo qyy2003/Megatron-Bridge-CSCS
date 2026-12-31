@@ -1,0 +1,16 @@
+#!/bin/bash
+# Brief T (analysis/2026-12-31-wan-transport; copy of brief N worker A's shim): sbatch with node nid006554 always excluded. launch_n.sh (and the
+# pack submission of the smokes) put this directory first in PATH; launch.sh / pack_screens.sh call sbatch with
+# --exclude=<recently flaky nodes> (or no --exclude when that list is empty); this appends nid006554 to that list.
+# sbatch has no SBATCH_EXCLUDE input variable, and a command-line --exclude would override one anyway.
+BAD=nid006554
+args=() seen=0
+for a in "$@"; do
+    case $a in
+        --exclude=*) v=${a#--exclude=}; a="--exclude=${v:+$v,}$BAD"; seen=1 ;;
+        -x|--exclude) echo "sbatch shim: use --exclude=<list>" >&2; exit 1 ;;
+    esac
+    args+=("$a")
+done
+[ "$seen" = 1 ] || args=("--exclude=$BAD" "${args[@]}")
+exec /usr/bin/sbatch "${args[@]}"

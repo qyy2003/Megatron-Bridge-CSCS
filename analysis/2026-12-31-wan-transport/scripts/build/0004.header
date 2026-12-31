@@ -1,0 +1,11 @@
+# Patch: xdc_wire, byte streams for the coded cross-datacenter exchange (brief T, 2026-12-31)
+#
+# Problem:   the codec in the training loop is an emulation: no coded bytes cross between the datacenters, so no step
+#            time on a limited link can be measured (analysis/2026-12-31-two-paper-split/BRIEF_T_transport.md).
+# What:      new module megatron/core/optimizer/xdc_wire.py: fixed-width packing of the quantizer symbols per rank bin,
+#            frames in two classes over one TCP connection per rank pair (sender and receiver thread), and a limited
+#            link in user space (capacity, delay, outages by training step). Used by xdc_codec only with
+#            configure(..., wire=1) (0001-xdc-codec.patch, section "Wire" of its docstring); never imported otherwise.
+# Porting:   a new file; nothing upstream is touched. Drop it together with the wire option of xdc_codec.
+#
+# Applied to: Megatron-LM a0f793d

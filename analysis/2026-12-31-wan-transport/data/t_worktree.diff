@@ -1,0 +1,1352 @@
+diff --git a/launch.sh b/launch.sh
+index be4a8e8..b24d241 100755
+--- a/launch.sh
++++ b/launch.sh
+@@ -305,6 +305,14 @@
+ #                       10, 25 or 50 with t > h, d2 > d1): the decoded mean's tail (rank bins below t% of the codec's
+ #                       basis) arrives d2 steps late, the band between h% and t% d1 steps late; tags
+ #                       -lk5aownhead1tail25d2, -lk5aownhead2d1tail25d2
++#                       XDC_CODEC_WIRE [0] 1 | 2 (brief T, analysis/2026-12-31-wan-transport; needs XDC_CODEC=B:*, no
++#                       XDC_CODEC_CLOCK / LEAN / RC_EVERY / BASIS_EVERY, and no XDC_CODEC_LINK or <h>:acc:lag:1 with
++#                       XDC_CODEC_EF=1 and none of its extras): the coded matrices cross as packed bytes over one TCP
++#                       connection per rank pair instead of the all-reduce (module xdc_wire); lag:1 = head class
++#                       blocking, bulk class late in background threads. 2 = also compares, every step, with the
++#                       emulator's all-reduces bitwise. XDC_CODEC_WIRE_SCHEDULE [] <file>: limited link (capacity,
++#                       delay, outages by step; absolute path). Run name tag "-wire[2]" (+ "-ws<first 8 hex of the
++#                       schedule file's sha256>") after the link tags; xdc_wire_r<rank>.csv in the codec's log folder
+ #                       XDC_CODEC_LINK_DARK [step] hold (with XDC_CODEC_LINK rand / out and +h): in a step in which
+ #                       nothing arrives no optimizer step at all (no Muon / Adam step, no state update; the
+ #                       learning-rate schedule counts the step); step = step on momentum alone. Run name tag
+@@ -596,6 +604,25 @@ if [ -n "$XDC_CODEC_LINK" ]; then
+     [ "$XDC_CODEC_LEAN" = 0 ] || [[ $XDC_CODEC_LINK =~ ^[0-9]+:acc:lag:[1-9][0-9]*$ ]] \
+         || { echo "XDC_CODEC_LEAN=1 takes only XDC_CODEC_LINK=<h>:acc:lag:<d> (2026-12-27), got '$XDC_CODEC_LINK'"; exit 1; }
+ fi
++XDC_CODEC_WIRE=${XDC_CODEC_WIRE:-0}; XDC_CODEC_WIRE_SCHEDULE=${XDC_CODEC_WIRE_SCHEDULE:-}   # brief T
++[[ $XDC_CODEC_WIRE =~ ^[012]$ ]] || { echo "XDC_CODEC_WIRE must be 0, 1 or 2, got '$XDC_CODEC_WIRE'"; exit 1; }
++if [ "$XDC_CODEC_WIRE" != 0 ]; then
++    { [[ $XDC_CODEC == B:* ]] && [ -z "$XDC_CODEC_CLOCK" ] && [ "$XDC_CODEC_LEAN" = 0 ] && [ "$XDC_CODEC_RC_EVERY" = 0 ] \
++      && [ "$XDC_CODEC_BASIS_EVERY" = 1 ]; } \
++        || { echo "XDC_CODEC_WIRE needs XDC_CODEC=B:<alpha> without XDC_CODEC_CLOCK, LEAN, RC_EVERY or BASIS_EVERY"; exit 1; }
++    [ -z "$XDC_CODEC_LINK" ] || { [[ $XDC_CODEC_LINK =~ ^[0-9]+:acc:lag:1$ ]] && [ "$XDC_CODEC_EF" = 1 ]; } \
++        || { echo "XDC_CODEC_WIRE takes no XDC_CODEC_LINK or <h>:acc:lag:1 with XDC_CODEC_EF=1, got '$XDC_CODEC_LINK'"; exit 1; }
++    { [ -z "${XDC_CODEC_LINK_DARK:-}" ] && [ -z "${XDC_CODEC_LINK_GAP:-}" ] && [ -z "${XDC_CODEC_LINK_CATCHUP:-}" ] \
++      && [ -z "${XDC_CODEC_LINK_EXTRAP:-}" ] && [ -z "${XDC_CODEC_LINK_MEXTRAP:-}" ] && [ -z "${XDC_CODEC_LINK_HEXTRAP:-}" ] \
++      && [ -z "${XDC_CODEC_SNAP:-}" ] && [ "${XDC_CODEC_LINK_AVG:-0}" = 0 ]; } \
++        || { echo "XDC_CODEC_WIRE takes no XDC_CODEC_LINK_DARK, GAP, CATCHUP, EXTRAP, MEXTRAP, HEXTRAP, AVG or XDC_CODEC_SNAP"; exit 1; }
++    if [ -n "$XDC_CODEC_WIRE_SCHEDULE" ]; then
++        [[ $XDC_CODEC_WIRE_SCHEDULE == /* ]] && [ -f "$XDC_CODEC_WIRE_SCHEDULE" ] \
++            || { echo "XDC_CODEC_WIRE_SCHEDULE must be the absolute path of an existing file, got '$XDC_CODEC_WIRE_SCHEDULE'"; exit 1; }
++    fi
++else
++    [ -z "$XDC_CODEC_WIRE_SCHEDULE" ] || { echo "XDC_CODEC_WIRE_SCHEDULE needs XDC_CODEC_WIRE"; exit 1; }
++fi
+ XDC_CODEC_LINK_DARK=${XDC_CODEC_LINK_DARK:-}
+ if [ -n "$XDC_CODEC_LINK_DARK" ]; then
+     [[ $XDC_CODEC_LINK_DARK =~ ^(step|hold)$ ]] || { echo "XDC_CODEC_LINK_DARK must be step or hold, got '$XDC_CODEC_LINK_DARK'"; exit 1; }
+@@ -1116,6 +1143,10 @@ if [ -n "$XDC_CODEC_LINK" ]; then   # -lk<h><a|d><pattern><params>[h]: 5:acc:out
+     [ -n "$XDC_CODEC_LINK_MEXTRAP" ] && OPT_TAG+="-mx${XDC_CODEC_LINK_MEXTRAP}"   # brief L14: kappa_m 1 -> -mx1
+     [ -n "$XDC_CODEC_SNAP" ] && OPT_TAG+="-sn${XDC_CODEC_SNAP/:/r}"   # brief S5: 0.875:0.5 -> -sn0.875r0.5
+ fi
++if [ "$XDC_CODEC_WIRE" != 0 ]; then   # brief T: -wire / -wire2 [-ws<sha8 of the schedule file>]
++    OPT_TAG+="-wire"; [ "$XDC_CODEC_WIRE" = 2 ] && OPT_TAG+=2
++    [ -z "$XDC_CODEC_WIRE_SCHEDULE" ] || OPT_TAG+="-ws$(sha256sum "$XDC_CODEC_WIRE_SCHEDULE" | cut -c1-8)"
++fi
+ if [ -n "$XDC_ADAM" ]; then OPT_TAG+="-xa${XDC_ADAM//:/}"; [ "$XDC_ADAM_EF" = 1 ] && OPT_TAG+="ef"; fi   # Q:4:g128 -> -xaQ4g128
+ if [ -n "$XDC_ADAM_LINK" ]; then OPT_TAG+="-xl${XDC_ADAM_LINK//:/}"; fi   # brief L11: own:2 -> -xlown2
+ if [ "$XDC_ADAM_BENCH" = 1 ]; then OPT_TAG+="-xabench"; fi
+@@ -1295,6 +1326,10 @@ if [ -n "${SRC_SNAPSHOT:-}" ]; then   # reuse an older snapshot (and its job bod
+         grep -qs encode_two_clock_sb "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+             || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC=SB with XDC_CODEC_CLOCK (xdc-codec of 2026-12-28, brief G2.5, or later)"; exit 1; }
+     fi
++    if [ "$XDC_CODEC_WIRE" != 0 ]; then   # brief T
++        [ -f "$SRC"/patches/optional/xdc-codec/megatron-lm/0004-xdc-wire.patch ] && grep -qs -e --xdc-codec-wire "$SRC/train/pretrain.py" \
++            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_WIRE (xdc-codec with 0004-xdc-wire.patch, 2026-12-31, brief T, or later)"; exit 1; }
++    fi
+     if [ "$XDC_CODEC_BASIS_EVERY$XDC_CODEC_LAGS" != 10 ]; then   # brief G4 / G0
+         grep -qs G_FIELDS "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch && grep -qs -e --xdc-codec-lags "$SRC/train/pretrain.py" \
+             || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_BASIS_EVERY / XDC_CODEC_LAGS (xdc-codec of 2026-12-28, brief G round 2, or later)"; exit 1; }
+@@ -1369,6 +1404,8 @@ if [ -n "$XDC_CODEC" ]; then
+     [ "$XDC_CODEC_BINS_EVERY" = 0 ] || TRAIN_ARGS+=(--xdc-codec-bins-every "$XDC_CODEC_BINS_EVERY")
+     [ "$XDC_CODEC_BASIS_EVERY" = 1 ] || TRAIN_ARGS+=(--xdc-codec-basis-every "$XDC_CODEC_BASIS_EVERY")   # brief G4
+     [ "$XDC_CODEC_LAGS" = 0 ] || TRAIN_ARGS+=(--xdc-codec-lags)   # brief G0
++    [ "$XDC_CODEC_WIRE" = 0 ] || TRAIN_ARGS+=(--xdc-codec-wire "$XDC_CODEC_WIRE")   # brief T
++    [ -z "$XDC_CODEC_WIRE_SCHEDULE" ] || TRAIN_ARGS+=(--xdc-codec-wire-schedule "$XDC_CODEC_WIRE_SCHEDULE")
+     [ "$XDC_CODEC_RC_EVERY" = 0 ] || TRAIN_ARGS+=(--xdc-codec-rc-every "$XDC_CODEC_RC_EVERY")
+     [ "$XDC_CODEC_LEAN" = 0 ] || TRAIN_ARGS+=(--xdc-codec-lean)
+ fi
+diff --git a/patches/optional/xdc-codec/megatron-lm/0001-xdc-codec.patch b/patches/optional/xdc-codec/megatron-lm/0001-xdc-codec.patch
+index 07556b6..dbe0639 100644
+--- a/patches/optional/xdc-codec/megatron-lm/0001-xdc-codec.patch
++++ b/patches/optional/xdc-codec/megatron-lm/0001-xdc-codec.patch
+@@ -221,10 +221,10 @@ index 1053ac1..355a59a 100644
+          # is deferred to the forward pre-hooks via DDP bucket infrastructure.
+ diff --git a/megatron/core/optimizer/xdc_codec.py b/megatron/core/optimizer/xdc_codec.py
+ new file mode 100644
+-index 0000000..c033983
++index 0000000..23a0f40
+ --- /dev/null
+ +++ b/megatron/core/optimizer/xdc_codec.py
+-@@ -0,0 +1,3997 @@
++@@ -0,0 +1,4354 @@
+ +# Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+ +
+ +"""Emulated compressed exchange of Muon gradients between optimizer instances ("datacenters").
+@@ -284,6 +284,44 @@ index 0000000..c033983
+ +  the message replaced by the identity. Nothing late (no link, or per:1): the buffer gets each instance's own gradient
+ +  back bitwise, the exchange is the plain one (unit test).
+ +
+++Wire (2026-12-31, brief T, analysis/2026-12-31-wan-transport; ``configure(..., wire=1)``, off by default: without it no
+++line of this path runs): the coded Muon matrices cross between the two datacenters as real bytes over one TCP connection
+++per rank pair (module ``xdc_wire``), not through the inter-instance all-reduce. Scheme B, with or without error feedback,
+++no clock, no lean, and either no link or the link pattern h:acc:lag:1. Per exchange call (bucket group) and rank:
+++
+++- the sender packs each part's symbols by rank bin at a fixed width (xdc_wire.pack_part) and sends them with the side
+++  information the receiver cannot derive from shared state: the 8 steps per part (fp32) and per (part, bin) the lowest
+++  symbol and the width. The entropy-counted bits of the CSV are unchanged; the wire bytes are in xdc_wire_r<rank>.csv;
+++- the receiver rebuilds the partner's decoded message from the bytes and the shared state (its own copy of the basis, the
+++  partner's steps from the frame, the dither regenerated from its seed with the partner's instance number), forms the
+++  partner's buffer value exactly as the partner formed its own, adds its own (in the buffer dtype) and puts half of that
+++  sum into the view. Megatron's all-reduce still runs on the buffer (it carries the values that are not coded); for the
+++  coded matrices both sides hold the same half sum, so it returns the sum the two decoded messages give, and no
+++  information about a coded matrix crosses in it. Reduce op AVG (what training uses): the mean a / 2 + b / 2 is formed
+++  and both sides put the mean itself (_wire_reduce).
+++- No link: one class. All bins go in the HEAD class; the main thread blocks until its frame is written and the partner's
+++  has arrived. The step sizes of both sides (after_step's dither variance) come from the frames, not from an all-reduce.
+++- Link h:acc:lag:1: two classes. HEAD = this step's symbols of the head bins (0..hb), blocking as above; the receiver
+++  decodes the partner's head piece inv(C_hat H) from them. BULK = the other bins' symbols, queued for the sender thread
+++  when they are coded and received by the receiver thread; they are needed at the next step's first exchange call, where
+++  the main thread waits for them if they have not arrived. There the receiver decodes the partner's whole message of the
+++  previous step, takes its late bulk (message - head piece, as the sender's ring) and forms the sum of the pure messages
+++  (the emulator's second all-reduce, psum). The shared-state update of a coded step (_state_link: basis, caps, gains),
+++  which needs that sum, therefore moves from after the optimizer step to the next step's first exchange call, before
+++  that step's encode; it reads the same inputs (momentum after the step, clipped decoded gradient, messages) and the
+++  same seeds, so the numbers are those of the emulator. The basis comparison of a diagnostic step moves with it.
+++- ``wire=2``: the same exchange plus, every step, the emulator's all-reduces on copies (view sum, psum, steps) and a
+++  bitwise comparison with what the wire formed (column ``mism`` of the wire CSV, elements that differ).
+++- Diagnostics that a real system could not compute stay as they are and still use the fabric: the exact sum of the own
+++  gradients (rec.exact, all columns against G) and the checksum comparisons.
+++- xdc_wire_r<rank>.csv (WIRE_FIELDS), one row per coded step: bytes written to / read from the socket per class in the
+++  row's interval (from this step's first exchange call to the next step's; frames with all headers), seconds packing,
+++  blocked for the own head to be written and for the partner's head, blocked at this step's first exchange call for the
+++  previous step's bulk (t_bulk_wait), decoding, in the deferred state update, the link's busy time in the interval,
+++  wall time of the exchange calls, and wall-clock stamps (t0 = first exchange call of the step, t_queued = frames
+++  handed to the sender, t_bulk_arr = arrival of the partner's last bulk frame of the previous step).
+++- A limited link: ``wire_schedule`` = a schedule file for xdc_wire.Shaper (capacity, delay, outages by training step).
+++
+ +Options of brief G round 2 (2026-12-28, analysis/2026-12-28-review-holes; off by default, nothing changes without them):
+ +
+ +- ``basis_every`` = K >= 1 (G4; schemes B, SB, N, without the two clocks and the link): the shared basis (Basis.build
+@@ -776,6 +814,9 @@ index 0000000..c033983
+ +S_FIELDS = ("step", "instance", "kind", "parts", "values", "head_values", "k", "K", "bits_snap", "bits_rest", "hs2", "dk2",
+ +            "hx2", "cap2")  # brief S5: head snapshot
+ +
+++WIRE_FIELDS = ("step", "instance", "frames", "values", "head_values", "tx_head", "tx_bulk", "rx_head", "rx_bulk", "t0",
+++               "t_pack", "t_head_tx", "t_head_rx", "t_bulk_wait", "t_decode", "t_late", "busy", "t_exch", "t_queued",
+++               "t_bulk_arr", "mism", "bad", "rate")  # brief T
+ +LOG_FIELDS = (
+ +    "step", "instance", "kind", "parts", "values", "bits", "eA2", "A2", "eG2", "G2",
+ +    "eO2", "O2", "dM2", "M2", "bS2", "nS", "eO1_2", "O1_2", "dn2", "b1_2", "n1",
+@@ -1331,6 +1372,11 @@ index 0000000..c033983
+ +    return (k, h, mode)
+ +
+ +
+++def _bits(x: torch.Tensor) -> torch.Tensor:
+++    """Brief T: the bit patterns of a floating-point tensor (bitwise comparisons)."""
+++    return x.contiguous().view({2: torch.int16, 4: torch.int32, 8: torch.int64}[x.element_size()])
+++
+++
+ +def _as_sent(x: torch.Tensor, dtype) -> torch.Tensor:
+ +    """x as it is sent in a gradient buffer of this dtype (bf16: rounded), back in fp32."""
+ +    return x.to(dtype).float()
+@@ -2220,6 +2266,14 @@ index 0000000..c033983
+ +        self.dvar_send = None  # dither variance of the last send's D (parts x NB)
+ +        self.prev_send_st2 = None  # both instances' steps^2 of the last send
+ +        self.debug = None  # tests: a dict -> per entry name what the last exchange sent (_encode_clock)
+++        # brief T (wire): 0 off, 1 bytes over TCP, 2 the same + bitwise comparison with the emulator's all-reduces;
+++        # schedule file of the limited link, interface; the Link; the deferred state update (step, st2, dvar, measure,
+++        # check); this step's exchanges [(seq, recs)], the previous step's; this step's row accumulators
+++        self.wire = int(cfg.get("wire", 0) or 0)
+++        self.wire_schedule, self.wire_if = cfg.get("wire_schedule"), cfg.get("wire_if") or "hsn0"
+++        self.wx = None
+++        self.wx_pending, self.wx_step, self.wx_cur, self.wx_prev, self.wx_prev_step = None, None, [], [], None
+++        self.wx_acc, self.wx_mism, self.wx_bad, self.wx_rows, self.wx_last = None, None, None, [], None
+ +        self.step = 0
+ +        self.rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
+ +        self.recs: Dict[tuple, _Rec] = {}
+@@ -2259,6 +2313,11 @@ index 0000000..c033983
+ +        ev0 = torch.cuda.Event(enable_timing=True)
+ +        ev1 = torch.cuda.Event(enable_timing=True)
+ +        ev0.record()
+++        wire = self.wire > 0 and self.entries is not None and self.ready  # brief T: this exchange goes over the wire
+++        wrecs = []
+++        if wire:
+++            t_w0 = time.perf_counter()
+++            self._wire_begin()
+ +        for idx, bucket in enumerate(group.buckets):
+ +            key = (id(group), idx)
+ +            if self.entries is None:  # warm-up step: keep every shard's own gradient
+@@ -2289,7 +2348,14 @@ index 0000000..c033983
+ +                with torch.no_grad():
+ +                    for e in rec.entries:
+ +                        self._encode(e)
+-+                if hold:  # the views carry the held bulk; the noise estimate needs the pure messages' mean
+++                if wire:  # brief T: the pure messages' sum is formed from the partner's bytes (next step: late bulk)
+++                    if not hold:
+++                        rec.msg.copy_(rec.view)
+++                    elif self.wire == 2:  # the emulator's psum, for the comparison
+++                        rec.psum_ref = rec.msg.clone()
+++                        torch.distributed.all_reduce(rec.psum_ref, op=reduce_op, group=self.inter_group)
+++                    wrecs.append(rec)
+++                elif hold:  # the views carry the held bulk; the noise estimate needs the pure messages' mean
+ +                    rec.psum.copy_(rec.msg)
+ +                    torch.distributed.all_reduce(rec.psum, op=reduce_op, group=self.inter_group)
+ +                else:
+@@ -2298,9 +2364,270 @@ index 0000000..c033983
+ +                torch.distributed.all_reduce(rec.exact, op=reduce_op, group=self.inter_group)
+ +            else:
+ +                rec.msg.copy_(rec.own)
+++        if wire:
+++            if wrecs:
+++                self._wire_exchange(wrecs)
+++            torch.cuda.synchronize()
+++            self.wx_acc["t_exch"] += time.perf_counter() - t_w0
+ +        ev1.record()
+ +        self.hook_events.append((ev0, ev1))
+ +
+++    # ---------------- brief T: the exchange as bytes over TCP (module xdc_wire) ---------------------
+++
+++    def _wire_connect(self) -> None:
+++        from megatron.core.optimizer import xdc_wire
+++
+++        dev = torch.device("cuda", torch.cuda.current_device())
+++        vals = float(sum(p.m * p.n for e in self.entries for p in e.parts))
+++        tot = torch.tensor([vals], dtype=torch.float64, device=dev)
+++        torch.distributed.all_reduce(tot, group=self.intra_group)
+++        share = vals / float(tot) if float(tot) > 0 else 1.0
+++        shaper = xdc_wire.Shaper(xdc_wire.load_schedule(self.wire_schedule), share)
+++        self.wx = xdc_wire.connect_pair(self.inter_group, self.wire_if, shaper, name=f"rank {self.rank}")
+++        self.wx_mism = torch.zeros((), dtype=torch.int64, device=dev)
+++        self.wx_bad = torch.zeros((), dtype=torch.int64, device=dev)
+++        self.wx_last = (list(self.wx.tx), list(self.wx.rx), 0.0)
+++        peer = self.wx.sock.getpeername()
+++        msg = (f"xdc_codec wire: rank {self.rank} (instance {self.instance}) connected to its partner at {peer[0]}:{peer[1]} "
+++               f"from {self.wx.sock.getsockname()[0]} (interface {self.wire_if}), {int(vals)} coded values = share "
+++               f"{share:.4f} of the datacenter's, link schedule {self.wire_schedule or 'none (unlimited)'}, "
+++               f"{'two classes (head bins 0-%d blocking, bulk late)' % self.hb if self.lag else 'one class (blocking)'}"
+++               f"{', bitwise comparison with the all-reduce every step' if self.wire == 2 else ''}")
+++        if self.rank == 0:
+++            print(msg, flush=True)
+++        logger.info(msg)
+++
+++    def _wire_begin(self) -> None:
+++        """First exchange call of a training step: the previous step's row, the limited link's segment, and (lag) the
+++        previous step's late bulk and the state update that waited for it."""
+++        if self.wx_step == self.step:
+++            return
+++        if self.wx is None:
+++            self._wire_connect()
+++        self._wire_row()
+++        self.wx_step = self.step
+++        self.wx_prev, self.wx_cur = self.wx_cur, []
+++        self.wx_acc = dict(frames=0, values=0, head_values=0, t0=time.time(), t_pack=0.0, t_head_tx=0.0, t_head_rx=0.0,
+++                           t_bulk_wait=0.0, t_decode=0.0, t_late=0.0, t_exch=0.0, t_queued=float("nan"),
+++                           t_bulk_arr=float("nan"))
+++        self.wx.shaper.set_step(self.step, time.monotonic())
+++        if self.wx_pending is not None:
+++            self._wire_late()
+++
+++    def _wire_parts(self, recs):
+++        return [(e, p) for r in recs for e in r.entries for p in e.parts]
+++
+++    def _wire_buf(self, buf, dev) -> torch.Tensor:
+++        if len(buf) == 0:
+++            return torch.empty(0, dtype=torch.uint8, device=dev)
+++        return torch.frombuffer(buf, dtype=torch.uint8).to(dev)
+++
+++    def _wire_exchange(self, recs) -> None:
+++        """One exchange call: pack and send this rank's symbols of ``recs``, receive the partner's head class, decode it
+++        and put half of the sum of the two buffer values into each coded matrix's view."""
+++        from megatron.core.optimizer import xdc_wire
+++
+++        wx, acc = self.wx, self.wx_acc
+++        dev = recs[0].view.device
+++        t0 = time.perf_counter()
+++        lag = self.lag > 0
+++        hbins = range(0, self.hb + 1) if lag else range(0, NB)
+++        bbins = range(self.hb + 1, NB)
+++        parts = self._wire_parts(recs)
+++        ref = None
+++        if self.wire == 2:  # what the emulator's all-reduce gives for these shards
+++            ref = [r.view.clone() for r in recs]
+++            for x in ref:
+++                torch.distributed.all_reduce(x, op=self.reduce_op, group=self.inter_group)
+++        rng = torch.stack([xdc_wire.bin_ranges(p.q, p.bmap(), NB) for _, p in parts]).tolist()
+++        steps = torch.stack([p.steps for _, p in parts])
+++        hmeta, hdata, bmeta, bdata = [], [], [], []
+++        for (e, p), r in zip(parts, rng):
+++            bm = p.bmap()
+++            m, d = xdc_wire.pack_part(p.q, bm, hbins, r)
+++            hmeta.append(m)
+++            hdata += d
+++            if lag:
+++                m, d = xdc_wire.pack_part(p.q, bm, bbins, r)
+++                bmeta.append(m)
+++                bdata += d
+++            acc["values"] += p.m * p.n
+++            acc["head_values"] += sum(p.nvals[: self.hb + 1]) if lag else p.m * p.n
+++        hbytes = torch.cat(hdata).cpu().numpy() if hdata else b""
+++        bbytes = torch.cat(bdata).cpu().numpy() if bdata else b""
+++        sbytes = steps.cpu().numpy().tobytes()
+++        seq = len(self.wx_cur)
+++        self.wx_cur.append((seq, recs))
+++        ev = wx.send(xdc_wire.HEAD, self.step, self.instance, seq, [sbytes, b"".join(hmeta), hbytes])
+++        if lag:
+++            wx.send(xdc_wire.BULK, self.step, self.instance, seq, [b"".join(bmeta), bbytes])
+++        acc["frames"] += 1
+++        acc["t_queued"] = time.time()
+++        t1 = time.perf_counter()
+++        acc["t_pack"] += t1 - t0
+++        acc["t_head_tx"] += wx.wait_sent(ev)
+++        buf, _, waited = wx.recv(xdc_wire.HEAD, self.step, seq)
+++        acc["t_head_rx"] += waited
+++        t2 = time.perf_counter()
+++        ns, nm = len(parts) * NB * 4, len(parts) * len(hbins) * 5
+++        if len(buf) < ns + nm:
+++            raise RuntimeError(f"xdc_codec wire: head frame of {len(buf)} bytes for {len(parts)} parts")
+++        g = self._wire_buf(buf, dev)
+++        psteps = g[:ns].clone().view(torch.float32).view(len(parts), NB)
+++        meta, data = bytes(buf[ns : ns + nm]), g[ns + nm :]
+++        off = moff = 0
+++        for i, (e, p) in enumerate(parts):
+++            p.wst = psteps[i].clone()
+++            if getattr(p, "wq", None) is None:
+++                p.wq = torch.zeros(p.m, p.n, dtype=torch.int32, device=dev)
+++            off, moff = xdc_wire.unpack_part(data, off, meta, moff, p.wq, p.bmap(), hbins, p.nvals)
+++        if off != data.numel():
+++            raise RuntimeError(f"xdc_codec wire: head frame data of {data.numel()} bytes, {off} used")
+++        for i, r in enumerate(recs):
+++            for e in r.entries:
+++                sent = e.slice(r.view)
+++                tot, put = self._wire_reduce(sent, self._wire_partner(e, lag))
+++                if ref is not None:
+++                    self.wx_mism += (_bits(e.slice(ref[i])) != _bits(tot)).sum()
+++                    self.wx_mism += (_bits(self._wire_reduce(put, put)[0]) != _bits(tot)).sum()
+++                sent.copy_(put)
+++        torch.cuda.synchronize()
+++        acc["t_decode"] += time.perf_counter() - t2
+++
+++    def _wire_reduce(self, a: torch.Tensor, b: torch.Tensor):
+++        """What the inter-instance all-reduce makes of the two buffer values a, b (buffer dtype), and the value that both
+++        sides put into their buffers so that the all-reduce returns it. SUM: a + b, half of it. AVG (NCCL scales each
+++        input by 1 / 2 before the sum): a / 2 + b / 2, itself."""
+++        if self.reduce_sum:
+++            tot = a + b
+++            return tot, tot * 0.5
+++        tot = a * 0.5 + b * 0.5
+++        return tot, tot
+++
+++    def _wire_coef(self, e: _Entry, p: _Part, step: int, dev) -> torch.Tensor:
+++        """The partner's dequantized coefficients of part p from its symbols, its steps and its dither."""
+++        gen = make_gen(dev, "xdc", step, e.name, p.idx, 1 - self.instance)
+++        u = torch.rand((p.m, p.n), generator=gen, device=dev, dtype=torch.float32) - 0.5
+++        return (p.wq.float() - u) * p.wst[p.bmap()]
+++
+++    def _wire_partner(self, e: _Entry, lag: bool) -> torch.Tensor:
+++        """The value the partner put into its buffer for this matrix (buffer dtype), from its bytes. No link: its decoded
+++        message / scale. lag:1: (its head piece of this step + its late bulk of the previous step) / scale."""
+++        scale = self._own_scale()
+++        dtype = e.rec.view.dtype
+++        dev = e.rec.view.device
+++        dec = []
+++        for p in e.parts:
+++            Ch = self._wire_coef(e, p, self.step, dev)
+++            if lag:
+++                rh = p.basis.inv(Ch * (p.bmap() <= self.hb).to(Ch.dtype))
+++                x = _as_sent(torch.where(torch.isfinite(rh), rh, torch.zeros_like(rh)), dtype)
+++            else:
+++                x = p.basis.inv(Ch)
+++                self.wx_bad += (~torch.isfinite(x)).sum()  # the sender put its own input there: not decodable
+++            dec.append(wide(x, p.transpose))
+++        x = merge_parts(dec, e.qkv, e.shape)
+++        if lag:
+++            e.w_head = x
+++            late = getattr(e, "w_late", None)
+++            x = x + late if late is not None else x
+++        return (x / scale).to(dtype)
+++
+++    def _wire_late(self) -> None:
+++        """lag:1, first exchange call of the next step: the partner's bulk symbols of the previous step (waits for them),
+++        its whole decoded message, its late bulk for this step, the pure messages' sum, then the state update of the
+++        previous step (and its basis comparison)."""
+++        from megatron.core.optimizer import xdc_wire
+++
+++        step, st2, dvar, measure, check = self.wx_pending
+++        self.wx_pending = None
+++        acc = self.wx_acc
+++        bbins = range(self.hb + 1, NB)
+++        scale = self._own_scale()
+++        t_late = 0.0
+++        dev = None
+++        for seq, recs in self.wx_prev:
+++            dev = recs[0].view.device
+++            buf, t_arr, waited = self.wx.recv(xdc_wire.BULK, step, seq)
+++            acc["t_bulk_wait"] += waited
+++            acc["t_bulk_arr"] = time.time() - (time.monotonic() - t_arr)
+++            t0 = time.perf_counter()
+++            parts = self._wire_parts(recs)
+++            nm = len(parts) * len(bbins) * 5
+++            g = self._wire_buf(buf, dev)
+++            meta, data = bytes(buf[:nm]), g[nm:]
+++            off = moff = 0
+++            for e, p in parts:
+++                off, moff = xdc_wire.unpack_part(data, off, meta, moff, p.wq, p.bmap(), bbins, p.nvals)
+++            if off != data.numel():
+++                raise RuntimeError(f"xdc_codec wire: bulk frame data of {data.numel()} bytes, {off} used")
+++            for r in recs:
+++                dtype = r.view.dtype
+++                for e in r.entries:
+++                    msgs = []
+++                    for p in e.parts:
+++                        raw = p.basis.inv(self._wire_coef(e, p, step, dev))
+++                        self.wx_bad += (~torch.isfinite(raw)).sum()
+++                        msgs.append(wide(_as_sent(raw, dtype), p.transpose))
+++                    Pmsg = merge_parts(msgs, e.qkv, e.shape)
+++                    e.w_late = Pmsg - e.w_head  # the partner's bulk piece, applied with this step's heads
+++                    ps = self._wire_reduce(e.slice(r.msg), (Pmsg / scale).to(dtype))[0]  # the pure messages reduced
+++                    if self.wire == 2:
+++                        self.wx_mism += (_bits(e.slice(r.psum_ref)) != _bits(ps)).sum()
+++                    e.slice(r.psum).copy_(ps)
+++            torch.cuda.synchronize()
+++            t_late += time.perf_counter() - t0
+++        t0 = time.perf_counter()
+++        if dev is None:
+++            dev = torch.device("cuda", torch.cuda.current_device())
+++        cur, self.step = self.step, step  # the state update of ``step`` (seeds)
+++        try:
+++            self._state_link(dev, st2, dvar, measure)
+++            if check:
+++                bases = [t for e in self.entries for p in e.parts for t in (p.basis.U, p.basis.hh)]
+++                self.basis_mismatch = self._mismatch(int_checksum(bases, dev) if bases else torch.zeros((), dtype=torch.int64, device=dev))
+++                for row in self.rows:
+++                    if row[0] == step:
+++                        row[22] = self.basis_mismatch
+++        finally:
+++            self.step = cur
+++        torch.cuda.synchronize()
+++        acc["t_late"] += t_late + time.perf_counter() - t0
+++
+++    def _wire_row(self) -> None:
+++        """The finished step's row of xdc_wire_r<rank>.csv."""
+++        if self.wx is None or self.wx_acc is None:
+++            return
+++        a, wx = self.wx_acc, self.wx
+++        tx, rx, busy = list(wx.tx), list(wx.rx), wx.busy()
+++        ltx, lrx, lbusy = self.wx_last
+++        self.wx_last = (tx, rx, busy)
+++        mism = int(self.wx_mism) if self.wire == 2 else -1
+++        bad = int(self.wx_bad)
+++        self.wx_mism.zero_()
+++        self.wx_bad.zero_()
+++        self.wx_rows.append([self.wx_step, self.instance, a["frames"], a["values"], a["head_values"], tx[0] - ltx[0],
+++                             tx[1] - ltx[1], rx[0] - lrx[0], rx[1] - lrx[1], a["t0"], a["t_pack"], a["t_head_tx"],
+++                             a["t_head_rx"], a["t_bulk_wait"], a["t_decode"], a["t_late"], busy - lbusy, a["t_exch"],
+++                             a["t_queued"], a["t_bulk_arr"], mism, bad, wx.shaper.rate])
+++        self.wx_acc = None
+++
+++    def _wire_flush(self, final: bool = False) -> None:
+++        if final:
+++            self._wire_row()
+++            if self.wx is not None:
+++                self.wx.close()
+++        if self.wx_rows and self.out_dir:
+++            os.makedirs(self.out_dir, exist_ok=True)
+++            path = os.path.join(self.out_dir, f"xdc_wire_r{self.rank:03d}.csv")
+++            new = not os.path.exists(path)
+++            with open(path, "a", newline="") as f:
+++                w = csv.writer(f)
+++                if new:
+++                    w.writerow(WIRE_FIELDS)
+++                w.writerows(self.wx_rows)
+++        self.wx_rows = []
+++
+ +    def _own_scale(self) -> float:
+ +        return float(self.num_instances) if self.reduce_sum else 1.0
+ +
+@@ -3118,7 +3445,15 @@ index 0000000..c033983
+ +            # both instances' steps of this exchange (side information): dither variance of D
+ +            parts = [p for e in self.entries for p in e.parts]
+ +            st2 = torch.stack([p.steps.double() ** 2 for p in parts]) if parts else torch.zeros(1, NB, dtype=torch.float64, device=dev)
+-+            if self.ready and torch.distributed.is_initialized():
+++            wired = self.wx is not None and self.coded  # brief T: this step's exchange went over the wire
+++            if wired:  # the partner's steps came in its frame (side information)
+++                pst2 = torch.stack([p.wst.double() ** 2 for p in parts])
+++                if self.wire == 2:
+++                    ref2 = st2.clone()
+++                    torch.distributed.all_reduce(ref2, group=self.inter_group)
+++                    self.wx_mism += (ref2 != st2 + pst2).sum()
+++                st2 = st2 + pst2
+++            elif self.ready and torch.distributed.is_initialized():
+ +                torch.distributed.all_reduce(st2, group=self.inter_group)
+ +            dvar = st2 / 48.0 if self.ready else torch.zeros_like(st2)
+ +            if self.ef and self.ready:
+@@ -3128,7 +3463,10 @@ index 0000000..c033983
+ +                self.prev_st2 = st2.clone()
+ +            gain_step = (self.n_coded % self.gain_every) == 0
+ +            scale = self._own_scale()
+-+            if self.link is not None:
+++            if self.link is not None and wired and self.lag:  # brief T: waits for the partner's late bulk (_wire_late)
+++                self.wx_pending = (self.step, st2, dvar, gain_step or not self.ready, check)
+++                self.basis_mismatch = float("nan")
+++            elif self.link is not None:
+ +                self._state_link(dev, st2, dvar, gain_step or not self.ready)
+ +            elif self.clock is not None:
+ +                self._state_two(dev, st2, dvar, gain_step or not self.ready)
+@@ -3147,7 +3485,7 @@ index 0000000..c033983
+ +                            self.nesterov, gen, gain_step or not self.ready, refresh,
+ +                        )
+ +                        pi += 1
+-+            if check:
+++            if check and self.wx_pending is None:
+ +                bases = [t for e in self.entries for p in e.parts for t in (p.basis.U, p.basis.hh)]
+ +                self.basis_mismatch = self._mismatch(int_checksum(bases, dev) if bases else torch.zeros((), dtype=torch.int64, device=dev))
+ +        elif self.scheme in ("N", "SB", "X"):  # band noise, scaled sign per bin, pass-through: the shared basis only
+@@ -3918,8 +4256,8 @@ index 0000000..c033983
+ +                    o2, p2 = st[1].tolist()
+ +                    g = LOG_FIELDS.index("gapn")
+ +                    row[g : g + 3] = [float(st[0]), o2, p2]
+-+        if self.step % FLUSH_EVERY == 0:
+-+            self.flush()
+++        if self.step % FLUSH_EVERY == 0 and not (self.wx_pending is not None and self.checked_now):
+++            self.flush()  # (brief T: a diagnostic step's row waits for its deferred basis comparison)
+ +
+ +    def _range_code(self, send_all: bool) -> None:
+ +        """B3: the arithmetic coder on the symbols of the rank's smallest part (bins in the message)."""
+@@ -3957,6 +4295,7 @@ index 0000000..c033983
+ +
+ +    def flush(self) -> None:
+ +        self._flush_extra()
+++        self._wire_flush()
+ +        if not self.out_dir or not self.rows:
+ +            self.rows = []
+ +            return
+@@ -3982,7 +4321,8 @@ index 0000000..c033983
+ +def configure(scheme: str, alpha: float, out_dir: Optional[str] = None, diag_every: int = 5, gain_every: int = 10,
+ +              ef: bool = False, clock=None, group=None, bins_every: int = 0, rc_every: int = 0, lean: bool = False,
+ +              link=None, dark=None, gap=None, catchup=None, avg: int = 0, extrap: float = 0.0, hextrap: float = 0.0,
+-+              extrap_gap: int = 1, mextrap: float = 0.0, snap=None, basis_every: int = 1, lags: bool = False) -> None:
+++              extrap_gap: int = 1, mextrap: float = 0.0, snap=None, basis_every: int = 1, lags: bool = False,
+++              wire: int = 0, wire_schedule=None, wire_if=None) -> None:
+ +    """Switch the emulated codec on for this process (before training starts). clock: two clocks 'k:h:mode'
+ +    (k >= 1, h 1, 2, 5, 10, 25 or 50, mode burst or hold; scheme B with error feedback only); None or '' = off.
+ +    Scheme N (band noise): alpha = lambda >= 0 (noise energy / |A|^2 per part), group one of NOISE_GROUPS,
+@@ -4129,6 +4469,22 @@ index 0000000..c033983
+ +        if lean:
+ +            raise ValueError("xdc_codec: lags does not go with lean (two kept copies of the exact sum per matrix)")
+ +        _cfg["lags"] = True
+++    if wire:  # brief T (only when set)
+++        if wire not in (1, 2):
+++            raise ValueError(f"xdc_codec: wire must be 0, 1 or 2, got {wire!r}")
+++        plain_lag1 = lk is not None and lk["kind"] == "lag" and lk["lag"] == 1 and lk["mode"] == "acc" and lk.get("late") is None
+++        if scheme != "B" or ck is not None or lean or rc_every or not (lk is None or plain_lag1):
+++            raise ValueError(f"xdc_codec: wire needs scheme B without clock, lean or rc_every, and no link or the link "
+++                             f"pattern h:acc:lag:1, got scheme {scheme!r}, clock {clock!r}, link {link!r}")
+++        if (gap == "head" or catchup not in (None, "") or dark == "hold" or avg or extrap or hextrap or mextrap
+++                or sn is not None or basis_every > 1):
+++            raise ValueError("xdc_codec: wire does not go with gap head, catch-up, dark hold, avg, an extrapolation, "
+++                             "snap or basis_every")
+++        if lk is not None and not ef:
+++            raise ValueError("xdc_codec: wire with a link needs error feedback")
+++        _cfg["wire"], _cfg["wire_schedule"], _cfg["wire_if"] = int(wire), wire_schedule or None, wire_if or None
+++    elif wire_schedule:
+++        raise ValueError("xdc_codec: wire_schedule needs wire")
+ +    _codec = _Codec(_cfg)
+ +
+ +
+@@ -4221,4 +4577,5 @@ index 0000000..c033983
+ +
+ +def finish() -> None:
+ +    if _codec is not None:
+++        _codec._wire_flush(final=True)
+ +        _codec.flush()
+diff --git a/patches/optional/xdc-codec/megatron-lm/0004-xdc-wire.patch b/patches/optional/xdc-codec/megatron-lm/0004-xdc-wire.patch
+new file mode 100644
+index 0000000..78c7abf
+--- /dev/null
++++ b/patches/optional/xdc-codec/megatron-lm/0004-xdc-wire.patch
+@@ -0,0 +1,461 @@
++# Patch: xdc_wire, byte streams for the coded cross-datacenter exchange (brief T, 2026-12-31)
++#
++# Problem:   the codec in the training loop is an emulation: no coded bytes cross between the datacenters, so no step
++#            time on a limited link can be measured (analysis/2026-12-31-two-paper-split/BRIEF_T_transport.md).
++# What:      new module megatron/core/optimizer/xdc_wire.py: fixed-width packing of the quantizer symbols per rank bin,
++#            frames in two classes over one TCP connection per rank pair (sender and receiver thread), and a limited
++#            link in user space (capacity, delay, outages by training step). Used by xdc_codec only with
++#            configure(..., wire=1) (0001-xdc-codec.patch, section "Wire" of its docstring); never imported otherwise.
++# Porting:   a new file; nothing upstream is touched. Drop it together with the wire option of xdc_codec.
++#
++# Applied to: Megatron-LM a0f793d
++diff --git a/megatron/core/optimizer/xdc_wire.py b/megatron/core/optimizer/xdc_wire.py
++new file mode 100644
++index 0000000..988a702
++--- /dev/null
+++++ b/megatron/core/optimizer/xdc_wire.py
++@@ -0,0 +1,444 @@
+++# Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+++
+++"""Byte streams for the coded cross-datacenter exchange (brief T, analysis/2026-12-31-wan-transport).
+++
+++Used by ``xdc_codec`` when ``configure(..., wire=1)``; nothing here runs otherwise. Three layers:
+++
+++1. Packing (tensor functions, GPU or CPU): the quantizer symbols of one part, split by rank bin, each bin at a fixed
+++   width. Per (part, bin) the frame carries qmin (int32) and the width w (uint8, bits of max - min); the symbols
+++   q - qmin follow as w-bit little-endian fields in row-major order of the bin's coefficients, each bin padded to a
+++   byte. No entropy coder.
+++2. Frames and one TCP connection per rank pair (``Link``). A frame = 20-byte header (magic, step, class, instance,
+++   sequence number in the step, payload length) + payload. Two classes, HEAD and BULK, are multiplexed in chunks
+++   (5-byte chunk header: class, length); a waiting HEAD chunk always goes before the next BULK chunk. One sender thread
+++   and one receiver thread per process handle CPU byte buffers only.
+++3. A limited link in user space (``Shaper``, in the sender): capacity as a token bucket of one chunk, a one-way delay
+++   line and outage windows, each a function of the training step (schedule file). A chunk of n bytes at capacity C
+++   occupies the link for n / C seconds and is written to the socket when its last byte has left (plus the delay).
+++   What this does not emulate: the delay is added in the sender, so TCP's own round-trip time stays the cluster's.
+++
+++Schedule file (JSON): {"segments": [{"step": s, "mbit": C, "delay_ms": d, "outage_s": [t0, dur]}, ...]}; a segment
+++holds from training step ``step`` until the next segment's; ``mbit`` = capacity per direction between the two
+++datacenters in Mbit/s (null or 0: unlimited), split between the rank pairs in proportion ``share`` (the rank's share
+++of the datacenter's coded values); ``outage_s``: no chunk leaves between t0 and t0 + dur seconds after the step's
+++start (the first exchange call of the step).
+++"""
+++
+++import collections
+++import json
+++import socket
+++import struct
+++import threading
+++import time
+++from typing import List, Optional
+++
+++import torch
+++
+++HEAD, BULK = 0, 1
+++MAGIC = 0x58444331  # "XDC1"
+++FRAME_HDR = struct.Struct("<IIBBHQ")  # magic, step, class, instance, seq, payload bytes
+++CHUNK_HDR = struct.Struct("<BI")  # class, chunk bytes
+++CHUNK = 65536
+++PACK_ROWS = 1 << 22  # values per packing call (memory: 4 w bytes per value)
+++TIMEOUT = 900.0  # seconds a blocking wait may take before the run is stopped
+++
+++
+++# ---------------------------------------------------------------------------------------------
+++# Packing
+++# ---------------------------------------------------------------------------------------------
+++
+++
+++def bin_ranges(q: torch.Tensor, bmap: torch.Tensor, nb: int) -> torch.Tensor:
+++    """(2, nb) int64: min and max of the symbols per rank bin (an empty bin: min > max)."""
+++    qq = q.reshape(-1).long()
+++    bm = bmap.reshape(-1).long()
+++    mn = torch.full((nb,), 2**31 - 1, dtype=torch.int64, device=q.device).scatter_reduce(0, bm, qq, "amin")
+++    mx = torch.full((nb,), -(2**31), dtype=torch.int64, device=q.device).scatter_reduce(0, bm, qq, "amax")
+++    return torch.stack([mn, mx])
+++
+++
+++def width_of(lo: int, hi: int) -> int:
+++    return 0 if hi <= lo else int(hi - lo).bit_length()
+++
+++
+++def pack_values(v: torch.Tensor, w: int) -> torch.Tensor:
+++    """v: (N,) int64 with 0 <= v < 2^w -> uint8 tensor of ceil(N w / 8) bytes."""
+++    n = v.numel()
+++    if w == 0 or n == 0:
+++        return torch.empty(0, dtype=torch.uint8, device=v.device)
+++    sh = torch.arange(w, device=v.device)
+++    pw = torch.tensor([1, 2, 4, 8, 16, 32, 64, 128], dtype=torch.uint8, device=v.device)
+++    out = []
+++    for i in range(0, n, PACK_ROWS):
+++        bits = ((v[i : i + PACK_ROWS].unsqueeze(1) >> sh) & 1).to(torch.uint8).reshape(-1)
+++        pad = (-bits.numel()) % 8
+++        if pad:
+++            bits = torch.cat([bits, torch.zeros(pad, dtype=torch.uint8, device=v.device)])
+++        out.append((bits.view(-1, 8) * pw).sum(1, dtype=torch.uint8))
+++    return out[0] if len(out) == 1 else torch.cat(out)
+++
+++
+++def packed_bytes(n: int, w: int) -> int:
+++    if w == 0 or n == 0:
+++        return 0
+++    full, rest = divmod(n, PACK_ROWS)
+++    return full * (PACK_ROWS * w // 8) + (rest * w + 7) // 8
+++
+++
+++def unpack_values(b: torch.Tensor, n: int, w: int) -> torch.Tensor:
+++    """Inverse of pack_values: (n,) int64."""
+++    if w == 0 or n == 0:
+++        return torch.zeros(n, dtype=torch.int64, device=b.device)
+++    sh8 = torch.arange(8, device=b.device)
+++    shw = torch.arange(w, device=b.device)
+++    out, off = [], 0
+++    for i in range(0, n, PACK_ROWS):
+++        k = min(PACK_ROWS, n - i)
+++        nb = (k * w + 7) // 8
+++        bits = ((b[off : off + nb].long().unsqueeze(1) >> sh8) & 1).reshape(-1)[: k * w].view(k, w)
+++        out.append((bits << shw).sum(1))
+++        off += nb
+++    return out[0] if len(out) == 1 else torch.cat(out)
+++
+++
+++def pack_part(q: torch.Tensor, bmap: torch.Tensor, bins: range, rng: List[List[int]]):
+++    """Symbols of the bins ``bins`` of one part. rng = bin_ranges(...).tolist(). Returns (meta bytes, [uint8 tensors])."""
+++    meta, data = bytearray(), []
+++    for b in bins:
+++        lo, hi = rng[0][b], rng[1][b]
+++        if hi < lo:
+++            lo = hi = 0
+++        w = width_of(lo, hi)
+++        meta += struct.pack("<iB", lo, w)
+++        if w:
+++            data.append(pack_values(q[bmap == b].long() - lo, w))
+++    return bytes(meta), data
+++
+++
+++def unpack_part(buf: torch.Tensor, off: int, meta: bytes, moff: int, q: torch.Tensor, bmap: torch.Tensor, bins: range,
+++                nvals: List[int]):
+++    """Inverse of pack_part into q (int32, m x n; other bins untouched). Returns (new data offset, new meta offset)."""
+++    for b in bins:
+++        lo, w = struct.unpack_from("<iB", meta, moff)
+++        moff += 5
+++        n = int(nvals[b])
+++        if n == 0:
+++            continue
+++        if w == 0:
+++            q[bmap == b] = lo
+++            continue
+++        nb = packed_bytes(n, w)
+++        q[bmap == b] = (unpack_values(buf[off : off + nb], n, w) + lo).to(q.dtype)
+++        off += nb
+++    return off, moff
+++
+++
+++# ---------------------------------------------------------------------------------------------
+++# Limited link
+++# ---------------------------------------------------------------------------------------------
+++
+++
+++def load_schedule(path: Optional[str]) -> list:
+++    """Segments sorted by step: dicts step, rate (bytes / s per direction between the datacenters; 0 = unlimited),
+++    delay (s), outage (t0, dur) or None."""
+++    if not path:
+++        return []
+++    raw = json.load(open(path))
+++    segs = []
+++    for s in raw["segments"]:
+++        mbit = s.get("mbit") or 0.0
+++        out = s.get("outage_s")
+++        segs.append(dict(step=int(s["step"]), rate=float(mbit) * 1e6 / 8.0, delay=float(s.get("delay_ms") or 0.0) / 1e3,
+++                         outage=(float(out[0]), float(out[1])) if out else None))
+++    segs.sort(key=lambda s: s["step"])
+++    return segs
+++
+++
+++class Shaper:
+++    """Token bucket of one chunk + delay + outage for one rank pair's sender. Times from ``clock`` (monotonic s)."""
+++
+++    def __init__(self, segments: list, share: float = 1.0, clock=time.monotonic, sleep=time.sleep) -> None:
+++        self.segments, self.share = segments, float(share)
+++        self.clock, self.sleep = clock, sleep
+++        self.seg = None
+++        self.rate, self.delay, self.outage = 0.0, 0.0, None
+++        self.step0 = 0.0  # start time of the current step
+++        self.free = 0.0  # when the link is free again
+++        self.busy = 0.0  # seconds the link was occupied (limited link: chunks in service)
+++        self.uses_delay = any(s["delay"] > 0 for s in segments)
+++
+++    def set_step(self, step: int, t0: float) -> None:
+++        seg = None
+++        for s in self.segments:
+++            if s["step"] <= step:
+++                seg = s
+++        self.seg = seg
+++        self.rate = seg["rate"] * self.share if seg else 0.0
+++        self.delay = seg["delay"] if seg else 0.0
+++        self.outage = seg["outage"] if seg else None
+++        self.step0 = t0
+++
+++    def chunk(self) -> int:
+++        """Chunk size: at most CHUNK, about 5 ms of the link, at least 1024 bytes."""
+++        if self.rate <= 0:
+++            return CHUNK
+++        return int(max(1024, min(CHUNK, self.rate * 0.005)))
+++
+++    def serve(self, nbytes: int) -> float:
+++        """Occupies the link for one chunk (sleeps); returns the time at which the chunk may be written to the socket."""
+++        now = self.clock()
+++        if self.outage is not None:
+++            a = self.step0 + self.outage[0]
+++            if a <= max(now, self.free) < a + self.outage[1]:
+++                self.sleep(a + self.outage[1] - now)
+++                now = self.clock()
+++                self.free = max(self.free, now)
+++        if self.rate <= 0:
+++            return now + self.delay
+++        start = max(now, self.free)
+++        done = start + nbytes / self.rate
+++        self.free = done
+++        if done > now:
+++            self.sleep(done - now)
+++        self.busy += self.clock() - start
+++        return done + self.delay
+++
+++
+++# ---------------------------------------------------------------------------------------------
+++# Connection
+++# ---------------------------------------------------------------------------------------------
+++
+++
+++def if_addr(name: str) -> Optional[str]:
+++    import fcntl
+++
+++    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+++    try:
+++        return socket.inet_ntoa(fcntl.ioctl(s.fileno(), 0x8915, struct.pack("256s", name[:15].encode()))[20:24])
+++    except OSError:
+++        return None
+++    finally:
+++        s.close()
+++
+++
+++def _recv_into(sock, view) -> None:
+++    n = 0
+++    while n < len(view):
+++        k = sock.recv_into(view[n:])
+++        if k == 0:
+++            raise EOFError("xdc_wire: the partner closed the connection")
+++        n += k
+++
+++
+++class Link:
+++    """One TCP connection to the partner rank: prioritized, shaped sender and a receiver thread."""
+++
+++    def __init__(self, sock: socket.socket, shaper: Optional[Shaper] = None, name: str = "") -> None:
+++        self.sock, self.name = sock, name
+++        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+++        self.shaper = shaper or Shaper([])
+++        self.cv = threading.Condition()
+++        self.q = (collections.deque(), collections.deque())  # per class: [views, index, offset, done event, t_done]
+++        self.delayq = collections.deque()  # (release time, class, bytes-like, last, item)
+++        self.inbox = ({}, {})  # per class: (step, seq) -> (payload bytearray, arrival time)
+++        self.error: Optional[BaseException] = None
+++        self.closed = False
+++        self.tx = [0, 0]  # bytes written per class (frames + headers)
+++        self.rx = [0, 0]
+++        self.busy_unlimited = 0.0  # seconds the sender spent in socket writes
+++        self.t_arr = {}
+++        self.threads = [threading.Thread(target=self._guard, args=(f,), daemon=True, name=f"xdc-wire-{n}")
+++                        for f, n in ((self._send_loop, "tx"), (self._recv_loop, "rx"))]
+++        if self.shaper.uses_delay:
+++            self.threads.append(threading.Thread(target=self._guard, args=(self._delay_loop,), daemon=True, name="xdc-wire-dl"))
+++        for t in self.threads:
+++            t.start()
+++
+++    def _guard(self, fn) -> None:
+++        try:
+++            fn()
+++        except BaseException as exc:  # noqa: BLE001 - reported to the main thread
+++            with self.cv:
+++                if not self.closed:
+++                    self.error = exc
+++                self.cv.notify_all()
+++
+++    # ---- sender ----
+++
+++    def send(self, cls: int, step: int, instance: int, seq: int, parts: List[bytes]) -> threading.Event:
+++        """Queue one frame (payload = the concatenation of ``parts``). Returns the event set when its last byte was
+++        written to the socket."""
+++        n = sum(len(p) for p in parts)
+++        views = [memoryview(FRAME_HDR.pack(MAGIC, step, cls, instance, seq, n))] + [memoryview(p).cast("B") for p in parts if len(p)]
+++        item = [views, 0, 0, threading.Event(), 0.0]
+++        with self.cv:
+++            self.q[cls].append(item)
+++            self.cv.notify_all()
+++        return item[3]
+++
+++    def _next(self):
+++        with self.cv:
+++            while not self.q[HEAD] and not self.q[BULK]:
+++                if self.closed:
+++                    return None
+++                self.cv.wait(0.5)
+++            cls = HEAD if self.q[HEAD] else BULK
+++            return cls, self.q[cls][0]
+++
+++    def _send_loop(self) -> None:
+++        sh = self.shaper
+++        while True:
+++            nx = self._next()
+++            if nx is None:
+++                return
+++            cls, item = nx
+++            views, i, off = item[0], item[1], item[2]
+++            v = views[i]
+++            n = min(sh.chunk(), len(v) - off)
+++            piece = v[off : off + n]
+++            off += n
+++            if off == len(v):
+++                i, off = i + 1, 0
+++            item[1], item[2] = i, off
+++            last = i == len(views)
+++            if last:
+++                with self.cv:
+++                    self.q[cls].popleft()
+++            release = sh.serve(n + CHUNK_HDR.size)
+++            if sh.uses_delay:
+++                with self.cv:
+++                    self.delayq.append((release, cls, piece, last, item))
+++                    self.cv.notify_all()
+++            else:
+++                self._write(cls, piece, last, item)
+++
+++    def _delay_loop(self) -> None:
+++        while True:
+++            with self.cv:
+++                while not self.delayq:
+++                    if self.closed:
+++                        return
+++                    self.cv.wait(0.5)
+++                release, cls, piece, last, item = self.delayq.popleft()
+++            dt = release - self.shaper.clock()
+++            if dt > 0:
+++                time.sleep(dt)
+++            self._write(cls, piece, last, item)
+++
+++    def _write(self, cls: int, piece, last: bool, item) -> None:
+++        t0 = time.monotonic()
+++        self.sock.send(CHUNK_HDR.pack(cls, len(piece)), socket.MSG_MORE)
+++        self.sock.sendall(piece)
+++        t1 = time.monotonic()
+++        self.busy_unlimited += t1 - t0
+++        self.tx[cls] += len(piece) + CHUNK_HDR.size
+++        if last:
+++            item[4] = t1
+++            item[3].set()
+++
+++    # ---- receiver ----
+++
+++    def _recv_loop(self) -> None:
+++        cur = [None, None]  # per class: [header bytearray | None, payload bytearray, filled, key]
+++        hdr = bytearray(CHUNK_HDR.size)
+++        while True:
+++            try:
+++                _recv_into(self.sock, memoryview(hdr))
+++            except EOFError:
+++                with self.cv:
+++                    self.closed_by_peer = True
+++                    if any(c is not None for c in cur):
+++                        self.error = EOFError("xdc_wire: connection closed inside a frame")
+++                    self.cv.notify_all()
+++                return
+++            cls, n = CHUNK_HDR.unpack(hdr)
+++            self.rx[cls] += n + CHUNK_HDR.size
+++            if cur[cls] is None:  # the first chunk of a frame is exactly its header
+++                if n != FRAME_HDR.size:
+++                    raise RuntimeError(f"xdc_wire: frame header chunk of {n} bytes")
+++                fh = bytearray(n)
+++                _recv_into(self.sock, memoryview(fh))
+++                magic, step, c2, inst, seq, plen = FRAME_HDR.unpack(fh)
+++                if magic != MAGIC or c2 != cls:
+++                    raise RuntimeError("xdc_wire: bad frame header")
+++                cur[cls] = [bytearray(plen), 0, (step, seq), inst]
+++            else:
+++                buf, fill = cur[cls][0], cur[cls][1]
+++                if fill + n > len(buf):
+++                    raise RuntimeError("xdc_wire: chunk past the end of its frame")
+++                _recv_into(self.sock, memoryview(buf)[fill : fill + n])
+++                cur[cls][1] = fill + n
+++            if cur[cls][1] == len(cur[cls][0]):
+++                with self.cv:
+++                    self.inbox[cls][cur[cls][2]] = (cur[cls][0], time.monotonic(), cur[cls][3])
+++                    self.cv.notify_all()
+++                cur[cls] = None
+++
+++    closed_by_peer = False
+++
+++    def recv(self, cls: int, step: int, seq: int, timeout: float = TIMEOUT):
+++        """Blocks until frame (step, seq) of the class has fully arrived. Returns (payload, arrival time, waited s)."""
+++        t0 = time.monotonic()
+++        with self.cv:
+++            while (step, seq) not in self.inbox[cls]:
+++                if self.error is not None:
+++                    raise RuntimeError(f"xdc_wire {self.name}: transport thread failed: {self.error!r}")
+++                if self.closed_by_peer:
+++                    raise RuntimeError(f"xdc_wire {self.name}: partner closed before frame class {cls} step {step} seq {seq}")
+++                if time.monotonic() - t0 > timeout:
+++                    raise RuntimeError(f"xdc_wire {self.name}: no frame class {cls} step {step} seq {seq} after {timeout:.0f} s")
+++                self.cv.wait(1.0)
+++            buf, t_arr, inst = self.inbox[cls].pop((step, seq))
+++        return buf, t_arr, time.monotonic() - t0
+++
+++    def wait_sent(self, ev: threading.Event, timeout: float = TIMEOUT) -> float:
+++        t0 = time.monotonic()
+++        while not ev.wait(1.0):
+++            if self.error is not None:
+++                raise RuntimeError(f"xdc_wire {self.name}: transport thread failed: {self.error!r}")
+++            if time.monotonic() - t0 > timeout:
+++                raise RuntimeError(f"xdc_wire {self.name}: frame not sent after {timeout:.0f} s")
+++        return time.monotonic() - t0
+++
+++    def busy(self) -> float:
+++        """Seconds the link was occupied so far: the shaper's service time on a limited link, else socket write time."""
+++        return self.shaper.busy + self.busy_unlimited
+++
+++    def close(self, drain: float = 30.0) -> None:
+++        t0 = time.monotonic()
+++        with self.cv:
+++            while (self.q[HEAD] or self.q[BULK] or self.delayq) and self.error is None and time.monotonic() - t0 < drain:
+++                self.cv.wait(0.2)
+++            self.closed = True
+++            self.cv.notify_all()
+++        time.sleep(0.05)
+++        try:
+++            self.sock.shutdown(socket.SHUT_WR)
+++        except OSError:
+++            pass
+++
+++
+++def connect_pair(group, interface: str = "hsn0", shaper: Optional[Shaper] = None, name: str = "") -> Link:
+++    """One connection between the two members of the process group ``group`` (this rank and its partner rank in the
+++    other datacenter). Addresses are exchanged through the group; the first member connects, the second accepts."""
+++    ip = if_addr(interface) or socket.gethostbyname(socket.gethostname())
+++    ls = socket.socket()
+++    ls.bind((ip, 0))
+++    ls.listen(1)
+++    port = ls.getsockname()[1]
+++    dev = torch.device("cuda", torch.cuda.current_device()) if torch.cuda.is_available() else torch.device("cpu")
+++    mine = torch.tensor([struct.unpack("!I", socket.inet_aton(ip))[0], port], dtype=torch.int64, device=dev)
+++    both = [torch.zeros_like(mine) for _ in range(2)]
+++    torch.distributed.all_gather(both, mine, group=group)
+++    first = torch.distributed.get_rank(group) == 0
+++    other = both[1 if first else 0].tolist()
+++    if first:
+++        ls.close()
+++        sock = socket.create_connection((socket.inet_ntoa(struct.pack("!I", other[0])), other[1]), timeout=120)
+++        sock.settimeout(None)
+++    else:
+++        ls.settimeout(120)
+++        sock, _ = ls.accept()
+++        sock.settimeout(None)
+++        ls.close()
+++    return Link(sock, shaper, name or f"{ip}:{port}")
+diff --git a/tests/test_xdc_codec.py b/tests/test_xdc_codec.py
+index 482af52..c28f7be 100644
+--- a/tests/test_xdc_codec.py
++++ b/tests/test_xdc_codec.py
+@@ -5522,6 +5522,86 @@ def test_clock_accuracy():
+                                 R, steps, ef)
+ 
+ 
++MAIN_MODULE = os.environ.get("XDC_MAIN_MODULE", "/iopsstor/scratch/cscs/yqin/mbcscs/tmp-work/t-build/xdc_codec.orig.py")
++MAIN_SHA256 = "b0d4a42f39e7847f78fdf86aaf62bd8642bbe9290af62011495a60afc136ceca"  # the module of main fa10766 (before brief T)
++
++
++def load_main_module():
++    import hashlib
++
++    if not os.path.exists(MAIN_MODULE):
++        return None, "missing"
++    sha = hashlib.sha256(open(MAIN_MODULE, "rb").read()).hexdigest()
++    if sha != MAIN_SHA256:
++        return None, f"sha256 {sha[:16]}"
++    spec_o = importlib.util.spec_from_file_location("xdc_codec_main", MAIN_MODULE)
++    mod = importlib.util.module_from_spec(spec_o)
++    spec_o.loader.exec_module(mod)
++    return mod, sha[:16]
++
++
++def test_wire_glue():
++    """Brief T (analysis/2026-12-31-wan-transport): the exchange as packed bytes over TCP between the two processes.
++    Option off = the module before brief T, bitwise. Wire on (B1.4 + EF; and 5:acc:lag:1): decoded sums, momenta, weights
++    bitwise equal to the emulator's run at every step, every CSV column but the timings equal (the basis comparison of a
++    lag run's last diagnostic step is not made: its state update waits for a bulk that the next step would fetch), and,
++    with wire=2, zero elements differing from the emulator's all-reduces (view sum, pure messages' sum, steps)."""
++    steps = 9
++    keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
++    keep_lag = [f for f in keep if f != "basis_mismatch"]
++    old, info = load_main_module()
++    check("module of main fa10766 loaded (wire off comparison)", old is not None, f"{MAIN_MODULE}: {info}")
++    for name, link in (("B1.4 + EF", None), ("5:acc:lag:1", "5:acc:lag:1")):
++        tg = "lag1" if link else "plain"
++        ref = run_link(f"t-{tg}-off", steps, link=link)
++        if old is not None:
++            P = run_link(f"t-{tg}-main", steps, link=link, mod=old)
++            check(f"wire off, {name}: decoded sums, momenta, weights bitwise = main's module", same_run(ref["rec"], P["rec"]))
++            check(f"wire off, {name}: every CSV column but timings = main's module", same_rows(ref["rows"], P["rows"], keep),
++                  f"{len(ref['rows'])} rows")
++            ok = all(torch.equal(a[n]["view16"], b[n]["view16"]) and torch.equal(a[n]["eps32"], b[n]["eps32"])
++                     for a, b in zip(ref["info"], P["info"]) for n in a)
++            check(f"wire off, {name}: buffer values as sent and eps bitwise = main's module", ok)
++        for w in (2, 1):
++            R = run_link(f"t-{tg}-wire{w}", steps, link=link, extra={"wire": w})
++            check(f"wire {w}, {name}: decoded sums, momenta, weights bitwise = the emulator every step", same_run(R["rec"], ref["rec"]),
++                  f"{len(R['rec'])} steps")
++            check(f"wire {w}, {name}: every CSV column but timings = the emulator" + (" (basis comparison apart)" if link else ""),
++                  same_rows(R["rows"], ref["rows"], keep_lag if link else keep), f"{len(R['rows'])} rows")
++            ok = all(torch.equal(a[n]["A32"], b[n]["A32"]) and torch.equal(a[n]["eps32"], b[n]["eps32"])
++                     for a, b in zip(R["info"], ref["info"]) for n in a)
++            check(f"wire {w}, {name}: own gradients and eps (= input - own message as sent) bitwise = the emulator", ok)
++            check(f"wire {w}, {name}: momentum / basis comparison flags all 0, sums / momenta / bases the same on both",
++                  R["flags_ok"] and R["ok_sum"] and R["ok_mom"] and R["ok_basis"] and R["ok_w"])
++            wr = read_csv(f"t-{tg}-wire{w}", "xdc_wire")
++            vals = sum(r * c for r, c in SHAPES.values())
++            ok = len(wr) == steps - 1 and all(int(r["bad"]) == 0 and int(r["values"]) == vals and int(r["tx_head"]) > 0
++                                              and int(r["rx_head"]) > 0 for r in wr)
++            if link:
++                ok = ok and all(int(r["tx_bulk"]) > 0 for r in wr) and sum(int(r["rx_bulk"]) for r in wr) > 0 \
++                    and all(0 < int(r["head_values"]) < vals for r in wr)
++            else:
++                ok = ok and all(int(r["tx_bulk"]) == 0 and int(r["rx_bulk"]) == 0 for r in wr)
++            nb = sum(int(r["tx_head"]) + int(r["tx_bulk"]) for r in wr)
++            check(f"wire {w}, {name}: wire CSV: one row per coded step, bytes in both classes as expected, no non-finite decode", ok,
++                  f"{len(wr)} rows, {8 * nb / max(vals * len(wr), 1):.2f} wire bits/value against {R['bits']:.2f} entropy-counted")
++            if w == 2:
++                check(f"wire 2, {name}: 0 elements differ from the emulator's all-reduces (view sum"
++                      + (", pure messages' sum" if link else "") + ", steps) in every step",
++                      len(wr) > 0 and all(int(r["mism"]) == 0 for r in wr), f"mism {[int(r['mism']) for r in wr]}")
++            else:
++                check(f"wire 1, {name}: no comparison all-reduce (mism -1)", all(int(r["mism"]) == -1 for r in wr))
++    for bad in (dict(wire=1, clock="2:5:burst"), dict(wire=1, link="5:acc:lag:2"), dict(wire=1, link="5:acc:per:2"),
++                dict(wire=1, lean=True), dict(wire=3), dict(wire_schedule="/x")):
++        try:
++            X.configure("B", 1.4, None, ef=True, **bad)
++            ok = False
++        except ValueError:
++            ok = True
++        check(f"configure refuses {bad}", ok)
++    X._codec = None
++
++
+ def main():
+     global INTRA
+     groups = [dist.new_group([r]) for r in range(WORLD)]
+@@ -5552,9 +5632,12 @@ def main():
+                      ("mextrap-pure", test_mextrap_pure), ("mextrap-glue", test_mextrap_glue),
+                      ("snap-pure", test_snap_pure), ("snap-glue", test_snap_glue),
+                      ("leanlag-pure", test_leanlag_pure), ("leanlag-glue", test_leanlag_glue),
++                     ("wire-glue", test_wire_glue),
+                      ("bench", test_bench), ("timing", test_timing)):
+         if PART and (name in PART2) != (PART.split("/")[0] == "2"):  # brief L13: the other part's section
+             continue
++        if os.environ.get("XDC_TEST_ONLY") and name not in os.environ["XDC_TEST_ONLY"].split(","):  # brief T: named sections
++            continue
+         t1 = time.time()
+         try:
+             fn()
+diff --git a/tests/test_xdc_wire.py b/tests/test_xdc_wire.py
+new file mode 100644
+index 0000000..670ba4d
+--- /dev/null
++++ b/tests/test_xdc_wire.py
+@@ -0,0 +1,157 @@
++"""Brief T: unit tests of megatron/core/optimizer/xdc_wire.py that need no GPU and no Megatron (packing, frames over a
++socket pair, the limited link). Run: python tests/test_xdc_wire.py <path to xdc_wire.py>. The codec-level tests (decode
++of the wire bytes = the emulator's decoded message, bitwise; option off = the module without it) are section "wire" of
++tests/test_xdc_codec.py (GPU, two processes)."""
++import importlib.util
++import json
++import os
++import socket
++import sys
++import tempfile
++import threading
++import time
++
++import torch
++
++spec = importlib.util.spec_from_file_location("xdc_wire", sys.argv[1])
++W = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(W)
++FAIL = 0
++
++
++def check(name, ok, info=""):
++    global FAIL
++    FAIL += 0 if ok else 1
++    print(f"CHECK {'PASS' if ok else 'FAIL'} {name} {info}", flush=True)
++
++
++def test_pack():
++    g = torch.Generator().manual_seed(1)
++    for w in (1, 2, 3, 5, 8, 13, 31):
++        for n in (1, 7, 8, 9, 1000):
++            v = torch.randint(0, 2**w, (n,), generator=g, dtype=torch.int64)
++            b = W.pack_values(v, w)
++            ok = b.numel() == W.packed_bytes(n, w) == (n * w + 7) // 8 and torch.equal(W.unpack_values(b, n, w), v)
++            if not ok:
++                check(f"pack w{w} n{n}", False)
++                return
++    check("pack_values / unpack_values round trip, widths 1..31", True)
++    old = W.PACK_ROWS
++    W.PACK_ROWS = 64  # several packing calls
++    v = torch.randint(0, 8, (1000,), generator=g, dtype=torch.int64)
++    b = W.pack_values(v, 3)
++    check("chunked packing", b.numel() == W.packed_bytes(1000, 3) and torch.equal(W.unpack_values(b, 1000, 3), v))
++    W.PACK_ROWS = old
++    m, n, nb = 12, 40, 8
++    bmap = torch.minimum(torch.arange(m).unsqueeze(1).expand(m, n), torch.arange(n).unsqueeze(0).expand(m, n)) % 7  # bin 7 empty
++    q = torch.randint(-300, 300, (m, n), generator=g, dtype=torch.int32)
++    q[bmap == 3] = 5  # width 0
++    q[0, 0] = -(2**30)
++    rng = W.bin_ranges(q, bmap, nb).tolist()
++    nvals = [int((bmap == b).sum()) for b in range(nb)]
++    out = torch.full((m, n), 77, dtype=torch.int32)
++    tot = 0
++    for bins in (range(0, 4), range(4, 8)):
++        meta, data = W.pack_part(q, bmap, bins, rng)
++        buf = torch.cat(data) if data else torch.empty(0, dtype=torch.uint8)
++        tot += buf.numel()
++        off, moff = W.unpack_part(buf, 0, meta, 0, out, bmap, bins, nvals)
++        ok = off == buf.numel() and moff == len(meta)
++    check("pack_part / unpack_part by bin (empty bin, width 0, large range)", ok and torch.equal(out, q), f"{tot} bytes for {m * n} values")
++
++
++def pair(seg=None, share=1.0):
++    ls = socket.socket(); ls.bind(("127.0.0.1", 0)); ls.listen(1)
++    a = socket.create_connection(ls.getsockname()); b, _ = ls.accept(); ls.close()
++    return W.Link(a, W.Shaper(seg or [], share), "a"), W.Link(b, W.Shaper(seg or [], share), "b")
++
++
++def test_frames():
++    A, B = pair()
++    big = os.urandom(3_000_000)
++    small = os.urandom(1000)
++    evb = A.send(W.BULK, 5, 0, 0, [big[:1_000_000], big[1_000_000:]])
++    evh = A.send(W.HEAD, 6, 0, 0, [small])
++    evz = A.send(W.HEAD, 6, 0, 1, [])
++    B.send(W.HEAD, 6, 1, 0, [small[::-1]])
++    h, _, _ = B.recv(W.HEAD, 6, 0)
++    z, _, _ = B.recv(W.HEAD, 6, 1)
++    bk, _, _ = B.recv(W.BULK, 5, 0)
++    h2, _, _ = A.recv(W.HEAD, 6, 0)
++    A.wait_sent(evb), A.wait_sent(evh), A.wait_sent(evz)
++    check("frames: two classes, both directions, empty frame", bytes(h) == small and len(z) == 0 and bytes(bk) == big and bytes(h2) == small[::-1])
++    n_over = (len(big) // W.CHUNK + 6) * W.CHUNK_HDR.size + W.FRAME_HDR.size
++    check("frames: byte counters", A.tx[W.BULK] >= len(big) + W.FRAME_HDR.size and A.tx[W.BULK] <= len(big) + n_over and B.rx[W.BULK] == A.tx[W.BULK] and B.rx[W.HEAD] == A.tx[W.HEAD])
++    A.close(), B.close()
++    try:
++        B.recv(W.HEAD, 99, 0, timeout=5)
++        check("recv after the partner closed raises", False)
++    except RuntimeError:
++        check("recv after the partner closed raises", True)
++
++
++def test_shaper():
++    # capacity: bytes over time against the schedule; 8 Mbit/s = 1e6 bytes/s, share 0.5 -> 5e5 bytes/s
++    seg = [dict(step=1, rate=0.0, delay=0.0, outage=None), dict(step=2, rate=1e6, delay=0.0, outage=None),
++           dict(step=3, rate=1e6, delay=0.2, outage=None), dict(step=4, rate=1e6, delay=0.0, outage=(0.1, 0.4))]
++    A, B = pair(seg, 0.5)
++    payload = os.urandom(400_000)
++    for L in (A, B):
++        L.shaper.set_step(1, time.monotonic())
++    t0 = time.monotonic()
++    A.send(W.HEAD, 1, 0, 0, [payload]); B.recv(W.HEAD, 1, 0)
++    check("unlimited: 400 kB in < 0.2 s", time.monotonic() - t0 < 0.2, f"{time.monotonic() - t0:.3f} s")
++    for L in (A, B):
++        L.shaper.set_step(2, time.monotonic())
++    b0, x0 = A.busy(), A.tx[W.HEAD]
++    t0 = time.monotonic()
++    A.send(W.HEAD, 2, 0, 0, [payload]); B.recv(W.HEAD, 2, 0)
++    dt = time.monotonic() - t0
++    nbytes = A.tx[W.HEAD] - x0
++    want = nbytes / 5e5
++    busy = A.busy() - b0
++    check("capacity: transfer time = bytes / capacity within 5%", abs(dt / want - 1) < 0.05, f"{dt:.3f} s, bytes / capacity {want:.3f} s")
++    check("capacity: logged busy time = bytes / capacity within 5%", abs(busy / want - 1) < 0.05, f"busy {busy:.3f} s")
++    # head goes before a bulk in flight
++    t0 = time.monotonic()
++    A.send(W.BULK, 2, 0, 1, [payload])
++    time.sleep(0.2)
++    A.send(W.HEAD, 2, 0, 2, [payload[:50_000]])
++    _, _, _ = B.recv(W.HEAD, 2, 2)
++    t_head = time.monotonic() - t0
++    B.recv(W.BULK, 2, 1)
++    t_bulk = time.monotonic() - t0
++    check("priority: head of 50 kB sent during a bulk arrives 0.1 s after it was queued", 0.28 < t_head < 0.34, f"head at {t_head:.3f} s")
++    check("priority: the bulk ends at (400 + 50 kB) / capacity", abs(t_bulk / 0.9 - 1) < 0.05, f"bulk at {t_bulk:.3f} s")
++    A.close(), B.close()
++    A, B = pair(seg, 0.5)
++    for L in (A, B):
++        L.shaper.set_step(3, time.monotonic())
++    t0 = time.monotonic()
++    A.send(W.HEAD, 3, 0, 0, [payload[:100_000]]); B.recv(W.HEAD, 3, 0)
++    dt = time.monotonic() - t0
++    check("delay: 100 kB at 0.5 MB/s + 200 ms one way", abs(dt - 0.4) < 0.03, f"{dt:.3f} s")
++    for L in (A, B):
++        L.shaper.set_step(4, time.monotonic())
++    t0 = time.monotonic()
++    A.send(W.HEAD, 4, 0, 0, [payload[:100_000]]); B.recv(W.HEAD, 4, 0)
++    dt = time.monotonic() - t0
++    check("outage: 0.1 s of transfer, 0.4 s dark, the rest", abs(dt - 0.6) < 0.04, f"{dt:.3f} s")
++    A.close(), B.close()
++    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
++        json.dump({"segments": [{"step": 560, "mbit": 80, "delay_ms": 5}, {"step": 501, "mbit": None}, {"step": 620, "mbit": 8, "outage_s": [1, 2]}]}, f)
++    s = W.load_schedule(f.name)
++    os.unlink(f.name)
++    sh = W.Shaper(s, 0.25)
++    sh.set_step(500, 0.0); r0 = sh.rate
++    sh.set_step(559, 0.0); r1 = sh.rate
++    sh.set_step(560, 0.0); r2, d2 = sh.rate, sh.delay
++    sh.set_step(700, 0.0); r3, o3 = sh.rate, sh.outage
++    check("schedule file", (r0, r1, r2, d2, r3, o3) == (0.0, 0.0, 2.5e6, 0.005, 2.5e5, (1.0, 2.0)) and sh.uses_delay)
++
++
++test_pack()
++test_frames()
++test_shaper()
++print(f"xdc_wire CPU tests: {'ALL PASS' if FAIL == 0 else f'{FAIL} FAILED'}")
++sys.exit(1 if FAIL else 0)
+diff --git a/train/pretrain.py b/train/pretrain.py
+index b0afc04..0bfd231 100644
+--- a/train/pretrain.py
++++ b/train/pretrain.py
+@@ -146,6 +146,12 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
+                         help="Scheme B: arithmetic coder on the rank's smallest part every N coded steps (0: off).")
+     parser.add_argument("--xdc-codec-basis-every", type=int, default=1,
+                         help="Brief G4: rebuild the codec's shared basis every K-th state update (B, SB, N; 1 = every step).")
++    parser.add_argument("--xdc-codec-wire", type=int, default=0, choices=(0, 1, 2),
++                        help="Brief T: 1 = the coded matrices cross as packed bytes over TCP between partner ranks "
++                             "(module xdc_wire) instead of the all-reduce; 2 = also compared bitwise with the "
++                             "emulator's all-reduces every step.")
++    parser.add_argument("--xdc-codec-wire-schedule", default="",
++                        help="Brief T: schedule file of the limited link (capacity, delay, outages by step).")
+     parser.add_argument("--xdc-codec-lags", action="store_true",
+                         help="Brief G0: lag terms <G_t, G_t-1>, <G_t, G_t-2> of the exact sum (xdc_g_r<rank>.csv).")
+     parser.add_argument("--xdc-codec-lean", action="store_true",
+@@ -949,7 +955,8 @@ class XdcCodecCallback:
+                  clock: str = "", bins_every: int = 0, rc_every: int = 0, lean: bool = False, link: str = "",
+                  link_dark: str = "", link_gap: str = "", link_catchup: str = "", link_avg: int = 0,
+                  link_extrap: float = 0.0, link_hextrap: float = 0.0, link_extrap_gap: int = 1,
+-                 link_mextrap: float = 0.0, link_snap: str = "", basis_every: int = 1, lags: bool = False) -> None:
++                 link_mextrap: float = 0.0, link_snap: str = "", basis_every: int = 1, lags: bool = False,
++                 wire: int = 0, wire_schedule: str = "") -> None:
+         from megatron.core.optimizer import xdc_codec
+ 
+         scheme, _, alpha = spec.partition(":")
+@@ -995,6 +1002,10 @@ class XdcCodecCallback:
+             extra["basis_every"] = basis_every
+         if lags:  # brief G0, only when set
+             extra["lags"] = True
++        if wire:  # brief T, only when set
++            extra["wire"] = wire
++            if wire_schedule:
++                extra["wire_schedule"] = wire_schedule
+         xdc_codec.configure(scheme, alpha_f, out_dir or None, diag_every, gain_every, ef=ef, **extra)
+         self.mod = xdc_codec
+         # Planned stops (exit timer, exit signal, batch-size step) leave train() through sys.exit
+@@ -1465,7 +1476,8 @@ def main(argv: list[str] | None = None) -> None:
+                                  args.xdc_codec_link_catchup, args.xdc_codec_link_avg, args.xdc_codec_link_extrap,
+                                  args.xdc_codec_link_hextrap, args.xdc_codec_link_extrap_gap, args.xdc_codec_link_mextrap,
+                                  link_snap=args.xdc_codec_snap, basis_every=args.xdc_codec_basis_every,
+-                                 lags=args.xdc_codec_lags)
++                                 lags=args.xdc_codec_lags, wire=args.xdc_codec_wire,
++                                 wire_schedule=args.xdc_codec_wire_schedule)
+         callbacks.register("on_train_step_start", codec.on_train_step_start)
+         if args.xdc_codec_snap:  # brief S5: the codec counts the training microbatches and takes the head snapshot
+             forward_step = codec.wrap_snap(forward_step)

@@ -1,0 +1,40 @@
+{
+ "T0_s": 2.93,
+ "wire_bits_per_step_and_direction": 1840000000.0,
+ "segments": [
+  {
+   "step": 501,
+   "mbit": null,
+   "rho_nominal": null
+  },
+  {
+   "step": 561,
+   "mbit": 1569.966,
+   "rho_nominal": 2.5,
+   "delay_ms": 0.0
+  },
+  {
+   "step": 621,
+   "mbit": 1569.966,
+   "rho_nominal": 2.5,
+   "delay_ms": 0.5
+  },
+  {
+   "step": 681,
+   "mbit": 1569.966,
+   "rho_nominal": 2.5,
+   "delay_ms": 5.0
+  },
+  {
+   "step": 741,
+   "mbit": 1569.966,
+   "rho_nominal": 2.5,
+   "delay_ms": 50.0
+  },
+  {
+   "step": 801,
+   "mbit": null,
+   "rho_nominal": null
+  }
+ ]
+}

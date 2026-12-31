@@ -1,0 +1,35 @@
+2026-12-31 16:39:26 start: pid 251045 on daint-ln003, list analysis/2026-12-31-wan-transport/data/queue1.list
+2026-12-31 16:39:27 P1c-smoke: submitted 5770846 after 0 refusals
+2026-12-31 16:46:33 P1c-smoke: 5770846 left the queue:  FAILED 16:39:28 00:06:26 15:0 
+2026-12-31 16:46:33 stop file: ending before P1-smoke
+2026-12-31 16:46:33 list done
+2026-12-31 17:11:22 start: pid 150001 on daint-ln003, list analysis/2026-12-31-wan-transport/data/queue1.list
+2026-12-31 17:11:22 P1c-smoke: submitted 5770924 after 0 refusals
+2026-12-31 17:20:55 P1c-smoke: 5770924 left the queue:  COMPLETED 17:11:41 00:09:00 0:0 
+2026-12-31 17:21:09 P1-smoke: submitted 5770947 after 0 refusals
+2026-12-31 17:30:13 P1-smoke: 5770947 left the queue:  COMPLETED 17:21:09 00:08:36 0:0 
+2026-12-31 17:30:14 P2c-smoke: submitted 5770975 after 0 refusals
+2026-12-31 17:39:17 P2c-smoke: 5770975 left the queue:  COMPLETED 17:30:15 00:08:48 0:0 
+2026-12-31 17:39:19 P2-smoke: submitted 5770991 after 0 refusals
+2026-12-31 17:54:28 P2-smoke: 5770991 left the queue:  COMPLETED 17:39:20 00:14:56 0:0 
+2026-12-31 17:54:28 list done
+2026-12-31 17:54:35 start: pid 181572 on daint-ln003, list analysis/2026-12-31-wan-transport/data/queue2.list
+2026-12-31 17:54:36 P1-smoke2: submitted 5771028 after 0 refusals
+2026-12-31 18:09:16 P1-smoke2: 5771028 left the queue:  COMPLETED 17:56:52 00:12:00 0:0 
+2026-12-31 18:09:16 list done
+2026-12-31 18:09:22 start: pid 285307 on daint-ln003, list analysis/2026-12-31-wan-transport/data/queue3.list
+2026-12-31 18:09:24 P2w-fast8: submitted 5771081 after 0 refusals
+2026-12-31 18:38:06 P2w-fast8: 5771081 left the queue:  COMPLETED 18:10:43 00:26:51 0:0 
+2026-12-31 18:38:06 list done
+2026-12-31 18:52:47 start: pid 288531 on daint-ln003, list analysis/2026-12-31-wan-transport/data/queue4.list
+2026-12-31 18:52:51 P2w-smoke: submitted 5771197 after 0 refusals
+2026-12-31 19:05:01 P2w-smoke: 5771197 left the queue:  COMPLETED 18:52:51 00:11:50 0:0 
+2026-12-31 19:05:01 list done
+2026-12-31 19:05:45 start: pid 287370 on daint-ln003, list analysis/2026-12-31-wan-transport/data/queue5.list
+2026-12-31 19:05:46 P1w-fast8: submitted 5771251 after 0 refusals
+2026-12-31 20:21:44 P1w-fast8: 5771251 left the queue:  COMPLETED 19:54:13 00:27:02 0:0 
+2026-12-31 20:21:45 P2w-fast8: submitted 5771423 after 0 refusals
+2026-12-31 21:14:12 P2w-fast8: 5771423 left the queue:  COMPLETED 20:46:45 00:26:55 0:0 
+2026-12-31 21:14:32 P2w-fast8: submitted 5771525 after 0 refusals
+2026-12-31 21:49:56 P2w-fast8: 5771525 left the queue:  COMPLETED 21:22:12 00:27:09 0:0 
+2026-12-31 21:49:56 list done

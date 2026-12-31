@@ -1,0 +1,343 @@
+{
+ "server": {
+  "host": "nid006561",
+  "addrs": [
+   [
+    "hsn0",
+    "172.28.31.252"
+   ],
+   [
+    "hsn1",
+    "172.28.31.253"
+   ],
+   [
+    "hsn2",
+    "172.28.31.254"
+   ],
+   [
+    "hsn3",
+    "172.28.31.255"
+   ],
+   [
+    "nmn0",
+    "10.100.88.24"
+   ]
+  ],
+  "links": {
+   "hsn0": {
+    "mtu": "9000",
+    "speed": "200000",
+    "operstate": "up"
+   },
+   "hsn1": {
+    "mtu": "9000",
+    "speed": "200000",
+    "operstate": "up"
+   },
+   "hsn2": {
+    "mtu": "9000",
+    "speed": "200000",
+    "operstate": "up"
+   },
+   "hsn3": {
+    "mtu": "9000",
+    "speed": "200000",
+    "operstate": "up"
+   },
+   "lo": {
+    "mtu": "65536",
+    "speed": null,
+    "operstate": "unknown"
+   },
+   "nmn0": {
+    "mtu": "1500",
+    "speed": "1000",
+    "operstate": "up"
+   }
+  }
+ },
+ "client": {
+  "host": "nid006562",
+  "addrs": [
+   [
+    "hsn0",
+    "172.28.32.0"
+   ],
+   [
+    "hsn1",
+    "172.28.32.1"
+   ],
+   [
+    "hsn2",
+    "172.28.32.2"
+   ],
+   [
+    "hsn3",
+    "172.28.32.3"
+   ],
+   [
+    "nmn0",
+    "10.100.88.38"
+   ]
+  ],
+  "links": {
+   "hsn0": {
+    "mtu": "9000",
+    "speed": "200000",
+    "operstate": "up"
+   },
+   "hsn1": {
+    "mtu": "9000",
+    "speed": "200000",
+    "operstate": "up"
+   },
+   "hsn2": {
+    "mtu": "9000",
+    "speed": "200000",
+    "operstate": "up"
+   },
+   "hsn3": {
+    "mtu": "9000",
+    "speed": "200000",
+    "operstate": "up"
+   },
+   "lo": {
+    "mtu": "65536",
+    "speed": null,
+    "operstate": "unknown"
+   },
+   "nmn0": {
+    "mtu": "1500",
+    "speed": "1000",
+    "operstate": "up"
+   }
+  }
+ },
+ "tests": [
+  {
+   "server_if": "hsn0",
+   "server_ip": "172.28.31.252",
+   "connect": "ok",
+   "client_ip": "172.28.32.0",
+   "rtt_us": {
+    "median": 57.6,
+    "p10": 56.0,
+    "p90": 59.6,
+    "p99": 66.4,
+    "max": 107.7
+   },
+   "up": [
+    {
+     "streams": 1,
+     "bytes": 15335424000,
+     "secs": 4.006,
+     "gbit_s": 30.63,
+     "complete": true
+    },
+    {
+     "streams": 4,
+     "bytes": 52179238912,
+     "secs": 4.006,
+     "gbit_s": 104.19,
+     "complete": true
+    }
+   ],
+   "down": [
+    {
+     "streams": 1,
+     "bytes": 11459887104,
+     "secs": 4.002,
+     "gbit_s": 22.91,
+     "complete": true
+    },
+    {
+     "streams": 4,
+     "bytes": 52572454912,
+     "secs": 4.008,
+     "gbit_s": 104.94,
+     "complete": true
+    }
+   ]
+  },
+  {
+   "server_if": "hsn1",
+   "server_ip": "172.28.31.253",
+   "connect": "ok",
+   "client_ip": "172.28.32.0",
+   "rtt_us": {
+    "median": 49.8,
+    "p10": 48.6,
+    "p90": 51.6,
+    "p99": 57.7,
+    "max": 76.1
+   },
+   "up": [
+    {
+     "streams": 1,
+     "bytes": 14961082368,
+     "secs": 4.002,
+     "gbit_s": 29.9,
+     "complete": true
+    },
+    {
+     "streams": 4,
+     "bytes": 55572430848,
+     "secs": 4.007,
+     "gbit_s": 110.94,
+     "complete": true
+    }
+   ],
+   "down": [
+    {
+     "streams": 1,
+     "bytes": 15213789184,
+     "secs": 4.006,
+     "gbit_s": 30.39,
+     "complete": true
+    },
+    {
+     "streams": 4,
+     "bytes": 48124395520,
+     "secs": 4.01,
+     "gbit_s": 96.01,
+     "complete": true
+    }
+   ]
+  },
+  {
+   "server_if": "hsn2",
+   "server_ip": "172.28.31.254",
+   "connect": "ok",
+   "client_ip": "172.28.32.0",
+   "rtt_us": {
+    "median": 51.4,
+    "p10": 49.9,
+    "p90": 54.0,
+    "p99": 60.3,
+    "max": 74.8
+   },
+   "up": [
+    {
+     "streams": 1,
+     "bytes": 15118368768,
+     "secs": 4.002,
+     "gbit_s": 30.22,
+     "complete": true
+    },
+    {
+     "streams": 4,
+     "bytes": 59249786880,
+     "secs": 4.007,
+     "gbit_s": 118.28,
+     "complete": true
+    }
+   ],
+   "down": [
+    {
+     "streams": 1,
+     "bytes": 15311306752,
+     "secs": 4.007,
+     "gbit_s": 30.57,
+     "complete": true
+    },
+    {
+     "streams": 4,
+     "bytes": 59761491968,
+     "secs": 4.007,
+     "gbit_s": 119.31,
+     "complete": true
+    }
+   ]
+  },
+  {
+   "server_if": "hsn3",
+   "server_ip": "172.28.31.255",
+   "connect": "ok",
+   "client_ip": "172.28.32.0",
+   "rtt_us": {
+    "median": 39.4,
+    "p10": 38.4,
+    "p90": 40.8,
+    "p99": 47.9,
+    "max": 56.7
+   },
+   "up": [
+    {
+     "streams": 1,
+     "bytes": 15695085568,
+     "secs": 4.002,
+     "gbit_s": 31.37,
+     "complete": true
+    },
+    {
+     "streams": 4,
+     "bytes": 57701040128,
+     "secs": 4.006,
+     "gbit_s": 115.23,
+     "complete": true
+    }
+   ],
+   "down": [
+    {
+     "streams": 1,
+     "bytes": 15296626688,
+     "secs": 4.007,
+     "gbit_s": 30.54,
+     "complete": true
+    },
+    {
+     "streams": 4,
+     "bytes": 60693676032,
+     "secs": 4.008,
+     "gbit_s": 121.15,
+     "complete": true
+    }
+   ]
+  },
+  {
+   "server_if": "nmn0",
+   "server_ip": "10.100.88.24",
+   "connect": "ok",
+   "client_ip": "10.100.88.38",
+   "rtt_us": {
+    "median": 85.5,
+    "p10": 84.1,
+    "p90": 88.0,
+    "p99": 94.4,
+    "max": 105.5
+   },
+   "up": [
+    {
+     "streams": 1,
+     "bytes": 475004928,
+     "secs": 4.018,
+     "gbit_s": 0.95,
+     "complete": true
+    },
+    {
+     "streams": 4,
+     "bytes": 483393536,
+     "secs": 4.088,
+     "gbit_s": 0.95,
+     "complete": true
+    }
+   ],
+   "down": [
+    {
+     "streams": 1,
+     "bytes": 475004928,
+     "secs": 4.017,
+     "gbit_s": 0.95,
+     "complete": true
+    },
+    {
+     "streams": 4,
+     "bytes": 482344960,
+     "secs": 4.079,
+     "gbit_s": 0.95,
+     "complete": true
+    }
+   ]
+  }
+ ]
+}
