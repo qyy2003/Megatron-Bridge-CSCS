@@ -6,3 +6,6 @@ core*
 __pycache__/
 *.pyc
 6b29b19310fb7863c4cc2a4a/
+# paper drafts: Overleaf clones with their own git repositories
+ICML_Paper/
+SIGCOMM_Paper/

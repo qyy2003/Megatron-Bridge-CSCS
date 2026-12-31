@@ -3252,3 +3252,144 @@ Analysis of §75's jobs (login node: `analysis/2026-12-30-nsdi-wan-systems/scrip
 
 - Caveats: CUDA graphs off (0-ms step 17.6 s vs 5594474's 18.7 s median at 1550–1555 with graphs + monitor); one RTT per launch (NCCL-internal round trips and transfer time at link capacity not emulated); event times include peer skew.
 - N2b total used: **4.79 node-h** (planned 6.7 expected / 8.67 worst). The loop (pid 149869) has finished ("list done" 12:59).
+
+## 80. Two papers: claim split and SIGCOMM experiment list (2026-12-31, local machine, no job)
+
+The user proposed two complementary papers: ICML on what Muon's gradient needs (precision and timing rules,
+the one-step identity, the codec as a test) and SIGCOMM on a cross-datacenter exchange built on it. Written:
+`analysis/2026-12-31-two-paper-split/README.md`. Nothing built, nothing submitted.
+
+- **Rules read 2026-12-31** (SIGCOMM 2027 call for papers and submission page): deadline 2027-02-02 AoE, 12
+  pages of body, no author response; "the same work simultaneously to multiple venues" is forbidden; arXiv
+  counts neither as prior publication nor as concurrent submission; no stated way to disclose an own paper
+  under review elsewhere. ICML's dual-submission policy not re-read (to check before 2027-01-14).
+- **Split rule (my reading):** no figure, table or run in both papers; each contribution list stands without
+  the other paper; SIGCOMM cites the ICML paper for the two rules.
+- **Assignment:** ICML keeps oscillation, band noise, band drop, the one-step delays, the identity, the relay
+  toy, the codec comparisons and the clock map. SIGCOMM gets the ρ rule and policy table, own head, two
+  weight sets, outage handling, partial delivery, the Adam part, the rejected designs, the head snapshot, the
+  link survey and Dion as a baseline. Search of the draft: none of the SIGCOMM items is in it.
+- **Recommended for the shared results** (the user's decision): two clocks stay in ICML; the basis interval
+  (brief G4) goes to SIGCOMM; SIGCOMM fixes one codec (`SB`) and shows no codec comparison.
+- **SIGCOMM experiment list:** prototype P0–P5 (socket transport, user-space shaper, two-class scheduler,
+  `SB` as packed sign bits, basis every K steps, two real weight sets), then E0–E9. Must-haves about 160
+  node-h, all about 230, on top of brief G's 220. Expectations are written in the README before any run.
+  Decision point 2027-01-12: the prototype must reproduce the emulator (E0) by then.
+- **Open for the user:** arXiv for the ICML paper; the two shared-result assignments; whether a second site
+  or a real WAN path exists; go-ahead for the worker brief for P0–P3 and E0.
+- Not checked: whether kernel traffic shaping is available to users on Daint (the list assumes it is not).
+
+## 81. Two papers: split document corrected after the pull (2026-12-31, local machine, no job)
+
+§80 was written on `83980c6`, before brief G's results and brief N were in the repository (`bd49773`, pulled
+14:50). Its statements "brief G is not run", "`SB` as the system's codec" and its experiment list E0–E9 are
+superseded. `analysis/2026-12-31-two-paper-split/README.md` now has section 0 (state after the pull) and a new
+Part 3. The cluster was not queried from this machine.
+
+- **Brief G for the split:** G1 gives the timing rule on exact gradients on three seeds (+0.050 against
+  +0.002); G3.2 shows it under decay (ratio 7–8). `SB` fails with two clocks (+0.076), loses its lead with a
+  kept basis (K = 10: +0.0041) and from step 2,000, and has a burst over steps 41–60 from initialization. The
+  codec for the systems paper is open again; B:1.4 + EF passes these three tests but has no fast implementation
+  measured.
+- **Brief N against §80's list:** N4c, N2b (done), N1, N2a, N3a, N4a, N4b cover E1, E2b (loss only), E3, E4,
+  E6, E9. The head snapshot (N1) supersedes the own head with two weight sets as the mode with nothing
+  before the step. Not covered by N: bytes on a wire, measured step time on a limited link (E0, E2), the
+  timing rule at 35B (E8).
+- **Is brief N's budget needed (the user's question):** yes, nearly all. First to cut if the queue is short:
+  the batch-2,048 pair (21 node-h worst case). Drop: the `SB` smoke on 35B.
+- **Proposed additions A1–A5** (transport with a user-space shaper, measured step time against link capacity
+  at 0.8B and 9B, one 35B run, codec decision): about 120 node-h, not submitted, expectations in the README.
+- **For the ICML text, from brief G:** 3e-4 is below the best rate for both Muon and AdamW (the comparison at
+  3e-4 overstates Muon's lead by about 44%); the dip is not tied to the oscillation; the draft's timing
+  numbers can now quote G1.
+- Venue: `BRIEF_N.md` says NSDI; the user confirmed SIGCOMM as the target on 2026-12-31.
+
+## 82. ICML paper rewritten on the brief G results (2026-12-31, local machine, no job)
+
+The user asked to pull the results and rewrite the ICML paper "according to the rewrite plan". No file of
+that name exists in the repository, the Overleaf clone or the session history. I took as the plan: brief G's
+table "What I expect / If not" (`analysis/2026-12-24-paper-program/README.md`) and the claim split of §80,
+as corrected in §81 by the session that owns it (`analysis/2026-12-31-two-paper-split/README.md`, sections
+0.3, 2.1 and 2.3; that session wrote §81 while this rewrite ran, and its row "draft §5 still quotes the
+in-codec runs" is now out of date). **To confirm with the user.**
+
+**Pull.** `origin/main` 83980c6 → bd49773 (brief G results, brief N). The local §68 (two-paper split)
+collided with the remote §68–§79 and is now §80. The Overleaf clone is now `ICML_Paper/` (was
+`6b29b19310fb7863c4cc2a4a/`); its remote could not be fetched from here (needs the token).
+
+**What changed in `ICML_Paper/main.tex`** (title kept; 24 pages, main text ends on page 8, 0 undefined
+references, 0 overfull boxes; backup of the previous text only in the session scratchpad):
+- **Timing rests on exact gradients.** Headline: top 5% one step late +0.050, other 95% +0.002, ratio 21 /
+  26 / 26 on three seeds (G1), in the abstract, figure 1c and a new two-panel figure 5. The in-codec
+  numbers (+0.049 / +0.004) are one sentence and two table rows. Heavy ball in the bulk over 500 steps
+  (+0.0010 against +0.0024) and the two-step screens (+0.144 / +0.100) replace the 100-step in-codec
+  evidence for "one step, and only one".
+- **Both rules under decay (G3).** Precision: L / T 4.4 under both schedules (unrounded gaps). Timing: head /
+  bulk falls from 11 to about 7 and is 8.4 in the last window, where lag-1 is −0.01. The paper now says the oscillation
+  explains part of the head's urgency and that the rest is unexplained; the abstract and conclusion no
+  longer give the oscillation as the cause. "Whether the rules survive the low-rate phase" is no longer
+  the open question; "why the head stays urgent" is.
+- **Codec test.** The abstract's test sentence is now the noise-level pair (+0.002 against +0.020 at 1.42
+  bits, three seeds). The sign pair is on three seeds (−0.0074 / −0.0077 / −0.0077), with the measured
+  per-band error (the gain is in the bulk, not the head), and the text says that from step 2,000 the lead
+  is gone (G3.3). `SB` with two clocks fails (+0.076 at 0.53 bits, G2.5). `SB` and B from step 1 (G5c).
+  `SB` beats B with a larger error in every band: stated as unexplained.
+- **Early dip (G0).** The sentence "an error in the head disturbs the hop" is gone; the paper gives the
+  measurements (B and E dip with the oscillation intact, `SB` dips with lag-1 at −0.04, `S` hardly dips)
+  and says the dip is unexplained. The removal's dip is described by its measured |G|² (−79%) and lag-1.
+- **Learning rate (G5a, G6).** Flip at steps 81 / 57 / 39 at the same summed rate (about 1e-3); top-1%
+  share 0.91 at all three rates, 0.98 on the plain Transformer; 3e-4 is not the best rate (limitation);
+  AdamW − Muon is +0.125 at 6e-4 against +0.224 at 3e-4.
+- **New appendix tables:** delays on exact gradients, both rules from step 2,000, per-band error of `S` /
+  `SB` / B, the early dip, codecs from step 1, peak learning rate; `SB` and `S` rows in the seed and
+  horizon tables; predictions 21–27 (brief G's expectations; now 16 held, 5 in part, 6 failed).
+- `scripts/make_fig_data.py`: `timing_gap100.dat` now holds the exact-gradient runs of three seeds and the
+  heavy-ball run; new `timing_decay.dat`. The other data files regenerate unchanged.
+
+**Kept out of the ICML paper, following §80's split:** the basis interval (G4: K = 10 costs +0.004 against
+K = 1). The old sentence that a basis "can be refreshed rarely" is removed, because G4 contradicts it; the
+paper now only says that the basis is rebuilt every step. Nothing from brief N is used.
+
+**Three red `\pending` marks, all in the limitations,** for runs that had no result in the repository
+(pending in the queue at the last record, 12-29 23:22): the interventions on the 1.5e-4 / 6e-4 controls and
+on the plain Transformer (5744063–5744073, 5743869–5743872), `SB` to step 3,000 (5734165), the sign pair
+on 9B (5735471, 5735472). Also without result: the two controls at 1.2e-3 (5748784, 5748776).
+
+Nothing committed or pushed, in either repository.
+
+**Number check (same day).** A separate read-only pass compared every added number with the brief G
+records: no wrong table entry or data value (about 350 items). Corrected after it: the constant-rate
+validation gaps from step 2,000 are now those against the twin 5710665 (same evaluation history); L / T is
+4.4 under both schedules, from the unrounded gaps (4.3 / 4.5 was a quotient of rounded gaps); the head / bulk
+ratio under decay is given as "11 to about 7, 8.4 in the last window", not "7 to 8"; "the dip's cause is
+not a disturbed oscillation" → "across the codecs the dip does not follow the oscillation"; "single runs"
+added where the abstract and conclusion speak of decay; the setup no longer says that every delay runs on
+exact gradients (the 100-step screens to four steps and the slow clock run inside a codec); the plain
+Transformer's other changes (heads, no QK norm) are listed. The prediction table's caption now says that
+one more expectation failed (the basis kept for ten steps, G4) and that this experiment is not in the paper.
+
+**Decisions of the user (2026-12-31, after the rewrite).** (1) The basis interval (G4) stays out of the ICML
+paper and goes to the SIGCOMM paper only; the ICML text is left as it is. (2) Both paper folders are ignored
+by the main repository: `ICML_Paper/` and `SIGCOMM_Paper/` added to `.gitignore` (the old entry
+`6b29b19310fb7863c4cc2a4a/` is kept).
+
+## 83. Brief T written: real byte streams and measured step time, debug queue only (2026-12-31, local machine, no job)
+
+The user confirmed SIGCOMM as the target, keeps brief N's plan in the queue, and allowed the transport
+prototype on the **debug partition only** ("as long as you don't submit any normal queue"). Brief for the
+cluster session: `analysis/2026-12-31-two-paper-split/BRIEF_T_transport.md`, synced by git (committed and
+pushed on the user's instruction "let's push and run"). Nothing submitted from here.
+
+- Stages: T0 socket test between compute nodes; T1 packed symbols over TCP between partner ranks, decoded on
+  the other side, arithmetic unchanged; T2 head class blocking, bulk class in background threads with the
+  next optimizer step as its deadline; T3 user-space shaper (capacity, delay, outages by step); T4 step time
+  against ρ for "everything before the step" and "head first", one 8-node debug job per policy with the link
+  swept inside the job; T5 optional (Adam part, head snapshot).
+- Budget 30 node-h worst case. WORKLOG sections from 84 on are the cluster session's.
+- Expectations are in the brief (written before any run).
+- **Scope, after the user's question whether results without a real link are useful:** the prototype is a
+  real implementation on an emulated link. It gives measured step times and shows the remote decode; it does
+  not show TCP on a long path with loss (the injected delay does not change TCP's own round-trip time). A
+  replay of recorded traffic over a real path between two sites (A6 in the split document) would close that;
+  the user said a second site may be available later, not today. T4 therefore also writes a traffic
+  recording (sizes and times per step, class and rank; no payload).
