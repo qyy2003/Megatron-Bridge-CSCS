@@ -1,0 +1,333 @@
+# Brief N, N2a worker C (2026-12-30): lean + headlag:d. Worktree /iopsstor/scratch/cscs/yqin/mbcscs/tmp-work/n-worktree at 83980c6 + src-bf99a3b2578e's muon-spectral patch.
+# 1) module diff (xdc_codec.py inside 0001-xdc-codec.patch)
+--- megatron/core/optimizer/xdc_codec_orig.py	2026-12-30 09:35:35.000000000 +0100
++++ megatron/core/optimizer/xdc_codec.py	2026-12-30 09:38:30.000000000 +0100
+@@ -456,6 +456,11 @@
+   acc is zeroed by every exchange and never read, D_send is written and read only on head steps; acc2 is logged as 0,
+   as before); the ring of late bulk pieces (fp32, d slots) lives in pinned host memory and is copied to the GPU per
+   matrix for its exchange. None of this changes a number (unit test: lean + lag:d = non-lean bitwise).
++- Lean mode with headlag (2026-12-30, brief N2a, 9B headlag:1 on 4 nodes): lean also takes ``h:acc:headlag:d`` (head
++  piece d coded steps late, bulk on time; without hextrap, which stays refused with lean, as gap head, catch-up and the
++  other knobs). It is lag's sender and lag's ring (every coded step a send step, psum per step, no acc / D_send); the
++  ring's d slots hold the head pieces instead of the bulk pieces, in pinned host memory. Only lean_link_ok changed:
++  lean + headlag:d = non-lean headlag:d bitwise, lean + lag:d and every non-lean path unchanged (unit test).
+ 
+ Memory per rank (persistent, values = Muon values this rank owns): three bf16 copies of the
+ gradient shard (own exact, own message, exact sum) 6 B, symbols int32 4 B, previous gradient,
+@@ -1252,9 +1257,10 @@
+ 
+ 
+ def lean_link_ok(lk: Optional[dict]) -> bool:
+-    """Lean mode takes only the plain lag pattern h:acc:lag:d (2026-12-27; unit-tested against non-lean)."""
+-    return (lk is not None and lk["kind"] == "lag" and lk.get("late") is None and lk["mode"] == "acc" and not lk["head"]
+-            and lk["lag"] >= 1)
++    """Lean mode takes only the plain lag pattern h:acc:lag:d (2026-12-27) and the head-late pattern h:acc:headlag:d
++    (2026-12-30, brief N2a: the same sender and ring, the ring holds the head pieces); unit-tested against non-lean."""
++    return (lk is not None and lk["kind"] == "lag" and lk.get("late") in (None, "head") and lk["mode"] == "acc"
++            and not lk["head"] and lk["lag"] >= 1)
+ 
+ 
+ def link_jbar(lk: dict) -> float:
+@@ -1757,8 +1763,8 @@
+         self.prev_st2 = None  # error feedback, B: both instances' steps^2 of the previous exchange
+         self.clock = cfg.get("clock")  # two clocks: (k, h, mode) or None
+         self.link = cfg.get("link")  # link impairments: parse_link dict or None
+-        # 2026-12-27: lean mode with lag:d (configure allows lean with a link only then): no acc / D_send, the late
+-        # bulk ring in pinned host memory, psum per step
++        # 2026-12-27: lean mode with lag:d (configure allows lean with a link only then; 2026-12-30 also headlag:d): no
++        # acc / D_send, the ring of late pieces (bulk; headlag: head) in pinned host memory, psum per step
+         self.lk_lean = self.lean and self.link is not None
+         if self.clock is not None:
+             self.ck, self.hb, self.cmode = self.clock[0], CLOCK_HEAD_BINS[self.clock[1]], self.clock[2]
+@@ -3598,8 +3604,8 @@
+             raise ValueError(f"xdc_codec: the link impairments ({link!r}) need scheme B and error feedback")
+         if ck is not None or rc_every:
+             raise ValueError(f"xdc_codec: the link impairments ({link!r}) take neither a clock nor rc_every")
+-        if lean and not lean_link_ok(lk):  # 2026-12-27: lean wired and tested for plain lag:d with mode acc only
+-            raise ValueError(f"xdc_codec: lean mode takes only the link pattern h:acc:lag:d, got {link!r}")
++        if lean and not lean_link_ok(lk):  # lean wired and tested for lag:d (2026-12-27) and headlag:d (2026-12-30), acc
++            raise ValueError(f"xdc_codec: lean mode takes only the link patterns h:acc:lag:d and h:acc:headlag:d, got {link!r}")
+     if isinstance(avg, bool) or not isinstance(avg, int) or avg < 0:
+         raise ValueError(f"xdc_codec: avg must be an integer >= 0, got {avg!r}")
+     if avg and (lk is None or lk.get("late") not in ("own2", "ownhead2")):
+# 2) worktree diff (launch.sh, test, patch header + module hunk)
+diff --git a/launch.sh b/launch.sh
+index 38e01d2..92a5ed2 100755
+--- a/launch.sh
++++ b/launch.sh
+@@ -258,7 +258,8 @@
+ #                       the send step and the k-1 steps after it. k=1 burst = plain B+EF. Run name tag
+ #                       "-ck<k>h<h><b|h>" after the ef tag
+ #                       XDC_CODEC_LINK [] <h>:<mode>:<pattern> (needs XDC_CODEC=B:* and XDC_CODEC_EF=1, not with
+-#                       XDC_CODEC_CLOCK or XDC_CODEC_RC_EVERY, XDC_CODEC_LEAN=1 only with <h>:acc:lag:<d>;
++#                       XDC_CODEC_CLOCK or XDC_CODEC_RC_EVERY, XDC_CODEC_LEAN=1 only with <h>:acc:lag:<d> or
++#                       <h>:acc:headlag:<d> (2026-12-30, brief N2a);
+ #                       analysis/2026-12-25-adaptive-link-codec): link impairments on the two
+ #                       clocks' burst path. h = head as for the clock; mode acc (what was not delivered is sent
+ #                       later) or drop (discarded); pattern per:<k> (bulk every k-th coded step; acc = clock
+@@ -560,8 +561,8 @@ if [ -n "$XDC_CODEC_LINK" ]; then
+     fi
+     { [[ $XDC_CODEC == B:* ]] && [ "$XDC_CODEC_EF" = 1 ] && [ -z "$XDC_CODEC_CLOCK" ] && [ "$XDC_CODEC_RC_EVERY" = 0 ]; } \
+         || { echo "XDC_CODEC_LINK needs XDC_CODEC=B:<alpha> and XDC_CODEC_EF=1, and takes no XDC_CODEC_CLOCK or XDC_CODEC_RC_EVERY"; exit 1; }
+-    [ "$XDC_CODEC_LEAN" = 0 ] || [[ $XDC_CODEC_LINK =~ ^[0-9]+:acc:lag:[1-9][0-9]*$ ]] \
+-        || { echo "XDC_CODEC_LEAN=1 takes only XDC_CODEC_LINK=<h>:acc:lag:<d> (2026-12-27), got '$XDC_CODEC_LINK'"; exit 1; }
++    [ "$XDC_CODEC_LEAN" = 0 ] || [[ $XDC_CODEC_LINK =~ ^[0-9]+:acc:(head)?lag:[1-9][0-9]*$ ]] \
++        || { echo "XDC_CODEC_LEAN=1 takes only XDC_CODEC_LINK=<h>:acc:lag:<d> (2026-12-27) or <h>:acc:headlag:<d> (2026-12-30), got '$XDC_CODEC_LINK'"; exit 1; }
+ fi
+ XDC_CODEC_LINK_DARK=${XDC_CODEC_LINK_DARK:-}
+ if [ -n "$XDC_CODEC_LINK_DARK" ]; then
+@@ -651,7 +652,7 @@ if [ -n "$XDC_CODEC_SNAP" ]; then
+       && [ -z "$XDC_CODEC_LINK_MEXTRAP" ] && [ -z "$XDC_CODEC_LINK_HEXTRAP" ] \
+         || { echo "XDC_CODEC_SNAP does not go with XDC_CODEC_LINK_GAP=head, XDC_CODEC_LINK_CATCHUP or an extrapolation"; exit 1; }
+ fi
+-if [ "$XDC_CODEC_LEAN" = 1 ] && [ -n "$XDC_CODEC_LINK" ]; then   # 2026-12-27: lean wired and tested for plain lag:<d> only
++if [ "$XDC_CODEC_LEAN" = 1 ] && [ -n "$XDC_CODEC_LINK" ]; then   # lean wired and tested for lag:<d> (2026-12-27) and headlag:<d> (2026-12-30) only
+     [ "${XDC_CODEC_LINK_GAP:-full}" = full ] && [ -z "${XDC_CODEC_LINK_CATCHUP:-}" ] && [ -z "$XDC_CODEC_LINK_EXTRAP" ] \
+       && [ -z "$XDC_CODEC_LINK_MEXTRAP" ] && [ -z "$XDC_CODEC_LINK_HEXTRAP" ] && [ -z "$XDC_CODEC_SNAP" ] \
+       && [ "${XDC_CODEC_LINK_DARK:-step}" = step ] && (( XDC_CODEC_LINK_AVG == 0 )) && [ -z "${XDC_ADAM:-}" ] \
+@@ -1176,6 +1177,10 @@ if [ -n "${SRC_SNAPSHOT:-}" ]; then   # reuse an older snapshot (and its job bod
+         grep -qs "Lean mode with lag (2026-12-27" "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+             || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_LEAN=1 with XDC_CODEC_LINK lag:<d> (xdc-codec of 2026-12-27 or later)"; exit 1; }
+     fi
++    if [[ $XDC_CODEC_LINK == *:headlag:* ]] && [ "$XDC_CODEC_LEAN" = 1 ]; then
++        grep -qs "Lean mode with headlag (2026-12-30" "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
++            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_LEAN=1 with XDC_CODEC_LINK headlag:<d> (xdc-codec of 2026-12-30, brief N2a, or later)"; exit 1; }
++    fi
+     if [[ $XDC_CODEC_LINK == *+lag:* ]]; then
+         grep -qs "Slow-link mode" "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+             || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_LINK per:k+lag:d (xdc-codec of 2026-12-25, brief L4, or later)"; exit 1; }
+diff --git a/patches/optional/xdc-codec/megatron-lm/0001-xdc-codec.patch b/patches/optional/xdc-codec/megatron-lm/0001-xdc-codec.patch
+index dc4cdc4..ddf53a7 100644
+--- a/patches/optional/xdc-codec/megatron-lm/0001-xdc-codec.patch
++++ b/patches/optional/xdc-codec/megatron-lm/0001-xdc-codec.patch
+@@ -134,6 +134,10 @@
+ #            no acc / D_send buffers (under lag every coded step is a send step: acc is zeroed by every exchange and
+ #            never read, D_send only read on head steps), the late-bulk ring in pinned host memory. Lean + lag:d =
+ #            non-lean bitwise; with lean off nothing changes (unit test).
++#            Lean mode with headlag (2026-12-30, brief N2a, 9B headlag:1 on 4 nodes): lean also takes h:acc:headlag:d
++#            (head piece d steps late, bulk on time; no hextrap): lag's sender and ring, the ring holding the head
++#            pieces (pinned host memory). Only lean_link_ok changed: lean + headlag:d = non-lean bitwise; lean + lag:d
++#            and every non-lean path unchanged (unit test).
+ # Porting:   the hook goes between the intra-instance reduce-scatter and the inter-instance
+ #            all-reduce in start_grad_sync (where xdc-gradstat records its copy: the two sets
+ #            touch the same lines, use one); the optimizer hooks around super().step_with_ready_grads()
+@@ -196,10 +200,10 @@ index 1053ac1..355a59a 100644
+          # is deferred to the forward pre-hooks via DDP bucket infrastructure.
+ diff --git a/megatron/core/optimizer/xdc_codec.py b/megatron/core/optimizer/xdc_codec.py
+ new file mode 100644
+-index 0000000..30b3826
++index 0000000..a06f664
+ --- /dev/null
+ +++ b/megatron/core/optimizer/xdc_codec.py
+-@@ -0,0 +1,3755 @@
++@@ -0,0 +1,3761 @@
+ +# Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+ +
+ +"""Emulated compressed exchange of Muon gradients between optimizer instances ("datacenters").
+@@ -658,6 +662,11 @@ index 0000000..30b3826
+ +  acc is zeroed by every exchange and never read, D_send is written and read only on head steps; acc2 is logged as 0,
+ +  as before); the ring of late bulk pieces (fp32, d slots) lives in pinned host memory and is copied to the GPU per
+ +  matrix for its exchange. None of this changes a number (unit test: lean + lag:d = non-lean bitwise).
+++- Lean mode with headlag (2026-12-30, brief N2a, 9B headlag:1 on 4 nodes): lean also takes ``h:acc:headlag:d`` (head
+++  piece d coded steps late, bulk on time; without hextrap, which stays refused with lean, as gap head, catch-up and the
+++  other knobs). It is lag's sender and lag's ring (every coded step a send step, psum per step, no acc / D_send); the
+++  ring's d slots hold the head pieces instead of the bulk pieces, in pinned host memory. Only lean_link_ok changed:
+++  lean + headlag:d = non-lean headlag:d bitwise, lean + lag:d and every non-lean path unchanged (unit test).
+ +
+ +Memory per rank (persistent, values = Muon values this rank owns): three bf16 copies of the
+ +gradient shard (own exact, own message, exact sum) 6 B, symbols int32 4 B, previous gradient,
+@@ -1454,9 +1463,10 @@ index 0000000..30b3826
+ +
+ +
+ +def lean_link_ok(lk: Optional[dict]) -> bool:
+-+    """Lean mode takes only the plain lag pattern h:acc:lag:d (2026-12-27; unit-tested against non-lean)."""
+-+    return (lk is not None and lk["kind"] == "lag" and lk.get("late") is None and lk["mode"] == "acc" and not lk["head"]
+-+            and lk["lag"] >= 1)
+++    """Lean mode takes only the plain lag pattern h:acc:lag:d (2026-12-27) and the head-late pattern h:acc:headlag:d
+++    (2026-12-30, brief N2a: the same sender and ring, the ring holds the head pieces); unit-tested against non-lean."""
+++    return (lk is not None and lk["kind"] == "lag" and lk.get("late") in (None, "head") and lk["mode"] == "acc"
+++            and not lk["head"] and lk["lag"] >= 1)
+ +
+ +
+ +def link_jbar(lk: dict) -> float:
+@@ -1959,8 +1969,8 @@ index 0000000..30b3826
+ +        self.prev_st2 = None  # error feedback, B: both instances' steps^2 of the previous exchange
+ +        self.clock = cfg.get("clock")  # two clocks: (k, h, mode) or None
+ +        self.link = cfg.get("link")  # link impairments: parse_link dict or None
+-+        # 2026-12-27: lean mode with lag:d (configure allows lean with a link only then): no acc / D_send, the late
+-+        # bulk ring in pinned host memory, psum per step
+++        # 2026-12-27: lean mode with lag:d (configure allows lean with a link only then; 2026-12-30 also headlag:d): no
+++        # acc / D_send, the ring of late pieces (bulk; headlag: head) in pinned host memory, psum per step
+ +        self.lk_lean = self.lean and self.link is not None
+ +        if self.clock is not None:
+ +            self.ck, self.hb, self.cmode = self.clock[0], CLOCK_HEAD_BINS[self.clock[1]], self.clock[2]
+@@ -3800,8 +3810,8 @@ index 0000000..30b3826
+ +            raise ValueError(f"xdc_codec: the link impairments ({link!r}) need scheme B and error feedback")
+ +        if ck is not None or rc_every:
+ +            raise ValueError(f"xdc_codec: the link impairments ({link!r}) take neither a clock nor rc_every")
+-+        if lean and not lean_link_ok(lk):  # 2026-12-27: lean wired and tested for plain lag:d with mode acc only
+-+            raise ValueError(f"xdc_codec: lean mode takes only the link pattern h:acc:lag:d, got {link!r}")
+++        if lean and not lean_link_ok(lk):  # lean wired and tested for lag:d (2026-12-27) and headlag:d (2026-12-30), acc
+++            raise ValueError(f"xdc_codec: lean mode takes only the link patterns h:acc:lag:d and h:acc:headlag:d, got {link!r}")
+ +    if isinstance(avg, bool) or not isinstance(avg, int) or avg < 0:
+ +        raise ValueError(f"xdc_codec: avg must be an integer >= 0, got {avg!r}")
+ +    if avg and (lk is None or lk.get("late") not in ("own2", "ownhead2")):
+diff --git a/tests/test_xdc_codec.py b/tests/test_xdc_codec.py
+index 6d5c960..57326e0 100644
+--- a/tests/test_xdc_codec.py
++++ b/tests/test_xdc_codec.py
+@@ -218,7 +218,13 @@ One node, two GPUs, one process per "datacenter":
+    but sig2 / nu2n, which are within 1e-12: float64 CUDA index_add_ sums whose order varies from run to run, shown by
+    the same non-lean configuration run twice; nu2 feeds noise_caps, caps and messages stayed identical). Lean
+    keeps no acc / D_send, the late-bulk ring and the residual / previous gradient in pinned host memory, frees the
+-   symbols and the shard copies (psum included) after the step.
++   symbols and the shard copies (psum included) after the step. 2026-12-30 (brief N2a): lean also takes h:acc:headlag:d.
++   (a) 5:acc:headlag:1 / 2 and 1:acc:headlag:3 accepted with lean; 5:drop:headlag:1 takes 5:acc:headlag:1's place in the
++   refused list; headlag:1 with catch-up or hextrap refused with lean, each accepted without; lean_link_ok. (b)
++   5:acc:headlag:1 and 5:acc:headlag:2 through the same comparisons as lag (non-lean acc 0, non-lean twice, poisoned acc /
++   D_send = clean, lean = non-lean bitwise) plus delay_checks' head checks on the lean run (head_(n-d) + bulk_n) and the
++   placement (late-head ring, d slots per matrix, pinned host). (c) lean 5:acc:lag:1 and non-lean 5:acc:headlag:1 = the
++   module of src-bf99a3b2578e (unit test 5726806, sha256 237bce06...) bitwise; that module refuses lean + headlag:1.
+ 
+ XDC_TEST_PART=1/2 or 2/2 (tests/run_xdc_adam_tests.sbatch with PARALLEL=1 and TESTS entries tests/test_xdc_codec.py:1/2,
+ ...:2/2, 2026-12-26, brief L13): only the sections of that part run (part 2 = PART2 below, part 1 = the others), with
+@@ -2616,10 +2622,12 @@ def test_delay_pure():
+     check("bulk steps: alllag:2 and lag:2 from n = 3 on, headlag:2 every step; catch-up 0.5 exactly there", ok)
+ 
+ 
+-def delay_checks(tag, R, d, mode, steps, P):
++def delay_checks(tag, R, d, mode, steps, P, exp_bits=True):
+     """alllag (mode all): view_n = message_(n-d) bitwise, 0 for n <= d (decoded sum 0, momentum only decays); headlag
+     (mode head): view_n = head_(n-d) + bulk_n bitwise, bulk_n for n <= d. Sender = per:1's: residual formula bitwise,
+-    first coded step bitwise per:1, bits all bins; applied views + pieces in flight = sum of messages."""
++    first coded step bitwise per:1, bits all bins; applied views + pieces in flight = sum of messages. exp_bits=False
++    (2026-12-30, lean runs, which run_link does not count bits for): send 1 only (section 25 compares the CSV bits with
++    the non-lean run's)."""
+     ok_late = ok_view = ok_res = ok_zero = True
+     tel = mom = 0.0
+     for e in R["cdc"].entries:
+@@ -2657,6 +2665,10 @@ def delay_checks(tag, R, d, mode, steps, P):
+                 for n in R["info"][1])
+     first &= [r["bits"] for r in R["rows"] if r["step"] == "101"] == [r["bits"] for r in P["rows"] if r["step"] == "101"]
+     check(f"{tag}: first coded step (same state) = 5:acc:per:1 bitwise: message, eps, bits", first)
++    if not exp_bits:
++        check(f"{tag}: CSV send 1 every step (bits: compared with the non-lean run)",
++              len(R["rows"]) > 0 and all(float(r["send"]) == 1.0 for r in R["rows"]))
++        return
+     berr = max(abs(float(r["bits"]) - R["exp_bits"][(int(r["step"]), r["kind"])]) / R["exp_bits"][(int(r["step"]), r["kind"])] for r in R["rows"])
+     check(f"{tag}: CSV bits = all bins every step, send 1", berr < 1e-9 and all(float(r["send"]) == 1.0 for r in R["rows"]),
+           f"max rel {berr:.1e}")
+@@ -4556,11 +4568,32 @@ def test_snap_glue():
+ # ------------------------------------------------------------------------------------------------
+ 
+ LEAN_REFUSED_LINKS = ("5:drop:lag:1", "5:acc:per:2", "5:acc:per:1", "5:acc:rand:0.1", "5:acc:rand:0.1+h", "5:acc:out:5:1",
+-                      "5:acc:pkt:0.1", "5:acc:lag:1+pkt:0.1", "5:acc:per:2+lag:1", "5:acc:alllag:1", "5:acc:headlag:1",
++                      "5:acc:pkt:0.1", "5:acc:lag:1+pkt:0.1", "5:acc:per:2+lag:1", "5:acc:alllag:1", "5:drop:headlag:1",
+                       "5:acc:headlag:1+lag:2", "5:acc:own:1", "5:acc:own:inf", "5:acc:own2:1", "5:acc:ownhead:1",
+                       "5:acc:ownhead2:1", "5:acc:ownhead:1+tail:10:2")
+ LEAN_REFUSED_KW = ((dict(gap="head"), "gap head"), (dict(catchup="0.5"), "catch-up"), (dict(extrap=0.5), "extrap"),
+                    (dict(mextrap=0.5), "mextrap"), (dict(snap="1:1"), "snap"))
++# 2026-12-30 (brief N2a): the knobs headlag:d takes without lean (gap head, extrap, mextrap, snap: refused without lean too)
++LEAN_REFUSED_KW_HEAD = ((dict(catchup="0.5"), "catch-up"), (dict(hextrap=1.0), "hextrap"))
++# the module of src-bf99a3b2578e (lean + lag:d; unit test 5726806, smoke 5726851): lean lag:d and non-lean headlag:d
++# must stay bitwise its numbers
++LEANLAG_MODULE = os.environ.get("XDC_LEANLAG_MODULE", "/iopsstor/scratch/cscs/yqin/mbcscs/code/mb-c0e164ed2a_mlm-a0f793dfa4_"
++                                "p-2a0b0503235c/3rdparty/Megatron-LM/megatron/core/optimizer/xdc_codec.py")
++LEANLAG_SHA256 = "237bce069933ed8cb281ac7ffc8727b01064cb18e0bd92b2f0cfcaa29f3ba405"
++
++
++def load_leanlag_module():
++    import hashlib
++
++    if not os.path.exists(LEANLAG_MODULE):
++        return None, "missing"
++    sha = hashlib.sha256(open(LEANLAG_MODULE, "rb").read()).hexdigest()
++    if sha != LEANLAG_SHA256:
++        return None, f"sha256 {sha[:16]}"
++    spec_o = importlib.util.spec_from_file_location("xdc_codec_leanlag", LEANLAG_MODULE)
++    mod = importlib.util.module_from_spec(spec_o)
++    spec_o.loader.exec_module(mod)
++    return mod, sha[:16]
+ 
+ 
+ def test_leanlag_pure():
+@@ -4585,6 +4618,17 @@ def test_leanlag_pure():
+           not bad_nl and not bad_l, f"refused without lean {bad_nl}, accepted with lean {bad_l}")
+     check("lean_link_ok: lag:d with mode acc only", X.lean_link_ok(X.parse_link("5:acc:lag:2"))
+           and not X.lean_link_ok(X.parse_link("5:drop:lag:2")) and not X.lean_link_ok(None))
++    # 2026-12-30 (brief N2a): headlag:d
++    ok_h = all(accepted(link=s, lean=True) for s in ("5:acc:headlag:1", "5:acc:headlag:2", "1:acc:headlag:3"))
++    check("lean: configure takes h:acc:headlag:d (5:acc:headlag:1, 5:acc:headlag:2, 1:acc:headlag:3)", ok_h)
++    bad_nl = [w for kw, w in LEAN_REFUSED_KW_HEAD if not accepted(link="5:acc:headlag:1", **kw)]
++    bad_l = [w for kw, w in LEAN_REFUSED_KW_HEAD if accepted(link="5:acc:headlag:1", lean=True, **kw)]
++    check("lean: headlag:1 with catch-up or hextrap refused, each accepted without lean", not bad_nl and not bad_l,
++          f"refused without lean {bad_nl}, accepted with lean {bad_l}")
++    check("lean_link_ok: headlag:d with mode acc (not drop, not alllag, not headlag:dh+lag:db)",
++          X.lean_link_ok(X.parse_link("5:acc:headlag:1")) and X.lean_link_ok(X.parse_link("1:acc:headlag:3"))
++          and not X.lean_link_ok(X.parse_link("5:drop:headlag:1")) and not X.lean_link_ok(X.parse_link("5:acc:alllag:1"))
++          and not X.lean_link_ok(X.parse_link("5:acc:headlag:1+lag:2")))
+ 
+ 
+ # The bins CSV columns sig2 and nu2n are float64 per-bin sums made with CUDA index_add_ (bin_mean_squares; lean's
+@@ -4641,7 +4685,9 @@ def leanlag_same(tag, Ra, Rb, steps, nan_cols=()):
+ def test_leanlag_glue():
+     steps = 9
+     nanc = ("eO2", "O2", "dM2", "M2", "bS2", "b1_2")
+-    for spec, d in (("5:acc:lag:1", 1), ("5:acc:lag:2", 2), ("1:acc:lag:3", 3)):
++    runs, P = {}, None  # 2026-12-30: (non-lean, lean) per spec; P = per:1 for delay_checks' first-step comparison
++    for spec, d in (("5:acc:lag:1", 1), ("5:acc:lag:2", 2), ("1:acc:lag:3", 3), ("5:acc:headlag:1", 1), ("5:acc:headlag:2", 2)):
++        hl = ":headlag:" in spec  # 2026-12-30 (brief N2a): the head d steps late, the bulk on time
+         tg = spec.replace(":", "")
+         kw = dict(link=spec, applied=True, extra=dict(bins_every=2))
+         Rn = run_link(f"lnl-{tg}-ref", steps, **kw)
+@@ -4658,8 +4704,14 @@ def test_leanlag_glue():
+         leanlag_same(f"{spec} non-lean with acc and D_send NaN before every exchange and step = clean", Rn, Rp, steps)
+         Rl = run_link(f"lnl-{tg}-lean", steps, link=spec, applied=True, extra=dict(bins_every=2, lean=True))
+         link_common_checks(f"{spec} lean", Rl, steps)
+-        lag_checks(f"{spec} lean", Rl, d, steps)
++        if hl:
++            if P is None:
++                P = run_link("lnl-5aper1", steps, link="5:acc:per:1", applied=True, extra=dict(bins_every=2))
++            delay_checks(f"{spec} lean", Rl, d, "head", steps, P, exp_bits=False)
++        else:
++            lag_checks(f"{spec} lean", Rl, d, steps)
+         leanlag_same(f"{spec} lean = non-lean", Rn, Rl, steps, nanc)
++        runs[spec] = (Rn, Rl)
+         rows_l = Rl["rows"]
+         check(f"{spec} lean: the six lean columns nan, send 1, acc2 0", len(rows_l) > 0 and all(
+             r[c] == "nan" for r in rows_l for c in nanc) and all(float(r["send"]) == 1.0 and float(r["acc2"]) == 0.0
+@@ -4671,14 +4723,32 @@ def test_leanlag_glue():
+                  and all(e.resid.device.type == "cpu" and e.resid.is_pinned() and e.ghat.device.type == "cpu"
+                          and e.ghat.is_pinned() and all(p.q is None and p.bias_s is None for p in e.parts) for e in cdc.entries)
+                  and all(r.own is None and r.msg is None and r.exact is None and r.psum is None for r in cdc.recs.values()))
+-        check(f"{spec} lean: no acc / D_send / shadow; late-bulk ring ({d} slots per matrix), residual, previous gradient "
+-              f"in pinned host memory; symbols and shard copies (psum included) freed after the step", place,
++        check(f"{spec} lean: no acc / D_send / shadow; late-{'head' if hl else 'bulk'} ring ({d} slots per matrix), residual, "
++              f"previous gradient in pinned host memory; symbols and shard copies (psum included) freed after the step", place,
+               f"host transfers {cdc.t_host:.3f} s")
+         rn = Rn["cdc"]
+         check(f"{spec} non-lean: acc / D_send on the GPU, ring on the GPU (as before)",
+               all(e.acc is not None and e.acc.is_cuda and e.dsend is not None and e.dsend.is_cuda for e in rn.entries)
+               and all(b.is_cuda for e in rn.entries for b in e.lag_bulk if b is not None))
+         print(f"[r{RANK}] {spec}: bits/value lean {Rl['bits']:.4f}, non-lean {Rn['bits']:.4f}", flush=True)
++    # 2026-12-30 (brief N2a): what existed is unchanged: lean lag:1 and non-lean headlag:1 = src-bf99a3b2578e's module
++    old, oinfo = load_leanlag_module()
++    check("module of src-bf99a3b2578e loaded (unchanged-paths comparison)", old is not None, f"{LEANLAG_MODULE}: {oinfo}")
++    if old is not None:
++        Ro = run_link("lnl-5alag1-lean-old", steps, link="5:acc:lag:1", applied=True, extra=dict(bins_every=2, lean=True),
++                      mod=old)
++        leanlag_same("5:acc:lag:1 lean: this module = the module of src-bf99a3b2578e", runs["5:acc:lag:1"][1], Ro, steps)
++        Ho = run_link("lnl-5aheadlag1-old", steps, link="5:acc:headlag:1", applied=True, extra=dict(bins_every=2), mod=old)
++        leanlag_same("5:acc:headlag:1 non-lean: this module = the module of src-bf99a3b2578e", runs["5:acc:headlag:1"][0],
++                     Ho, steps)
++        try:
++            old.configure("B", 1.4, None, ef=True, link="5:acc:headlag:1", lean=True)
++            refused = False
++        except ValueError:
++            refused = True
++        finally:
++            old._codec = old._cfg = None
++        check("the module of src-bf99a3b2578e refuses lean + 5:acc:headlag:1 (this module's only behavioural change)", refused)
+     X._codec = None
+ 
+ 

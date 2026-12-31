@@ -1,0 +1,12 @@
+2026-12-30 10:59:37 start: pid 149869 on daint-ln003, items unit A B
+2026-12-30 10:59:40 unit: submission refused (1), again every 60 s
+2026-12-30 11:05:48 unit: submitted 5758031 after 6 refusals; Requeue=0; ExcNodeList=nid[005393,005563,005587,005597,005690,005849,005873,005933,006554]; log /iopsstor/scratch/cscs/yqin/mbcscs/tmp-work/n2b-worktree/logs/mbcscs-smoke-q35a3b-2n-ep2-pp2-lay3x-mbs1-gbs32-sl4096-nocg-hybridep-muon-zero1-gdp2-n2b-unit-5758031.log
+2026-12-30 11:13:50 unit: 5758031 left the queue:  COMPLETED 11:05:51 00:07:29 0:0 
+2026-12-30 11:13:50 unit: gate passed
+2026-12-30 11:13:51 A: submitted 5758113 after 0 refusals; Requeue=0; ExcNodeList=nid[005393,005563,005587,005597,005690,005849,005873,005933,006554]; log /iopsstor/scratch/cscs/yqin/mbcscs/tmp-work/n2b-worktree/logs/mbcscs-train-q35a3b-gbs512to2560-sl4096-muon-zero1-gdp2-max1600-n2b-xnetA-gbs512-from1500-5758113.log
+2026-12-30 12:26:06 A: 5758113 left the queue:  COMPLETED 12:07:59 00:16:56 0:0 
+2026-12-30 12:26:06 A: gate passed
+2026-12-30 12:26:07 B: submitted 5758992 after 0 refusals; Requeue=0; ExcNodeList=nid[005393,005563,005587,005597,005690,005849,005873,005933,006554]; log /iopsstor/scratch/cscs/yqin/mbcscs/tmp-work/n2b-worktree/logs/mbcscs-train-q35a3b-gbs512to2560-sl4096-muon-zero1-gdp2-max1600-n2b-xnetB-gbs512-from1500-5758992.log
+2026-12-30 12:59:17 B: 5758992 left the queue:  COMPLETED 12:40:56 00:17:05 0:0 
+2026-12-30 12:59:17 B: gate passed
+2026-12-30 12:59:17 list done

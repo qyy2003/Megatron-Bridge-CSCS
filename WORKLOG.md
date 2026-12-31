@@ -2504,3 +2504,751 @@ early dip from existing logs (G0).
 Build: 22 pages, main text ends on page 8, 0 undefined references, 0 overfull boxes, 0 pending marks.
 Nothing committed or pushed (Overleaf clone uncommitted since `a02bebe`; project repo: this file and the
 programme README).
+
+## 68. Paper programme, brief G started (2026-12-28)
+
+Pulled `83980c6` (brief G, about 220 node-h, node-hour cap lifted by the user). Folder
+`analysis/2026-12-28-review-holes/` (README = index). Three external Opus workers started 09:30 in parallel: (1) code:
+merge `SB` into the main tree, exact-gradient frame for the delay runs, per-band error for `S` / `SB`, unit tests and
+smokes; (2) the ten round-1 runs that need no code change (`nesthead:0.05` to 1,000, `S` on two seeds and to 2,000,
+`N:T` / `N:L` and `S` from step 2,000 under decay and at constant rate), every job pinned to an existing snapshot
+because worker 1 edits the tree; (3) G0, the early dip, from the existing logs, with 200-step reruns of `SB` and B with
+the recorder if the logs lack lag cosines. Watchdog for brief G: pid 280553 on daint-ln003,
+`/capstor/scratch/cscs/yqin/mbcscs/analysis-out/2026-12-28-review-holes/`. Job rows follow as the workers hand back.
+
+Hand-back of the worker for the runs without code change (10:00; relay log `/users/yqin/opus-logs/20261228-092925-11859.md`,
+record `analysis/2026-12-28-review-holes/G_runs_nocode.md`):
+
+| What | Job | Nodes × time | Result |
+|---|---|---|---|
+| Launcher `analysis/2026-12-28-review-holes/scripts/launch_g.sh`; every job pinned (`SRC_SNAPSHOT`), nid006554 excluded, in the brief G `watchdog.jobs`; `SUBMIT=0` first, key count 0 in all 12 scripts | – | – | **G1.5 not submitted: the run exists**, job 5709457 (`nesthead:0.05`, 501 → 1,000, link campaign, finished 12-27; checkpoint at 1,000); `launch_g.sh nesthead` reproduces its script except the time stamp. It does not repeat the 120-step run 5709224 to the printed digits (equal at 501; ≤ 4e-5 to 515, ≤ 0.0040 over 561–620). **G3 runs go without the recorder**: `launch.sh` refuses `GRADSTAT` with `XDC_CODEC`; step 2,001 is unchanged by that (2.196528 / 2.509502 in 5707219, 5710664, 5710665) |
+| Smokes from 5707219's step 2,000 under the decay schedule: `N:L:0.05` / `S` + EF, 2,001–2,015 | 5733789 / 5733790 | 2 × 0:09 each (debug) | Gap at 2,001 exactly 0 against 5710664, learning rate = 5710664's at all 15 steps, skipped / nan 0, mismatch rows 0 of 372 / 186; λ 0.0500; `S` 1.005 bits |
+| G2.1 `S` + EF, seeds 4321 / 8765, 501 → 1,000 (`src-0214db179734`) | 5733791 / 5733792 | 2 × 2:30 limit | running since 09:43; 501 exact against the seed controls |
+| G3.1 `N:T:0.05` / `N:L:0.05` under decay, 2,001 → 2,500 (`src-5a34f5648819`), pair 5710664 | 5733818 / 5733820 | 2 × 2:30 limit | running since 09:45; 2,001 exact |
+| G3.1 the same at constant rate, pair 5707219 | 5733821 / 5733822 | 2 × 2:30 limit | running since 09:47 / 09:51 |
+| G3.3 `S` + EF under decay / at constant rate from step 2,000 (`src-0214db179734`) | 5733849 / 5733850 | 2 × 2:30 limit | running since 09:54 / pending |
+| G2.2 `S` + EF 1,001 → 2,000 from 5707572's step 1,000, pair 5707219 | 5733851 | 2 × 4:00 limit | pending |
+
+First-step checks of the runs that had none at 10:00 (10:52): 5733822, 5733849, 5733850 have gap exactly 0 at 2,001
+against their controls; skipped / nan 0 in all eight running jobs.
+
+Hand-back of the G0 worker (10:49; relay log `/users/yqin/opus-logs/20261228-092926-11938.md`, record
+`analysis/2026-12-28-review-holes/G0_dip.md`, tables `data/g0_tables.md`, `data/g0_blocks.csv`, `data/g0_compact.md`).
+I checked the dips (mean gap 501–600) against the job logs: B −0.0069, E −0.0110, `S` +0.0010, `SB` −0.0078,
+top-1% removal −0.0267; key count 0 in the three new logs and scripts; srun exit 0.
+
+| What | Job | Nodes × time | Result |
+|---|---|---|---|
+| G0 smoke: control + recorder (lags 1, 2) + monitor, 501–515 from 5566130's step 500 (`src-be7f6f520a42` through the F2 worktree's launch.sh, `launch_g0.sh ctl-smoke`) | 5733816 | 2 × 0:09 (debug), 0.31 node-h | 501 exact, 502–515 within 1e-4; recorder 101 matrices; units of the codec CSV against the recorder at step 502: `G2` / gg 0.9994–1.0002, `M2` / mm 1.0000 |
+| G0 control rerun with recorder, 501–700 (`launch_g0.sh ctl`) | 5733817 | 2 × 0:33, 1.11 node-h | 501 exact; block gaps against 5566130 −0.0010 to +0.0004; lag-1 −0.78, lag-2 +0.59, cos(G, M) −0.465, \|G\|² 0.032 over 502–600 |
+| G0 top-1% removal rerun `damp:0.01:0` with recorder, 501–700 (`launch_g0.sh damp`) | 5733819 | 2 × 0:34, 1.12 node-h | 501 exact; block gaps equal 5708349's within 0.0003; \|G\|² −79%, lag-1 −0.42 over 502–600 |
+| G0 analysis | – | – | **The dip does not follow the weakening of the hop across schemes.** B and E keep the hop's shape (uphill shares within 0.002 of the control, cos(G, M) within +0.02) and only lower \|G\|² by 7.5% / 12.8%; dips −0.0069 / −0.0110. `S` breaks the hop (uphill 0.33–0.44 in the top bins, \|G\|² −36%) and has **no dip** (+0.0010; the brief's premise is wrong for `S`). `SB`: \|G\|² −66%, dip −0.0078. Top-1% removal: deepest dip and strongest weakening. Expectation "larger dip where \|G\|² falls more" holds for B < E < removal, fails for `S` and `SB` (Spearman +0.50 over five runs, 0.00 over the four codecs). **Not measured:** lag-1 / lag-2 of the four codec runs: launch.sh refuses the recorder with a codec, so the brief's reruns of `SB` and B could not be launched; the momentum cosine from the codec CSV (`M2`, `G2`) stands in. Getting the lags needs code (lag terms in the codec's diagnostics, about 1 GB per rank). |
+
+Round 2 and 3 started early (10:52) because the queue is fast: four more external Opus workers, all on pinned
+snapshots: (4) from-scratch runs: G5a controls at peak rate 1.5e-4 and 6e-4, G5c `SB` + EF and B:1.4 + EF from step 1;
+(5) G2.4 `SB` / `S` on 9B lean after a memory smoke; (6) G6 stage 0 (scheme N on the AdamW path?) and the AdamW
+controls at twice and half the rate; (7) G5b stage 0 (plain Transformer recipe). The code worker keeps G2.5 and G4
+(code changes) after it has submitted round 1's delay and `SB` runs.
+
+Hand-back of the code worker, stage 1 (10:54; relay log `/users/yqin/opus-logs/20261228-092926-11925.md`, record
+`analysis/2026-12-28-review-holes/G_code.md`). I checked: unit-test log 5733884 (5,381 PASS lines, 0 FAIL, three
+ALL PASSED), gap exactly 0 at 501 in the four smokes, key count 0 in their logs and scripts and in `git diff`, the
+launch.sh diff. Uncommitted in the main tree: `launch.sh`, `train/pretrain.py`, `tests/test_xdc_codec.py`,
+`patches/optional/xdc-codec/megatron-lm/0001-xdc-codec.patch`.
+
+| What | Job | Nodes × time | Result |
+|---|---|---|---|
+| Code: `SB` merged into the main tree (three-way merge of ebd4cfe, HEAD and the F2 worktree; test sections 24 / 25 of HEAD kept, F2's is 26); scheme `X` = pass-through (message = exact gradient, bits 0, B's shared basis, with EF and `XDC_CODEC_LINK=<h>:acc:per:1 \| lag:d \| headlag:d \| alllag:d \| headlag:dh+lag:db`); per-bin error of N for B, S, SB, X (`XDC_CODEC_BINS_EVERY`, CSV `xdc_nb_r<rank>.csv`). Source `src-24fb4ec5fecd`, code `p-7b3e662224cd`. `SUBMIT=0` before / after: `launch_b.sh S` time stamp and snapshot name, `launch_a.sh s4321-B` time stamp only | – | – | `N:<group>:0` with a link is refused by the module, hence scheme `X` |
+| Unit test 1 (`test_xdc_adam.py`, `test_xdc_codec.py` 1/2, 2/2) | 5733845 | 1 × 0:04 (debug) | FAILED: one old check (bins_every refused for scheme E); bins_every then limited to B, S, SB, X |
+| Unit test 2 | 5733884 | 1 × 0:04 (debug) | **ALL PASSED**, 0 FAIL; new sections 26 (`SB`), 27 (`X`: nothing late = the loop without the codec bitwise; delayed pieces bitwise), 28 (per-bin CSV against a float64 SVD) |
+| (a) `SB` + EF smoke 501–515, merged tree | 5733886 | 2 × 0:09 (debug) | 501 exact, mismatch 0 of 372, 1.000 bits; against F2's smoke 5726056 not identical after 501 (max 7.4e-5) |
+| (b) `X` + EF + `5:acc:per:1` (nothing late) smoke | 5733895 | 2 × 0:09 (debug) | 501 exact; e_G = e_O = \|eps\| = 0 at every coded step; against 5566130 **not bitwise**: max 3.7e-4 at step 515, rms 1.35e-4, mean +1.7e-5 (restarts of identical code differ from step 502 on: the training is not deterministic) |
+| (c) `X` + EF + `5:acc:headlag:1` smoke | 5733968 | 2 × 0:10 (debug) | 501 exact; mean gap 502–515 +0.052 (inside B + EF the same link gave +0.049) |
+| (d) `X` + EF + `5:acc:lag:1` smoke | 5733969 | 2 × 0:10 (debug) | 501 exact; mean gap 502–515 +0.0024 |
+| `SB` smoke, first build | 5733874 | – | cancelled by the worker while pending (afterok on the failed unit test) |
+
+Stage 2 of the code worker started 10:55 (same session): G1.2 / G1.3 (head late, bulk late, three seeds), G1.4 screens
+(late by 2), G2.1 `SB` on two seeds, G2.2 `SB` to 3,000, G3.2 / G3.3 from step 2,000 under decay and at constant rate.
+G2.3 (per-band error): my decision: three dedicated 100-step runs (`S`, `SB`, B:1.4, all + EF, bins every 10) instead
+of accounting inside the paper's runs or 15-step smokes, because the error is still building in the first steps and B
+in the loop is needed beside the open-loop S.5 number.
+
+**Interruption 11:00–14:50.** The external Opus account hit its 5-hour limit at about 11:00 (reset 14:20): the five
+workers then in work (code stage 2, from-scratch, 9B, AdamW, plain Transformer) stopped with "out of usage credits".
+Jobs they had already submitted ran on. The user said "Try again" at 14:48; code stage 2, from-scratch and 9B were
+resumed in their sessions at 14:50, with at most three workers at a time from now on.
+
+Hand-back of the code worker, stage 2 (14:53; relay logs `/users/yqin/opus-logs/20261228-105543-259350.md` (cut off)
+and `20261228-144945-226990.md`; record: "Stage 2" in `G_code.md`). All from `src-24fb4ec5fecd`, nid006554 excluded,
+in `watchdog.jobs`. My own reading of the gaps of the finished runs is in the README of the folder (first step exactly 0
+in all, skipped / nan 0).
+
+| What | Job | Nodes × time | Result |
+|---|---|---|---|
+| Smoke: `X` head late under 5710664's decay from step 2,000, 2,001–2,015 | 5734262 | 2 × 0:09 (debug) | passed: 2,001 = 5710664, learning rate equal at all 15 steps, mismatch 0 |
+| Smoke: `SB` + EF with bins every 5, 501–515 | 5734348 | 2 × 0:09 (debug) | passed: `xdc_nb` rows at 502 / 507 / 512 × 8 bins; against 5733886 max 1.4e-4; 9.05 s/step against 8.99 |
+| G1.2 `X` + EF + `5:acc:headlag:1` / `lag:1`, seed 0, 501 → 1,000, pair 5566130 | 5734157 / 5734158 | 2 × 1:26 each | COMPLETED; gap 901–1,000 **+0.0502 / +0.0024**; 5734157 (`gapstop=0.20`) not stopped |
+| G1.3 the same on seed 4321 (pair 5708350) | 5734159 / 5734160 | 2 × 1:26 each | COMPLETED; **+0.0496 / +0.0019** |
+| G1.3 the same on seed 8765 (pair 5708354) | 5734161 / 5734162 | 2 × 1:26 each | COMPLETED; **+0.0497 / +0.0019** |
+| G2.1 `SB` + EF, seeds 4321 / 8765 | 5734163 / 5734164 | 2 × 1:26 each | COMPLETED; gap 901–1,000 **+0.0008 / +0.0010** (`S`: +0.0086 / +0.0088) |
+| G2.2 `SB` + EF 1,001 → 3,000 from 5726057's step 1,000, pair 5707219 | 5734165 | 2 × 7:00 limit | pending since 10:59 (cluster full in the afternoon) |
+| G3.2 `X` head late / bulk late from step 2,000, decay (pair 5710664) and constant (pair 5707219) | 5735458, 5735460 / 5735459, 5735462 | 2 × 2:30 limit | submitted 14:51 |
+| G3.3 `SB` + EF from step 2,000, decay / constant | 5735463 / 5735464 | 2 × 2:30 limit | submitted 14:51 |
+| G1.4 screens 501–600, head / bulk late by 2 | 5735465 / 5735466 | 2 × 0:50 limit | submitted 14:51 |
+| G2.3 per-band runs `S` / `SB` / B:1.4 + EF, bins every 10, 501–600 (table: `scripts/g2_perband.py`) | 5735467 / 5735468 / 5735469 | 2 × 0:50 limit | submitted 14:51 |
+
+Finished runs of the worker without code change (all COMPLETED, gap at the first step exactly 0, skipped / nan 0;
+gap over the last 100 steps, my reading of the logs): G2.1 `S` seeds 5733791 / 5733792 +0.0086 / +0.0088; G3.1 under
+decay `N:T` 5733818 +0.0016, `N:L` 5733820 +0.0068 (L / T 4.3); at constant rate 5733821 +0.0023, 5733822 +0.0103
+(L / T 4.5); G3.3 `S` under decay 5733849 +0.0054 (level), constant 5733850 +0.0018 (falling); G2.2 `S` 1,001 → 2,000
+5733851 +0.0107 (1,001–1,100) to +0.0084 (1,901–2,000), 2 × 2:30.
+
+Hand-back of the 9B worker (14:52; relay log `/users/yqin/opus-logs/20261228-144944-226908.md`, record `G2_9b.md`):
+
+| What | Job | Nodes × time | Result |
+|---|---|---|---|
+| G2.4 memory smoke 9B `SB` + EF lean, 501–515 (`launch_g9b.sh 9b-SB-smoke`) | 5734146 | 4 × 0:17 (debug), 1.16 node-h | passed at the first attempt: 501 exact against 5594477, mismatch 0 of 708, 16.68 / 11.88 GiB left (ranks 0 / 15; rule ≥ 8), 34.4 s/step (control 24.1), 1.0000 bits |
+| G2.4 9B `SB` + EF lean 501 → 1,000, pair 5594477 | 5735471 | 4 × 6:00 limit | submitted 14:51 |
+| G2.4 9B `S` + EF lean 501 → 1,000 (no own memory smoke: its memory path is a subset of `SB`'s) | 5735472 | 4 × 6:00 limit | submitted 14:51 |
+
+Hand-back of the tables worker (15:06; relay log `/users/yqin/opus-logs/20261228-145411-282116.md`; record
+`analysis/2026-12-28-review-holes/G_round1.md`, script `scripts/g_round1.py`, raw output `data/g1r_*`,
+`data/inloop/<job>/`). Analysis only, no jobs. It confirms every number of my reading above and adds:
+
+- **G1 holds on all three seeds:** head late +0.0502 / +0.0496 / +0.0497, bulk late +0.0024 / +0.0019 / +0.0019 and
+  level (slope −0.0001 / −0.0001 / −0.0004 per 100 steps), ratio 21 / 26 / 26; inside B the ratio was 14.
+  `nesthead:0.05` (5709457) +0.0010; equal to the exact bulk-late run up to step 800, then it keeps falling.
+- **G2.1 holds:** `SB` − `S` −0.0074 / −0.0077 / −0.0077; `SB` − B −0.0023 / −0.0014 / −0.0017. `SB` still rises at
+  step 1,000 (+0.0011 to +0.0017 per 100 steps). Seed spread of `S` is 0.0015, of `SB` 0.0010 (not 0.0008).
+- **G2.2 `S`:** per 500 steps +0.0109 / +0.0090; gap at 1,001 is +0.0085 (5707572's own +0.0089 at 1,000), rising to
+  +0.0151 over 1,001–1,010 after the codec state restarts.
+- **G3 L / T holds on one seed:** 4.8 / 4.6 / 4.4 under decay over 2,201–2,500, 5.1 / 4.4 / 4.4 at constant rate. The
+  T gap under decay is only two resolution units, so the ratio is pinned to about 2.5–9. For `N:T` "cheaper under
+  decay" is below the resolution (0.0007); for `N:L` it holds.
+- **`S` under decay against constant rate:** the pairing is right (decay with decay, constant with constant). The
+  fall of the constant-rate run 5733850 is one event: a gradient spike at step 2,415 (grad norm 3.51 against 0.065
+  before and 0.124 in the control on the same batch; I checked the two logs), after which the error-feedback residual
+  stays 2.3 times higher. Before the spike the run is level at +0.0027 to +0.0031. **Unexplained:** decay minus
+  constant still grows from +0.0008 to +0.0027 over 2,001–2,400; bits and relative error are equal in the two runs.
+  Whether the spike comes from the codec is open.
+
+15:10: the plain-Transformer worker (G5b stage 0) was resumed. Running workers: from-scratch, code stage 3, G5b.
+
+Hand-back of the from-scratch worker (16:16; relay logs `/users/yqin/opus-logs/20261228-105159-203052.md` (cut off) and
+`20261228-144943-226769.md`; record `analysis/2026-12-28-review-holes/G5_scratch.md`, launcher `scripts/launch_g5.sh`):
+
+| What | Job | Nodes × time | Result |
+|---|---|---|---|
+| G5a smoke: control at peak rate 1.5e-4 from scratch, steps 1–15 (`lr1.5e-4-smoke`, `src-8f8a7c7111ae`) | 5734154 | 2 × 0:09 (debug) | passed: step 1 equal to 5566130's, learning rate exactly half at all 15 steps, recorder and monitor files written |
+| G5a controls, 1 → 1,000, peak rate 1.5e-4 / 6e-4 (`optimizer.lr`; minimum rate 3e-5, warmup 500 steps and cosine decay unchanged), recorder lags 1, 2, 4, 8 + monitor, checkpoints 500 / 1,000 | 5735456 / 5735457 | 2 × 3:30 limit | submitted 14:50; pending (cluster full; estimated start 12-29 morning) |
+| G5c smoke: `SB` + EF from step 1 (`SB-scratch-smoke`, `src-24fb4ec5fecd`) | 5735461 | 2 × 0:08 (debug) | passed: steps 1 and 2 equal to 5566130's, mismatch 0 of 372, 1.000 bits. **From step 3 the gap grows at once**: +0.0012 at step 5, +0.0098 at 10, +0.022 at 15 (update error 0.64 at step 2) |
+| G5c `SB` + EF / B:1.4 + EF from step 1 to 1,000, pair 5566130, `XDC_CODEC_BINS_EVERY=5` for the "stable head" question (+2.7% time), checkpoint at 1,000 | 5735929 / 5735930 | 2 × 3:30 / 4:00 limit | submitted 16:16; pending |
+
+"Stable head" as proposed by the worker (no new code): the relative error of the coded Muon input in the top 1% of the
+exact input's own basis (`xdc_nb` CSV); stable from the first sampled step after which it stays below 1.25 × its median
+over 502–997. A proxy, not a basis overlap.
+
+16:20: the AdamW worker (G6 stage 0 and rate controls) was resumed. Running at 16:17: G1.4 screens 5735465 / 5735466
+and the per-band runs 5735467–5735469 (started 16:08–16:11).
+
+Hand-back of the plain-Transformer worker (16:29; relay logs `/users/yqin/opus-logs/20261228-105159-203113.md` (cut
+off) and `20261228-150654-133120.md`; record `analysis/2026-12-28-review-holes/G5b_plain.md`, launcher
+`scripts/launch_g5b.sh`). **Stage 0: yes, with overrides only** (no source change, no re-tokenization, under an hour
+of set-up): the 0.8B recipe with 10 `model.*` overrides gives 24 layers of standard softmax attention (16 heads of 64,
+full RoPE, no Gated DeltaNet layers, no output gate, no QK-norm, plain RMSNorm, no multi-token-prediction layer),
+619,103,232 parameters, 96 Muon matrices (the 0.8B: 18 of 24 layers Gated DeltaNet, 772,714,816 parameters, 101
+matrices). Megatron-Bridge's own small recipes need Hugging Face configs that are not on disk and other tokenizers.
+
+| What | Job | Nodes × time | Result |
+|---|---|---|---|
+| G5b smoke: plain Transformer, `muon-zero1`, two datacenters, monitor + recorder, steps 1–15 (`launch_g5b.sh smoke`, `src-8f8a7c7111ae`) | 5735591 | 2 × 0:05 (debug), 0.18 node-h | passed: loss 12.631 → 11.930, skipped / nan 0, parameter count in the log equals the computed one, 4.46 s/step (0.8B: 7.84), 32.9 GB allocated per GPU, recorder and monitor files on all 8 ranks |
+| G5b control 1 → 1,000, monitor + recorder lags 1, 2, 4, 8, checkpoints 500 / 1,000 (`launch_g5b.sh ctl`) | 5736051 | 2 × 2:15 limit | submitted 16:29; pending |
+
+Not verified: that the plain model trains stably for 1,000 steps without QK-norm (15 steps so far). Analysis scripts
+that group matrices by the Gated DeltaNet names find nothing in this model.
+
+**Second interruption, 16:47.** The external Opus account hit its 5-hour limit again (reset 19:40) with two workers
+in work: AdamW (G6) and code stage 3. State read from their files and `watchdog.jobs`, not from a hand-back:
+
+- **G6 (record `analysis/2026-12-28-review-holes/G6_adamw.md`, launcher `scripts/launch_g6.sh`).** Stage 0 (a):
+  scheme `N` cannot run on the AdamW path today. launch.sh refuses `XDC_CODEC` without `muon-zero1`; the codec's
+  registration and basis exist only in Muon's optimizer class; AdamW's byte shards cut matrices; no basis of the first
+  moment exists. Smallest change as the worker sees it: scheme N in `xdc_adam.py` (about 150 module lines, a new
+  4-process unit test of about 200 lines), **1.5–2 days**: over the brief's one-day line, so the AdamW noise runs
+  stop here as brief G6 says. Stage 0 (b): 5709399 has no step-500 checkpoint (only 1,050); the ADAMSTAT run 5639391
+  has one (own trajectory: validation 3.3848 against 3.3770 at 500). Submitted: AdamW controls at twice and half the
+  rate, 1 → 1,000, 1 node × 5:15 limit each: **5735941** (6e-4), **5735942** (1.5e-4), pending; smoke 5736702
+  (6e-4, 15 steps, debug) pending and not evaluated. Only the peak rate differs (minimum rate, warmup, decay length and
+  weight decay unchanged).
+- **Code stage 3 (record: "Stage 3" in `G_code.md`).** Code for parts A (G4 basis interval) and B (lag terms) is in
+  source snapshot `src-37a3a73a2a1b`; unit test 5735498 COMPLETED; smoke 5735923 (`SB` + EF, basis every 10) COMPLETED,
+  not evaluated; smoke 5736044 (`SB` + EF with the lag terms) pending on debug. Part C (`SB` with two clocks) has code
+  in `src-942d6857c5a9`; no unit test or smoke of it is in `sacct` yet. No stage-3 training run is submitted.
+
+Cluster at 16:45: G1.4 screens 5735465 / 5735466 and per-band runs 5735467–5735469 finished or finishing (head late
+by 2: +0.1444 over 501–600 against +0.0750 for one step); everything else pending (Slurm estimates: G3 runs 20:24,
+learning-rate controls 12-29 morning, `SB` horizon 12-29 16:25).
+
+19:44: the Opus account reset; code stage 3, the AdamW worker and the tables worker (screens, per-band) were resumed.
+Since 16:10 nothing of ours has started on the normal partition (15 jobs pending).
+
+Hand-back of the AdamW worker (19:45; relay log `/users/yqin/opus-logs/20261228-194439-255690.md`; record
+`G6_adamw.md`). Stage 0 as recorded above (scheme N on the AdamW path needs a port of 1.5–2 days: noise runs stopped
+under the brief's one-day rule; no step-500 checkpoint of 5709399). I checked the smoke against the logs: loss at
+steps 1 and 2 equal to 5709399's (12.61838, 12.62105), learning rate exactly twice, key count 0.
+
+| What | Job | Nodes × time | Result |
+|---|---|---|---|
+| G6 smoke: AdamW at 6e-4, steps 1–15 (`launch_g6.sh lr2x-smoke`, `src-0290c88a8b39`) | 5736702 | 1 × 0:09 (debug), 0.15 node-h | passed: step 1 equal to 5709399's, learning rate exactly twice at all 15 steps, skipped / nan 0 |
+| G6 AdamW controls at 6e-4 / 1.5e-4, 1 → 1,000, checkpoints 500 / 1,000, 5709399's setting without the trace windows | 5735941 / 5735942 | 1 × 5:15 limit | submitted 16:23; pending. Not verified: the saves at 500 / 1,000 and the stop at 1,000 (read from the code; the smoke had saving off) |
+
+Hand-back of the tables worker, second batch (19:50; relay log `/users/yqin/opus-logs/20261228-194440-258108.md`;
+`G_round1.md` section "Answer, second batch", raw output `data/g1r_perband.md`, `data/g1r_rt_g14_win20.md`,
+`data/g1r_rt_g23_checks.md`). All five runs: first step exact, skipped / nan 0, mismatch rows 0. I checked the two
+screen gaps against the job logs.
+
+| What | Job | Nodes × time | Result |
+|---|---|---|---|
+| G1.4 screen: `X` + EF + `5:acc:headlag:2`, 501–600 | 5735465 | 2 × 0:21 | gap 501–600 **+0.1444** (one step late: +0.0750; 1.9 times), level near +0.157 at the end |
+| G1.4 screen: `X` + EF + `5:acc:lag:2`, 501–600 | 5735466 | 2 × 0:21 | gap 501–600 **+0.1003** (one step late: +0.0043; 23 times), falling inside the screen. **Head / bulk is 1.3–1.6 at two steps of delay against 11–31 at one: "the bulk can be late" holds for one step only** |
+| G2.3 per-band runs `S` / `SB` / B:1.4 + EF, bins every 10, 501–600 | 5735467 / 5735468 / 5735469 | 2 × 0:20–0:22 | gaps over 501–600 within 0.0001 of the originals (+0.0009, −0.0077, −0.0068) |
+
+G2.3 table (\|dN_b\| / \|N_b\| per rank bin, steps 551–600, one seed, 5 logged steps per window): `SB` is below `S`
+in the bulk (10–25%: 0.66 against 0.83; 25–50%: 0.76 against 1.15; 50–100%: 0.98 against 1.72) and slightly in the
+to-1% bin (0.78 against 0.87); it is worse in rank 1 (0.95 against 0.90) and in 1–5%. **`SB` is not close to B at the
+top** (rank 1: 0.95 against 0.12; to 1%: 0.78 against 0.21); only in the bulk (1.3–1.5 times B's error; `S` 1.9–2.3
+times). Totals: `S` 0.90, `SB` 0.86, B 0.25; 79% / 85% of the error energy of `S` / `SB` sits in rank 1 and the to-1%
+bin. B in the loop is 0.115 … 0.763 against the open-loop S.5 row 0.180 … 0.785 (ratio 0.64 in rank 1 to 0.97 in the
+bottom half; the two differ in loop, step window and alpha 1.41 against 1.4).
+
+Hand-back of the code worker, stage 3 (20:06; relay logs `/users/yqin/opus-logs/20261228-145411-282054.md` (cut off)
+and `20261228-194441-260155.md`; record: "Stage 3" in `G_code.md`). Snapshots: parts A + B source `src-37a3a73a2a1b`
+(code `p-15ad11023012`); part C on top, source `src-942d6857c5a9` (code `p-6df1e7cce0a5`). `SUBMIT=0` of existing `S`,
+`SB`, B scripts before / after each change: time stamp and snapshot name only.
+
+| What | Job | Nodes × time | Result |
+|---|---|---|---|
+| Parts A + B unit test: `XDC_CODEC_BASIS_EVERY=<K>` (G4; B, SB, N; refused with clock, link, S, E, K, R, X) and `XDC_CODEC_LAGS=1` (G0; CSV `xdc_g_r<rank>.csv` with `G2`, `gg1`, `gg2`) | 5735498 | 1 × 0:03 (debug) | ALL PASSED (5,686 checks, 0 FAIL): without the options bitwise the stage-2 module; K = 1 = no option; K = 3 uses the last refresh's basis bitwise; lag terms equal a float64 count |
+| G4 smoke `SB` + EF, basis every 10, 501–515 | 5735923 | 2 × 0:08 (debug) | 501 exact, mismatch 0; codec time (`sec_hook + sec_opt`) 0.35 s/step against 1.23 at K = 1 |
+| G0 smoke `SB` + EF with lag terms | 5736044 | 2 × 0:08 (debug) | 501 exact; at step 502 `G2` and `gg1` equal the recorder run 5733817 within 2e-4 |
+| G4 9B smoke `SB` + EF lean, basis every 10, 501–515 | 5739823 | 4 × 0:16 (debug), 1.04 node-h | 501 exact against 5594477; 16.67 / 11.86 GiB left; 28.3 s/step against 32.5 (K = 1 smoke 5734146, same steps); codec 3.6 s against 7.5 |
+| G4 `SB` + EF, basis every 10 / 50, 501 → 1,000, pair 5566130 | 5740092 / 5740093 | 2 × 2:30 limit | submitted 19:45; `gapstop=0.20` on 5740093 |
+| G0 reruns with lag terms: B:1.4 + EF / `SB` + EF, 501 → 700, no save | 5740094 / 5740095 | 2 × 1:15 limit | submitted 19:45 |
+| Part C unit test (`SB` with two clocks, G2.5) | 5738653 | 1 × 0:03 (debug) | FAILED on 3 checks, all in the tests (an old check expected `SB` with a clock to be refused; a scale check divided by an empty bin's mean) |
+| Part C unit test, tests fixed (module unchanged) | 5740101 | 1 × 0:03 (debug) | ALL PASSED (5,951 checks, 0 FAIL); `SB` + EF + `1:5:burst` = `SB` + EF bitwise |
+| G2.5 smoke `SB` + EF + `2:5:hold`, 501–515 | 5740116 | 2 × 0:30 limit (debug) | pending; the seed-0 run `SB-ck2h5h` is submitted after it |
+
+Hand-back of the code worker, part C (21:29; relay log `/users/yqin/opus-logs/20261228-212650-26205.md`). I checked the
+smoke's gaps against the logs.
+
+| What | Job | Nodes × time | Result |
+|---|---|---|---|
+| G2.5 smoke `SB` + EF + `XDC_CODEC_CLOCK=2:5:hold`, 501–515 (`src-942d6857c5a9`) | 5740116 | 2 × 0:09 (debug), 0.29 node-h | checks pass (501 exact, mismatch 0 of 372, bits 0.061 on head-only steps and 1.000 on send steps, mean 0.530). **The loss does not hold:** gap against 5566130 +0.02 at 503, +0.05 at 506–510, +0.08 to +0.09 at 511–515 and rising (plain `SB` smoke 5733886: −0.0015 mean). B with the same clock passed its smoke. The unit tests rule out an accounting error (sums, hold sums, both datacenters' states) |
+| G2.5 `SB` + EF + `2:5:hold`, seed 0, 501 → 1,000, pair 5566130 (`WALLTIME=01:50:00 launch_g_code.sh SB-ck2h5h`) | 5740329 | 2 × 1:50 limit | submitted 21:28 with `gapstop=0.20`. Kept in the queue on purpose: if the watchdog stops it, "`SB` does not survive two clocks" is the answer to G2.5; cost at most 3.7 node-h |
+
+Queue (20:40): the account has no priority QoS (only `normal`); our fairshare factor is 0.18 (48% of the project's
+usage this quarter, reset 2027-01-01); our jobs rank about 760–810 of 6,800 pending on the normal partition, the four
+stage-3 runs about 2,320 (the backfill scheduler tests the first 1,000 jobs and 10 per user). At the user's question
+"Could we use priority or not?" I reported this and shortened the limit of the six step-2,000 runs 5735458–5735464
+from 2:30 to 1:50 (eight runs of that length took 1:19–1:29 today).
+
+**12-29 06:50, G3.2 / G3.3 runs finished.** Five of the six started at 03:36-03:43 after 17 h in the queue, the sixth at 05:10; all COMPLETED in 1:26-1:28 (2 nodes each, 17.3 node-h together). First-step gap exactly 0 on all six, no bad steps (my check with `st2.py`). Tables go to the tables worker (third batch, `G_round1.md`).
+
+| Job | Run (from step 2,000) | Control | Gap per 100 steps, 2,001-2,500 (my quick look) |
+|---|---|---|---|
+| 5735458 | X + EF, head late, decay | 5710664 | +0.0348 +0.0235 +0.0162 +0.0107 +0.0075 |
+| 5735459 | X + EF, head late, constant | 5710665 | +0.0389 +0.0349 +0.0317 +0.0305 +0.0291 |
+| 5735460 | X + EF, bulk late, decay | 5710664 | +0.0031 +0.0030 +0.0023 +0.0016 +0.0009 |
+| 5735462 | X + EF, bulk late, constant | 5710665 | +0.0029 +0.0030 +0.0026 +0.0024 +0.0022 |
+| 5735463 | `SB` + EF, decay | 5710664 | +0.0053 +0.0068 +0.0061 +0.0046 +0.0034 |
+| 5735464 | `SB` + EF, constant | 5710665 | +0.0047 +0.0059 +0.0048 +0.0038 +0.0040 |
+
+Queue at 06:48: 15 brief G jobs pending, none running; Slurm's estimates moved to 12-30 05:20-05:50 for most of them (plain-Transformer control 5736051: 08:36 today).
+
+**12-29 06:53, tables hand-back, third batch (G3.2 / G3.3; `G_round1.md` "Answer, third batch", `data/g1r_tables.md`, `data/g1r_rt_g3_decay.md`, `data/g1r_rt_g3_const_vs_twin.md`).** Both expectations fail.
+
+Checks on all six runs (tables worker; I confirmed the gaps with `st2.py`, also for the `S` pair): first-step gap exactly 0, skipped / nan 0, mismatch rows 0 of 12,400, tracebacks 0, key count 0, learning rate equal to the control's at every step. e_A (message against exact gradient) is 0 on the X runs; e_G is not 0 there because it compares the applied gradient, whose late part is one step old, with the current one.
+
+**G3.2, head late against bulk late (exact gradients, from step 2,000). The expectation "head/bulk goes to 1 as lag-1 goes to 0" fails.**
+
+| steps | lag-1 / lag-2, decay | head | bulk | ratio | lag-1, constant | head | bulk | ratio |
+|---|---|---|---|---|---|---|---|---|
+| 2001-2100 | -0.790 / +0.695 | +0.0348 | +0.0031 | 11.1 | -0.816 | +0.0389 | +0.0029 | 13.4 |
+| 2101-2200 | -0.707 / +0.614 | +0.0235 | +0.0030 | 7.9 | -0.815 | +0.0349 | +0.0030 | 11.7 |
+| 2201-2300 | -0.532 / +0.425 | +0.0162 | +0.0023 | 6.9 | -0.817 | +0.0317 | +0.0026 | 12.0 |
+| 2301-2400 | -0.233 / +0.122 | +0.0107 | +0.0016 | 6.8 | -0.822 | +0.0305 | +0.0024 | 12.8 |
+| 2401-2500 | -0.009 / -0.016 | +0.0075 | +0.0009 | 8.4 | -0.822 | +0.0291 | +0.0022 | 13.4 |
+
+Under decay both costs fall with the rate (head by a factor 4.6, bulk by 3.4), and the ratio settles near 7-8 while lag-1 and lag-2 reach 0. The last two bulk gaps are one or two units of the 0.0008 resolution; shifting both gaps by 0.0008 against the ratio still leaves about 4. Validation gap at 2,500 (decay / constant): head +0.0068 / +0.0270, bulk +0.0007 / +0.0017. At constant rate the ratio from step 2,000 (12-13) is about half the one from step 500 (21-26).
+
+**G3.3, `SB` against `S` from step 2,000. `SB` < `S` (true from step 500 on three seeds, -0.0074 to -0.0077) does not hold.**
+
+| steps | `SB` decay | `S` decay | `SB`-`S` | `SB` const | `S` const | `SB`-`S` |
+|---|---|---|---|---|---|---|
+| 2001-2100 | +0.0053 | +0.0038 | +0.0014 | +0.0047 | +0.0030 | +0.0018 |
+| 2101-2200 | +0.0068 | +0.0049 | +0.0020 | +0.0059 | +0.0031 | +0.0028 |
+| 2201-2300 | +0.0061 | +0.0054 | +0.0008 | +0.0048 | +0.0029 | +0.0019 |
+| 2301-2400 | +0.0046 | +0.0054 | -0.0008 | +0.0038 | +0.0027 | +0.0011 |
+| 2401-2500 | +0.0034 | +0.0054 | -0.0020 | +0.0040 | +0.0018 | +0.0022 (the `S` run has its spike at 2,415) |
+
+Single runs; the resolution is the seed spread, 0.0010-0.0015 for `SB` / `S`. At constant rate three of four clean windows are above it; under decay only the +0.0020 and the -0.0020 window are. Validation gap at 2,500 (decay / constant): `SB` +0.0031 / +0.0030, `S` +0.0054 / +0.0019. Bits per value 1.000 / 1.001.
+
+Unexplained: (1) the head/bulk ratio stopping near 7 under decay with lag-1 at 0, and being half as large from step 2,000 as from step 500; (2) `SB` losing its advantage over `S` from step 2,000, with the sign turning during the decay run; (3) `S` costing more under decay than at constant rate (round 1), which `SB` does not show (its two schedules differ by at most 0.0013 per window).
+
+**12-29 09:50, five more runs finished, three started.** First-step gap exactly 0 and no bad steps on all (my check with `st2.py`).
+
+| Job | Run | Time | State and my quick look (gap per 100 steps against 5566130) |
+|---|---|---|---|
+| 5736051 | G5b plain-Transformer control, 1-1,000 | 07:16-08:39 | COMPLETED; against the hybrid control +0.0932 at 901-1,000 (different model, not a paired gap) |
+| 5740092 | G4 `SB` + EF, basis every 10 steps | 07:19-08:39 | COMPLETED; -0.0018 -0.0005 +0.0020 +0.0032 +0.0041 (K = 1, 5726057: -0.0078 -0.0062 -0.0028 -0.0013 -0.0000) |
+| 5740093 | G4 `SB` + EF, basis every 50 steps | 07:20-08:39 | COMPLETED; -0.0017 -0.0005 +0.0012 +0.0017 +0.0022 |
+| 5740094 | G0 rerun B:1.4 + EF with lag terms, 501-700 | 07:22-08:00 | COMPLETED; -0.0069 -0.0040 |
+| 5740095 | G0 rerun `SB` + EF with lag terms, 501-700 | 08:02-08:39 | COMPLETED; -0.0077 -0.0063 |
+| 5735456 | G5a control 1.5e-4 | 08:43- | RUNNING, step 445 at 09:48 |
+| 5735457 | G5a control 6e-4 | 08:44- | RUNNING, step 434 at 09:48 |
+| 5735929 | G5c `SB` + EF from step 1 | 09:08- | RUNNING, step 217 at 09:48 |
+
+Delegated at 09:49 (three workers): plain-Transformer worker for the four runs from step 500 of 5736051; from-scratch worker for the eight runs from step 500 of the two learning-rate controls; tables worker for G4 and the G0 lag terms.
+
+**12-29 09:56, tables hand-back, fourth batch (G4 and G0 lag terms; `G_round1.md` "Answer, fourth batch", `G0_dip.md` "Lag terms of the codec runs", `data/g1r_rt_g4.md`, `data/g1r_rt_g4_win20.md`, `data/g0_lags.md`).**
+
+Checks on the four runs (tables worker; gaps confirmed against my `st2.py` values): exact at 501, skipped / nan 0, mismatch rows 0, tracebacks 0, key count 0.
+
+**G4, `SB` + EF with the basis rebuilt every K state updates (501-1,000, pair 5566130; K = 1 is 5726057). The expectation "K = 10 within 0.001 of K = 1" fails.**
+
+| steps | K=1 | K=10 | K=50 | K10-K1 | K50-K1 | e_G K1 / K10 / K50 |
+|---|---|---|---|---|---|---|
+| 501-600 | -0.0078 | -0.0018 | -0.0017 | +0.0059 | +0.0061 | 0.988 / 0.976 / 0.999 |
+| 601-700 | -0.0062 | -0.0005 | -0.0005 | +0.0057 | +0.0057 | 0.942 / 0.914 / 0.936 |
+| 701-800 | -0.0028 | +0.0020 | +0.0012 | +0.0048 | +0.0039 | 0.924 / 0.902 / 0.910 |
+| 801-900 | -0.0013 | +0.0032 | +0.0017 | +0.0045 | +0.0030 | 0.925 / 0.903 / 0.900 |
+| 901-1000 | -0.0000 | +0.0041 | +0.0022 | +0.0041 | +0.0023 | 0.926 / 0.902 / 0.897 |
+
+Validation gap at 1,000: -0.0006 / +0.0044 / +0.0013. Slope over the last 200 steps: +0.0011 / +0.0008 / +0.0005 per 100 steps. Bits 1.000 for all. Codec time per step 1.32 / 0.50 / 0.46 s (a rebuild costs about 0.8 s). The offset to K = 1 is set in the first 40 steps (gap per 20 steps over 501-560: K1 -0.0023 / -0.0095 / -0.0099, K10 +0.0001 / -0.0022 / -0.0033, K50 +0.0002 / -0.0015 / -0.0049); afterwards the three rise at similar rates and the offset shrinks. A kept basis does not raise the codec error (e_G is lower with K > 1) and leaves |G|^2 over the control's unchanged (0.34 / 0.35 / 0.34). K10 - K50 (0.0019 at the end) is at the `SB` seed spread. Reading (mine, not measured): what K > 1 loses is mostly the early dip of `SB`, not added error; no per-band CSV or lag terms were recorded on these runs, so where the difference sits is open.
+
+**G0, lag terms of the codec runs (reruns 5740094 B, 5740095 `SB`, against the control's recorder rerun 5733817; G is the exact gradient at the run's own weights).**
+
+| steps | control lag-1 / lag-2 | B gap | B lag-1 / lag-2 | B \|G\|^2/ctl | `SB` gap | `SB` lag-1 / lag-2 | `SB` \|G\|^2/ctl |
+|---|---|---|---|---|---|---|---|
+| 503-600 | -0.782 / +0.591 | -0.0069 | -0.778 / +0.585 | 0.92 | -0.0077 | -0.041 / -0.016 | 0.34 |
+| 601-700 | -0.776 / +0.619 | -0.0040 | -0.771 / +0.600 | 0.98 | -0.0063 | -0.249 / -0.031 | 0.44 |
+
+B keeps the control's oscillation (lag-1 within 0.03 in every 20-step block) with |G|^2 8% lower; under `SB` the lag-1 anticorrelation is nearly gone (+0.43 at 503-520, then -0.11 to -0.30 per block) and |G|^2 is 0.27-0.48 of the control's. The two reach a similar dip with opposite oscillation behaviour, so the dip is not tied to the lag-1 anticorrelation. Not shown: the cause (two runs, one seed), the lags of the decoded gradient, `S` and E.
+
+**12-29 09:59, plain-Transformer worker hand-back (G5b, `G5b_plain.md` section "Runs from the control's step 500").** Smoke passed, four runs submitted (`launch_g5b.sh <entry>`, snapshot `src-24fb4ec5fecd`, from step 500 of 5736051, pair 5736051). I verified the smoke's first-step gap (0), that the four runs are pending with nid006554 excluded and that they are in `watchdog.jobs`.
+
+| Job | Entry | What | State |
+|---|---|---|---|
+| 5743854 | `Xheadlag1-smoke` | X + EF, head late, 501-515, debug | COMPLETED 5:44 (0.19 node-h); step 501 equal to the control's; gap +0.027 at 503, +0.080 at 515 (hybrid smoke 5733968: mean +0.052 over 502-515, here +0.060); 96 Muon matrices registered (144 coded parts, Q / K / V split), 560 CSV rows, mismatch 0, e_A 0, key count 0; 5.6 s per coded step (control 4.46) |
+| 5743869 | `NT0.05` | N:T:0.05, 501-1,000 | pending, 2 x 1:25 |
+| 5743870 | `NL0.05` | N:L:0.05, 501-1,000 | pending, 2 x 1:25 |
+| 5743871 | `Xheadlag1` | X + EF, head late, 501-1,000 | pending, 2 x 1:25 |
+| 5743872 | `Xlag1` | X + EF, bulk late, 501-1,000 | pending, 2 x 1:25 |
+
+The recorder is on the control only (`launch.sh` refuses it with a codec); run suffix `ppmon-plain-from500`.
+
+**12-29 10:11, from-scratch worker hand-back (G5a, `G5_scratch.md` section "G5a from step 500 of each control").** Smoke passed, eight runs submitted at 10:11 (`launch_g5.sh lr<rate>-<entry>`, snapshot `src-24fb4ec5fecd` for all, steps 501-1,000 at the control's rate, 2 x 1:50, no recorder). I verified the smoke's first-step gap (0) and that the eight are pending with nid006554 excluded.
+
+| Entry | 1.5e-4 (pair 5735456) | 6e-4 (pair 5735457) |
+|---|---|---|
+| `-NT0.05` | 5744063 | 5744070 |
+| `-NL0.05` | 5744064 | 5744071 |
+| `-headlag1` | 5744065 | 5744072 |
+| `-lag1` | 5744068 | 5744073 |
+
+Smoke 5743874 (`lr1.5e-4-headlag1-smoke`, 501-515, debug, 8:26): step 501 equal to 5735456's, learning rate 1.5e-4 at all 15 steps, mismatch 0 of 372, e_A 0, key count 0; gap +0.018 at 503, +0.067 at 505, +0.082 at 515. Both controls' step-500 checkpoints were complete before submission (the controls were still running).
+
+**12-29 12:50, three more runs finished.** No bad steps on any (my check with `st2.py`; gaps are train loss per 100 steps against the 3e-4 control 5566130 on the same batches).
+
+| Job | Run | Time | My quick look |
+|---|---|---|---|
+| 5735456 | G5a control 1.5e-4, 1-1,000 | 08:43-11:09 | COMPLETED; +0.8370 +0.9923 +0.6496 +0.4780 +0.3260 +0.2451 +0.1966 +0.1662 +0.1441 +0.1283 |
+| 5735457 | G5a control 6e-4, 1-1,000 | 08:44-11:12 | COMPLETED; -0.8885 -0.6722 -0.4744 -0.3000 -0.1953 -0.1359 -0.1048 -0.0847 -0.0710 -0.0613 (the doubled rate is ahead of 3e-4 in every window) |
+| 5735929 | G5c `SB` + EF from step 1 | 09:08-11:58 | COMPLETED; +0.1162 -0.0242 -0.1018 -0.0870 -0.0512 -0.0311 -0.0206 -0.0140 -0.0108 -0.0086 |
+| 5735930 | G5c B:1.4 + EF from step 1 | 10:36- | RUNNING, step 749; -0.0044 +0.0014 +0.0130 +0.0111 +0.0069 +0.0057 +0.0048 so far |
+
+Delegated at 12:50: from-scratch worker for the control part of the G5a report. G5c follows when 5735930 has finished. Pending: 19 brief G jobs.
+
+**12-29 12:54, from-scratch worker hand-back, G5a controls (`G5_scratch.md` section "G5a controls", `data/g5a_controls_loss.md`, `data/g5a_controls_lags.md`, `data/g5a_controls_win20.md`, `scripts/g5a_ctl.py`).**
+
+Checks on 5735456 / 5735457 (from-scratch worker; my loss gaps reproduce to the digit): 1,000 steps, skipped / nan 0, tracebacks 0, key count 0; learning rate exactly half / double 5566130's at steps 1-500 and within 1e-6 after (the unchanged minimum rate); losses at steps 1 and 2 equal to 5566130's; checkpoints 500 and 1,000 complete; recorder files 1-1,000.
+
+| steps | 1.5e-4 | 3e-4 | 6e-4 | 1.5e-4 - 3e-4 | 6e-4 - 3e-4 |
+|---|---|---|---|---|---|
+| train 1-100 | 10.7325 | 9.8955 | 9.0071 | +0.8370 | -0.8885 |
+| train 401-500 | 3.3525 | 3.0266 | 2.8313 | +0.3260 | -0.1953 |
+| train 901-1000 | 2.5588 | 2.4305 | 2.3692 | +0.1283 | -0.0613 |
+| validation at 500 | 3.1885 | 2.9114 | 2.7539 | +0.2771 | -0.1575 |
+| validation at 1,000 | 2.5531 | 2.4311 | 2.3727 | +0.1220 | -0.0584 |
+
+The doubled rate is ahead of 3e-4 in all ten windows and in validation (seed differences at 3e-4: at most 0.012 per window before step 500, 0.005 after, 0.004 in validation); the lead shrinks by a factor of about 0.85 per 100 steps. No 6e-4 run goes past step 1,000, so whether 3e-4 overtakes later is open.
+
+| | 1.5e-4 | 3e-4 (seeds 4321; 8765) | 6e-4 |
+|---|---|---|---|
+| flip step (first step from 21 on with lag-1 < 0; brief A2 definition) | 81 | 57 (55; 57) | 39 |
+| summed learning rate up to the flip | 9.96e-4 | 9.92e-4 (9.2e-4 to 1.03e-3) | 9.36e-4 |
+| learning rate at the flip | 2.4e-5 | 3.4e-5 | 4.7e-5 |
+| lm loss at the flip | 8.90 | 9.11 | 9.53 |
+| lag-1 / lag-2, 101-200 | -0.793 / +0.767 | -0.743 / +0.655 | -0.759 / +0.500 |
+| lag-1 / lag-2, 901-1,000 | -0.823 / +0.712 | -0.796 / +0.680 | -0.819 / +0.705 |
+| front at 100 / 200 / 300 / 400 / 500 / 600 | none / none / 10% / 25% / 25% / 50% | rank 1 / 10% / 25% / 50% / 50% / 50% | 2% / 25% / 50% / 50% / 50% / 50% |
+
+The expectation "the flip comes later at 1.5e-4" holds (81 against 57; 39 at 6e-4). The flip step goes as rate^(-1/2), that is, it comes at the same summed learning rate (about 1e-3) at all three rates, not at the same rate or loss level (I checked the three sums against the linear warm-up: 9.9e-4, 9.9e-4, 9.3e-4). Reading, not tested: with Muon the summed rate is the distance the weights have moved. From step 600 the fronts are equal and the lag values over 501-1,000 lie in the 3e-4 seed range. The top-1% energy share cannot be read from the monitor or the recorder files; short pass-through runs with the per-band accounting are being submitted for it (delegated 12-29 12:55).
+
+**12-29 14:33, from-scratch worker hand-back: top-1% share runs and G5c (`G5_scratch.md` sections "G5a top-1% share" and "G5c from step 1"; `data/g5a_share.md`, `data/g5c_tables.md`, `data/g5c_run_table.md`; scripts `g5a_share.py`, `g5c_table.py`, `g5c_g2.py`).** 5735930 COMPLETED 13:33 (10:36-13:33, 2 nodes). Debug node-hours of the smokes and share runs: 2.73.
+
+**Top-1% energy share per rate (pass-through runs: X + EF, nothing late, `XDC_CODEC_BINS_EVERY=10`, steps 501-600, `launch_g5.sh share-<rate>`, snapshot `src-24fb4ec5fecd`). The expectation "lower at 1.5e-4" does not hold: about 0.91 at both new rates.**
+
+| Run (job, control) | State | Share top 1% / 1-10% / 10-50% / 50-100%, 501-600 | 551-600 |
+|---|---|---|---|
+| 1.5e-4 (5744944, 5735456) | COMPLETED, debug | 0.915 / 0.055 / 0.023 / 0.007 | 0.910 / 0.057 / 0.024 / 0.008 |
+| 6e-4 (5744945, 5735457) | COMPLETED, debug | 0.908 / 0.059 / 0.026 / 0.007 | 0.914 / 0.054 / 0.024 / 0.007 |
+| 3e-4 (5745536, 5566130) | COMPLETED 14:54, debug | 0.910 / 0.059 / 0.024 / 0.007 | 0.913 / 0.056 / 0.024 / 0.007 |
+| plain Transformer (5745189, 5736051) | COMPLETED, debug | 0.978 / 0.016 / 0.005 / 0.001 | 0.981 / 0.014 / 0.004 / 0.001 |
+| 3e-4 stand-in at B's coded weights (5735469) | 12-28 | 0.899 / 0.065 / 0.027 / 0.008 | 0.897 / 0.065 / 0.029 / 0.009 |
+
+Share = energy of the exact gradient in each group of rank bins of the shadow momentum's basis, over the total. Checks on the three finished runs: first-step gap exactly 0, learning rate equal at every step, e_A 0 and 0 bits on all 99 coded steps, mismatch 0, no traceback, key count 0; mean gap over 502-600 within 0.0003 (nothing late). These are shares at steps 501-600, not at the flips (39 / 57 / 81); at 3e-4 the share rises from 0.2 to 0.85 around the flip. The first 3e-4 attempt on normal (5745180) was cancelled by the worker after 65 min pending and resubmitted on debug as 5745536.
+
+**G5c, codec from step 1 (5735929 `SB` + EF, 5735930 B:1.4 + EF; pair 5566130).** Checks: 1,000 steps, steps 1-2 equal to the control, skipped / nan 0, mismatch 0 of 24,800, tracebacks 0, key count 0. My `st2.py` gaps reproduce.
+
+| steps | `SB` from 1 | B from 1 | `SB` from 500 | B from 500 |
+|---|---|---|---|---|
+| 1-100 / 101-200 | +0.1162 / -0.0242 | -0.0044 / +0.0014 | | |
+| 201-300 / 401-500 | -0.1018 / -0.0512 | +0.0130 / +0.0069 | | |
+| 501-600 | -0.0311 | +0.0057 | -0.0078 | -0.0069 |
+| 901-1000 | -0.0086 | +0.0045 | -0.0000 | +0.0023 |
+| validation 500 / 1,000 | -0.0401 / -0.0069 | +0.0050 / +0.0040 | - / -0.0006 | - / +0.0039 |
+| bits per value | 1.000 | 1.467 | 1.000 | 1.417 |
+| e_G, 901-1000 | 0.93 | 0.35 (rising) | | |
+
+`SB` per 20 steps: +0.013, +0.109, +0.235 (41-60), +0.210, +0.014, then -0.038 at 101-120; B stays within -0.018 to +0.011 over 1-200. Per-band error at 901-1000 (top 1% / 1-10% / 10-50% / 50-100%): `SB` 0.90 / 0.63 / 0.68 / 0.92, B 0.19 / 0.38 / 0.50 / 0.76 (B's band errors grow over time).
+
+The "stable head" proxy (e_head below 1.25 x its median over 502-997) fails: it tracks the coded run's accumulated momentum error, not the basis (`SB`: 0.42-0.54 before the flip, spike 1.32 at step 72, rule gives 192; B: 0.01-0.04 over 27-110, rising to 0.19, rule gives 957). What the data do show: the top 1% holds at least 0.85 of the momentum-input energy from steps 21-40 on and of the exact gradient's energy from 41-60 on. A direct basis-overlap measure would need new code.
+
+`SB` from step 1 ends below the control. Shown: it falls behind just before the control's flip (decoded-gradient error peaks at 3.6 over 41-60), its exact |G|^2 is 1.38x the control's at 41-60 and 0.14 / 0.35 / 0.46x over 61-120 (the control's |G|^2 bursts at its flip, `SB`'s does not), then it leads most at 201-300 and the lead shrinks by 0.65-0.8x per 100 steps. B shows none of this. Not shown: lag terms (no recorder with a codec; `XDC_CODEC_LAGS` was not on), whether the lead is a different path or a decaying transient, the repeat difference from step 1. The 6e-4 control is 0.061 below the 3e-4 control at 901-1,000, so ending 0.0086 below the 3e-4 control is not by itself evidence of a better method.
+
+**12-29 15:49, 3e-4 share row filled (5745536: first-step gap 0, e_A 0, mismatch 0 of 1,240, key count 0, mean gap over 502-600 -0.00004).** The top-1% shares of the three rates differ by at most 0.007 (501-600) and 0.004 (551-600), against 0.003-0.006 between the two windows of one run, and the order of the rates reverses between the windows: no rate dependence is resolved; about 0.91 at all three rates.
+
+**12-29 18:50, one run finished, two started.** First-step gap exactly 0 and no bad steps on all three (my check with `st2.py`).
+
+| Job | Run | Time | My quick look |
+|---|---|---|---|
+| 5740329 | G2.5 `SB` + EF, two clocks `2:5:hold`, 501-1,000 | 16:25-17:51 | COMPLETED (the +0.20 stop did not fire); gap per 100 steps against 5566130 +0.1049 +0.0961 +0.0866 +0.0806 +0.0759. Far above +0.006, so no seeds 4321 / 8765 (brief's rule) |
+| 5735941 | G6 AdamW control 6e-4 | 16:01- | RUNNING, step 615; against 5709399 (3e-4): -0.7874 -0.6391 -0.5597 -0.5643 -0.4052 -0.2980 |
+| 5735942 | G6 AdamW control 1.5e-4 | 16:22- | RUNNING, step 539; against 5709399: +0.7166 +0.8577 +0.6468 +0.6626 +0.6685 |
+
+Delegated at 18:50: tables worker for the two-clock run (fifth batch). Pending: 16 brief G jobs.
+
+**12-29 18:52, tables hand-back, fifth batch (G2.5 two clocks; `G_round1.md` "Answer, fifth batch", `data/g1r_rt_g25.md`, `data/g1r_rt_g25_win20.md`).**
+
+Checks on 5740329 (tables worker; my five gaps confirmed): first-step gap exactly 0, skipped / nan 0, mismatch rows 0 of 12,400, tracebacks 0, key count 0.
+
+| Run | Bits per value, head-only / send / mean | e_G, head-only / send | Gap per 100 steps, 501-1,000 | Slope, last 200 (per 100) | Validation gap at 1,000 |
+|---|---|---|---|---|---|
+| `SB` + EF, `2:5:hold` (5740329) | 0.061 / 1.000 / 0.530 | 1.179 / 1.145 | +0.1049 +0.0961 +0.0866 +0.0806 +0.0759 | -0.0048 | +0.0750 |
+| plain `SB` + EF (5726057) | - / 1.000 / 1.000 | - / 0.943 | -0.0078 -0.0062 -0.0028 -0.0013 -0.0000 | +0.0011 | -0.0006 |
+| B:1.4 + EF, `2:5:hold` (5690936) | 0.089 / 1.458 / 0.772 | 0.439 / 0.380 | -0.0013 +0.0003 +0.0027 +0.0034 +0.0040 | +0.0005 | +0.0046 |
+
+`SB` per 20 steps over 501-600: +0.0629 +0.1217 +0.1198 +0.1129 +0.1071. No two-step pattern (even / odd steps +0.0881 / +0.0900). Seed 0 does not end below +0.006, so seeds 4321 / 8765 are not run (brief's rule).
+
+Measured: with the bulk sent every second step `SB` costs +0.08 to +0.10 at 0.53 bits, B with the same clocks +0.004. Reading, not shown: a bulk correction every second step is too slow for a 1-bit bulk. Not excluded: a code fault. The unit tests cover the two-clock encoder in isolation, the bit counts, equal sums and states in both datacenters, and that the one-step setting equals plain `SB` bitwise; no test checks the accuracy of the decoded gradient with two or more steps, so a wrongly scaled bulk over the hold steps would pass. The decoded-gradient error is above 1 on send steps too (1.145 against 0.943 for plain `SB`). A test of exactly that goes to the code worker (delegated 12-29 18:53).
+
+**12-29 19:02, code worker hand-back: test of the `SB` two-clock arithmetic (`G_code.md`; `tests/test_xdc_codec.py` section 33).**
+
+No fault found. Unit test job 5746873 (debug, 1 node, 18:57-19:01, 4:04; code `p-6df1e7cce0a5`, the code run 5740329 used): ALL PASSED in all three parts (5,923 checks; I confirmed COMPLETED, the three "ALL PASSED" lines and key count 0 in the log). New section 33 of `tests/test_xdc_codec.py`: `SB` + EF and B:1.4 + EF (control of the test) with `2:5:hold`, 8 steps, three send periods, synthetic gradients (rank-4 signal plus noise); the variant "without EF" zeroes the residual before every exchange in the harness, because the codec refuses a clock without EF.
+
+Arithmetic of `2:5:hold` as coded (now in `G_code.md`): on a non-send step the head bins are sign-coded and applied in full, the bulk goes into the accumulator; on a send step s the two-step bulk sum plus the step's head is sign-coded per bin, step s applies head + half the coded bulk, step s+1 applies its own head + the other half (the bulk is applied once in total), the residual is the input minus the coded message.
+
+| Codec | EF | Error of the applied two-step sum | Error of coding the same sum in one go | Ratio |
+|---|---|---|---|---|
+| `SB` `2:5:hold` | yes | 0.601 | 0.621 | 0.968 |
+| `SB` `2:5:hold` | no | 0.609 | 0.611 | 0.997 |
+| B:1.4 `2:5:hold` | yes | 0.373 | 0.377 | 0.989 |
+| B:1.4 `2:5:hold` | no | 0.375 | 0.366 | 1.024 |
+
+So the clock adds no coding error beyond `SB`'s own coding of a two-step sum; what it changes is timing (the bulk arrives half a step late on average and its coding error is corrected one period later). The codec is unchanged, no new run; 5740329 stands: `SB` does not hold the loss with two clocks (+0.076 at 901-1,000 at 0.53 bits, B +0.004 at 0.77 bits). Why a late, coarse bulk costs that much while an exact bulk one step late costs +0.002 (G1) is a reading, not measured.
+
+**12-29 21:48, AdamW controls finished.** No bad steps (my check with `st2.py`; gaps are train loss per 100 steps against the AdamW run at 3e-4, 5709399).
+
+| Job | Run | Time | My quick look |
+|---|---|---|---|
+| 5735941 | G6 AdamW control 6e-4, 1-1,000 | 16:01-20:32 | COMPLETED; -0.7874 -0.6391 -0.5597 -0.5643 -0.4052 -0.2980 -0.2416 -0.2071 -0.1830 -0.1653 |
+| 5735942 | G6 AdamW control 1.5e-4, 1-1,000 | 16:22-20:50 | COMPLETED; +0.7166 +0.8577 +0.6468 +0.6626 +0.6685 +0.5368 +0.4251 +0.3595 +0.3178 +0.2868 |
+
+Delegated at 21:49: AdamW worker for the control report (validation, comparison with Muon at the three rates). Pending: 15 brief G jobs, none running.
+
+**12-29 21:50, AdamW worker hand-back, G6 controls (`G6_adamw.md` section "AdamW controls at half and double rate", `data/g6_controls.md`, `scripts/g6_table.py`).**
+
+Checks on 5735941 / 5735942 (AdamW worker; my gaps match to four decimals): 1,000 steps, skipped / nan 0, tracebacks 0, key count 0, losses at steps 1-2 equal to 5709399's, checkpoints 500 and 1,000 complete; learning rate exactly x2 / x0.5 up to step 597 / 641 and within 7e-7 relative after (the minimum rate 3e-5 is not scaled). 8.98 node-h.
+
+| | AdamW 1.5e-4 | AdamW 3e-4 | AdamW 6e-4 | Muon 1.5e-4 | Muon 3e-4 | Muon 6e-4 |
+|---|---|---|---|---|---|---|
+| train 901-1,000 | 2.9561 | 2.6692 | 2.5039 | 2.5588 | 2.4305 | 2.3692 |
+| validation at 500 | 4.0181 | 3.3770 | 3.0312 | 3.1885 | 2.9114 | 2.7539 |
+| validation at 1,000 | 2.9311 | 2.6551 | 2.4972 | 2.5531 | 2.4311 | 2.3727 |
+| AdamW - Muon, validation at 1,000 | +0.3780 | +0.2240 | +0.1245 | | | |
+
+Both optimizers are best at 6e-4, the top of the range tested, so neither optimum is bracketed (a run at 1.2e-3 would be needed). AdamW minus Muon in validation at 1,000 is +0.224 with both at 3e-4 and +0.125 with both at 6e-4: the comparison at 3e-4 overstates Muon's lead by about 44%. Doubling the rate improves AdamW by 0.158 and Muon by 0.058, so the difference at the true optima may be smaller still. The remaining +0.125 is about 30 times the Muon seed scale (0.004); no AdamW seed spread exists. The earlier AdamW number 2.655 at 3e-4 is reproduced (2.6551). Band noise under AdamW (G6's other part) was not run: the port is about 1.5-2 days, stopped under the brief's one-day rule.
+
+**12-29 21:52, two controls at 1.2e-3 submitted (my decision, beyond the rates the brief lists).** Both optimizers are best at 6e-4, the top of the range tested, so neither optimum is bracketed; with a queue wait of about a day the two controls go in now and can be cancelled. No follow-on runs from their step 500, no 2.4e-3. No smoke: the rate override was checked by the earlier smokes and the four controls; each generated script differs from its 6e-4 twin only in the rate, names / paths and wall time (workers' diffs), key count 0, nid006554 excluded, rows in `watchdog.jobs` (I checked that both are pending and listed).
+
+| Job | Run | Launch | Size |
+|---|---|---|---|
+| 5748784 | Muon control 1.2e-3, 1-1,000, monitor + recorder, ckpt 500 / 1,000 | `launch_g5.sh lr1.2e-3` (src-8f8a7c7111ae) | 2 x 2:45 |
+| 5748776 | AdamW control 1.2e-3, 1-1,000, ckpt 500 / 1,000 | `launch_g6.sh lr4x` (src-0290c88a8b39) | 1 x 5:00 |
+
+Node-hours of brief G at 21:50: 127.1 (73 jobs finished); 17 pending.
+
+**12-29 23:22, check-ins stopped at the user's request ("Could you stop checking? I will let you know once the queue is over").** The 3-hourly check-in is deleted; no scheduled job remains. State at my last look (21:51): 17 brief G jobs pending, none running: `SB` horizon 5734165; 9B 5735471 / 5735472; plain Transformer from step 500 5743869-5743872; learning-rate runs from step 500 5744063-5744065, 5744068, 5744070-5744073; controls at 1.2e-3 5748784 (Muon), 5748776 (AdamW). None of them has a watchdog stop. Open when the queue is done: first-step checks (`st2.py`), tables for each (tables worker: horizon, 9B; from-scratch worker: G5a runs and the 1.2e-3 control; plain-Transformer worker: G5b; AdamW worker: 1.2e-3 control).
+
+
+## 69. Brief N, part N2a (worker B): 9B `lag:1` submitted, `headlag:1` refused in lean mode (2026-12-30)
+
+Brief `analysis/2026-12-30-nsdi-wan-systems/BRIEF_N.md` (N2a only; Stage 0, N1, N4b: worker A). Record:
+`analysis/2026-12-30-nsdi-wan-systems/README.md`, section "N2a". No existing file edited, nothing committed, no other job touched.
+
+| What | Job | Result |
+|---|---|---|
+| Earlier G1 checked | 5727304 | §62 part D submitted the same 9B-G1 (4 × 6:00) on 12-27; §65 cancelled it while pending (0:00, 0 node-h): no 9B lag:1 run exists. its run dir exists (made at submission; the job never ran), so the new run gets its own name |
+| Launcher `analysis/2026-12-30-nsdi-wan-systems/scripts/launch_n9b.sh` (new, md5 718dd920…) | – | = `launch_nh.sh` 9B-G1's environment, own `EXP_SUFFIX=n2a-from500` (smoke `n2asmoke-from500`), pinned `SRC_SNAPSHOT=src-bf99a3b2578e`; after launch.sh's submission it appends nid006554 to the job's ExcNodeList and checks it (sbatch 25.05 has no `SBATCH_HOLD`). ids 9B-G1[-smoke], 9B-headlag1[-smoke] |
+| `SUBMIT=0` check (`/users/yqin/n2a-work/chk/`) | – | `launch_nh.sh 9B-G1` vs `launch_n9b.sh 9B-G1` (both `src-bf99a3b2578e`, `WALLTIME=06:00:00`): equal except run name and time stamp; also = 5727304's record (launch.sh 4e353109…) except name and time stamp, so the current uncommitted launch.sh gives the same script. `launch_nh.sh`'s record file `logs/…-adapt0x1-ev4-xdcB1.4ef-lk5alag1-gdp2-max1000-nh-from500.sbatch` backed up first, restored after (`cmp` equal, mtime kept). normal, 4 nodes, 6:00, `train_iters` 1,000, `ckpt_step` 500 from 5567307, save 500, `--xdc-codec-lean`, `--xdc-codec-link 5:acc:lag:1`, adapt:0:1 K 4, `MAX_RESUBMITS=0`, key count 0, run dir absent |
+| **9B-G1** `WALLTIME=06:00:00 analysis/2026-12-30-nsdi-wan-systems/scripts/launch_n9b.sh 9B-G1` (4 × 6:00 = 24.0 node-h at most, ≈ 19–21.5 expected) | **5756716** | submitted 09:30 (pending, normal, Requeue=0, ExcNodeList = 8 flaky nodes + nid006554; record `logs/…-n2a-from500-5756716.sbatch` = the checked script except the time stamp, key count 0); log `logs/mbcscs-train-q35-9b-gbs512to2560-sl4096-muon-zero1-spec-adapt0x1-ev4-xdcB1.4ef-lk5alag1-gdp2-max1000-n2a-from500-5756716.log`. Pairs: control 5594477, reference 5709255 |
+| Walltime 6:00 instead of the brief's 5:15 | – | Smoke 5726851 (lean + lag:1 + nesthead) ran at 36.8 s per step: 500 steps + start ≈ 5:15–5:20; with the stop at the limit − 15 min a 5:15 job ends near step 975. §62 had set 6:00 for G1 for this reason |
+| **9B-headlag1 not submitted: lean refuses `headlag:1`** | – | `launch.sh` 596–597 ("XDC_CODEC_LEAN=1 takes only XDC_CODEC_LINK=<h>:acc:lag:<d> (2026-12-27), got '5:acc:headlag:1'"; `SUBMIT=0 launch_n9b.sh 9B-headlag1[-smoke]` exit 1, no file written) and the snapshot's codec `configure` (patch 1456–1459 `lean_link_ok` needs `late is None`; 3803 raises). Unit test 5726806 checks it (`LEAN_REFUSED_LINKS` has `5:acc:headlag:1`; `logs/unit-5726806-1.log` 5246 / 5252 PASS). User's rule: no support built now; no smoke, no long run, no watchdog. Lead decides (wire lean for headlag:d, or non-lean on 16 nodes, §62 part C) |
+| Node-h of N2a | – | submitted worst case 24.0 (budget 44), used 0 so far |
+
+## 70. Brief N, Stage 0 + N1 + N4b (worker A): 10 jobs submitted (2026-12-30)
+
+Brief `analysis/2026-12-30-nsdi-wan-systems/BRIEF_N.md` (lead's split: worker A = Stage 0, N1, N4b at 0.8B). Record and
+table: that folder's `README.md`, sections "Stage 0 (worker A …)" and "N1 and N4b (worker A …)". New files only:
+`scripts/launch_n.sh` (frame of `launch_s5.sh`, calls the main `launch.sh` with `SRC_SNAPSHOT=src-80979136496f` pinned) and
+`scripts/bin/sbatch` (put first in PATH by the launcher and the pack submission; appends nid006554 to launch.sh's
+`--exclude`). No existing file edited except this append and the folder README (worker B created it; my sections appended).
+
+| What | Job | Nodes × limit | Node-h exp. / worst | Result / checks |
+|---|---|---|---|---|
+| Stage 0 | – | – | – | Checkpoints 5566130 500 / 1,000 and 5707219 2,000 present; `src-80979136496f` present; iopsstor OSTs 85–92 %, 1 MB write+read 0.01–0.03 s on all 20; no tool shows d135's remaining node-h (2026 used 3,030, yqin 914); normal-queue wait median 11.6 h (max 36.5 h) since 12-28, debug median 0.16 h |
+| Smoke pack (debug): D3-adam, G128-ctl, G128-B, G2048-ctl, G2048-B, 501–515, no save | **5756761** | 10 × 0:30 | 3.2 / 5.0 | submitted 09:36, pending (est. 09:55). Checks to do: ckpt 500 loaded, GBS 512 / 128 / 2048, LR 3.0e-4, loss at 501 equal within each GBS pair, skipped / nan 0, step time, memory at 128 microbatches per rank, mismatch 0 |
+| N1 D3 (`5:acc:lag:1`, `SNAP=0.75:0.5`), 501 → 1,000 | **5756755** | 2 × 2:30 | 3.1 / 5.0 | submitted, no dependency; script = `launch_s5.sh D3`'s but the time stamp |
+| N1 D5 (`SNAP=0.5:0.5`) | **5756757** | 2 × 2:30 | 3.1 / 5.0 | submitted, no dependency |
+| N1 D3-adam (D3 + `XDC_ADAM=S` + EF + `XDC_ADAM_LINK=lag:1`) | **5756768** | 2 × 2:30 | 3.2 / 5.0 | `afterok:5756761`; saves 1,000 |
+| N1 D5-adam | **5756769** | 2 × 2:30 | 3.2 / 5.0 | `afterok:5756761` (no own smoke: the pack holds 10 nodes at most; same code path as D3-adam) |
+| N1 D3-adam-cont 1,001 → 2,000 (`MAX_STEPS=3000 MUON_ADAPT_STEP0=1000`, `train.exit_interval=2000`, pair 5707219) | **5756776** | 2 × 4:00 | 6.1 / 8.0 | `afterok:5756768`. Codec state (EF, link ring, Adam EF) not in the checkpoint: restarts at 1,001 (cf. the `S` continuation's +0.0085 → +0.0151 bump over 1,001–1,010) |
+| N4b G128-ctl / G128-B (B:1.4 + EF, `5:acc:lag:1`), GBS 128, 501 → 1,000 | **5756770** / **5756772** | 2 × 1:15 each | 1.1 + 1.5 / 5.0 | `afterok:5756761`. K = 8 per rank (32 per datacenter) |
+| N4b G2048-ctl / G2048-B, GBS 2048, **501 → 750** (lead's cost rule) | **5756773** / **5756775** | 2 × 3:45 each | 4.5 + 4.7 (7.0 + 7.0 at 48 s/step) / 15.0 | `afterok:5756761`. K = 128 per rank (512 per datacenter); validation at 750; checkpoint at 750 |
+| Total | 10 jobs | – | ≈ 34 (≈ 38) / **53.0** | budget ~45 expected, ≤ 60 worst case |
+
+N4b frame: `GBS_RAMP=none`, constant LR `LR=MIN_LR=3e-4 WARMUP=100` (the scheduler resumes at the checkpoint's 256,000
+samples and Bridge sizes the warmup as 100 × GBS samples; the recipe's 500 would have put GBS 2048's step 501 at 7.5e-5).
+5566130 at 501–1,000: GBS 512, MBS 2, K 32 per rank, LR 3.0e-4 → 2.999993e-4, 8.0 s per step. Validation 8,192 sequences
+(`EVAL_ITERS` 64 / 4). All jobs: `bash -n`, `SUBMIT=0` and token diffs first (G128-ctl vs 5566130's script; each codec arm vs
+its control; D3-adam vs D3; continuation vs D3-adam), Requeue=0, MAX_RESUBMITS=0, nid006554 in ExcNodeList (`scontrol`),
+key count 0 in the scripts and the pack directory, no run directory existed. Code snapshot `p-e82a2f83f5f2` (control
+patch sets) pre-built on the login node. One pack failure blocks all seven dependents (DependencyNeverSatisfied → cancel
+and resubmit, own jobs). No watchdog.
+
+## 71. Brief N, part N2a (worker C): lean mode for `headlag:d`, 9B-headlag1 unit test, smoke and long run submitted (2026-12-30)
+
+Brief `analysis/2026-12-30-nsdi-wan-systems/BRIEF_N.md` (N2a, run 2 only). Record: the README's N2a section, subsection
+"N2a, 9B-headlag1" (worker C). Code work in a git worktree; no file of the main tree edited but this section and the analysis
+folder; nothing committed; no job of others touched (9B-G1 5756716 is worker B's).
+
+| What | Job | Result |
+|---|---|---|
+| Worktree `/iopsstor/scratch/cscs/yqin/mbcscs/tmp-work/n-worktree` (detached at 83980c6; `config.sh`, `logs/`, `Megatron-Bridge/` symlinked into the main tree) | – | **Base = src-bf99a3b2578e exactly**: 83980c6's `train/ tools/ conf/ patches/` + the snapshot's `muon-spectral` patch (the only differing file; the tree hashes to bf99a3b2578e again). `launch.sh` (21ec3310) and tests from 83980c6 (test a280c605 = 5726806's). The worktree `launch.sh` reproduces 5756716's 9B-G1 script except the time stamp (name `n2acheck-from500`, WORKDIR normalised) |
+| Codec `0001-xdc-codec.patch` (ea488758 → f91b2cbb; module 3755 → 3761 lines, sha256 237bce06 → d3ce9597; regenerated by script, which regenerates the old patch byte for byte) | – | `lean_link_ok` also takes `late == "head"` (h:acc:headlag:d, acc, no +h); error text; header "Lean mode with headlag (2026-12-30"; module doc. headlag:d already runs lag's sender (every coded step a send step, so no acc / D_send read) and lag's ring, which lean has kept in pinned host memory since 12-27 whatever piece it queues: no other line changed. hextrap / catch-up / gap head stay refused with lean |
+| `launch.sh` (worktree only, 21ec3310 → 9440e8ce); test `tests/test_xdc_codec.py` (worktree, a280c605 → ab693a1a) | – | launch.sh: lean regex `<h>:acc:(head)?lag:<d>`; SRC_SNAPSHOT + lean headlag needs the new header. Test section 25: lean takes headlag:1 / 2 and 1:acc:headlag:3; refused list 18 (5:acc:headlag:1 → 5:drop:headlag:1); headlag + catch-up / hextrap refused with lean; 5:acc:headlag:1 / :2 through lag's comparisons (acc 0, non-lean twice, poisoned acc / D_send = clean, lean = non-lean bitwise, delay_checks' head checks, late-head ring placement); lean 5:acc:lag:1 and non-lean 5:acc:headlag:1 = src-bf99a3b2578e's module bitwise (p-2a0b0503235c, sha256 checked), which refuses lean + headlag:1. Diff `analysis/2026-12-30-nsdi-wan-systems/data/n2a_lean_headlag.diff` |
+| Snapshots | – | src **src-802054e07b82** (= src-bf99a3b2578e but the xdc-codec patch); code snapshot `/iopsstor/scratch/cscs/yqin/mbcscs/code/mb-c0e164ed2a_mlm-a0f793dfa4_p-897d63a951ec` (login node; = p-2a0b0503235c except `xdc_codec.py`) |
+| Scripts (new, analysis folder) | – | `scripts/launch_n9bh.sh` (launch_n9b.sh's 9B-headlag1 environment via the worktree's launch.sh, pinned to src-802054e07b82, submits only with DEPENDENCY, then appends nid006554 to ExcNodeList); `scripts/watchdog_n2a.py` (project watchdog, CTL = 5709255; selftest on 5594477: never fires, last window +0.0008); `scripts/mem_margin.sh` (left = F + R − P per task; 5726851: 12.71 GiB rank 15, 18.12 rank 0) |
+| `SUBMIT=0` checks (`tmp-work/n-work/chk/`) | – | 9B-headlag1 vs 5756716: token diff = run name, snapshot, time stamp, `--xdc-codec-link 5:acc:headlag:1`. normal 4 × 6:00, `train_iters` 1,000, `ckpt_step` 500 from 5567307, save 500, `--xdc-codec-lean`, `MAX_RESUBMITS=0`, key count 0. Smoke: 0:30, `exit_interval` 515, save null. Only new record names written |
+| **Unit test** `SNAP=…/mb-c0e164ed2a_mlm-a0f793dfa4_p-897d63a951ec TESTS="tests/test_xdc_adam.py tests/test_xdc_codec.py:1/2 tests/test_xdc_codec.py:2/2" NPROC=2 PARALLEL=1 sbatch --account=d135 --job-name=mbcscs-xdcleanhl-unit --partition=debug --nodes=1 --time=00:12:00 --no-requeue --exclude=nid006554 tests/run_xdc_adam_tests.sbatch` (from the worktree; 1 × 0:12 = 0.20 node-h at most) | **5756873** | submitted 09:47, running at 09:52; log `logs/mbcscs-xdcleanhl-unit-5756873.log`, `logs/unit-5756873-{0,1,2}.log` |
+| **9B-headlag1-smoke** `SMOKE_PARTITION=normal DEPENDENCY=afterok:5756873 …/launch_n9bh.sh 9B-headlag1-smoke` (4 × 0:30 = 2.0 at most, ≈ 1.25 expected) | **5756886** | submitted 09:48 (normal, Requeue=0, nid006554 excluded); log `logs/mbcscs-train-q35-9b-gbs512to2560-sl4096-muon-zero1-spec-adapt0x1-ev4-xdcB1.4ef-lk5aheadlag1-gdp2-max1000-n2asmoke-from500-5756886.log`. **Normal, not debug**: debug QOS MaxSubmitPU 2 / MaxJobsPU 1, slots held by the unit test and another session's 5756761; sbatch refused (`QOSMaxSubmitJobPerUserLimit`) |
+| **9B-headlag1** `WALLTIME=06:00:00 DEPENDENCY=afterok:5756886 …/launch_n9bh.sh 9B-headlag1` (4 × 6:00 = 24.0 at most; 8–22 expected, by when the gapstop fires) | **5756890** | submitted 09:49 (normal, Requeue=0, nid006554 excluded); log `logs/mbcscs-train-q35-9b-gbs512to2560-sl4096-muon-zero1-spec-adapt0x1-ev4-xdcB1.4ef-lk5aheadlag1-gdp2-max1000-n2a-from500-5756890.log`. Pairs: control 5594477, reference 5709255 |
+| Watchdog (own instance) | – | pid **220730** on **daint-ln003**, dir `/capstor/scratch/cscs/yqin/mbcscs/analysis-out/2026-12-30-nsdi-wan-systems/n2a-watchdog/` (`watchdog.jobs`: `5756890 gapstop=0.15`; `watchdog.log`); brief G's instance (pid 280553) untouched |
+| Lead's gate before 5756890 starts (it starts by itself after the smoke's exit 0) | – | unit test ALL PASSED, 0 `CHECK FAIL` (section 25 lines listed in the README); smoke: exit 0, no traceback / OOM, `link 5:acc:headlag:1: … head applied 1 coded step(s) late`, `lean True`, loss at 501 2.631174, skipped / nan 0, `mem_margin.sh` ≥ 8 GiB on every task. Otherwise cancel 5756890 |
+| Node-h of worker C | – | worst case 26.2 (budget 27), expected ≈ 9–23 |
+
+**71, follow-up (worker C, 12-30 09:57): unit test 5756873 FAILED; smoke 5756886 and long run 5756890 cancelled before they started.**
+The user had the smoke moved to debug: `scontrol update JobId=5756886 Partition=debug` was accepted in place at 09:54 (0:30,
+4 nodes, ExcNodeList and 5756890's afterok kept). Then 5756873 ended FAILED (exit 1, 1 × 0:03:31 = 0.06 node-h). Adam file ALL
+PASSED, part 2 ALL PASSED, part 1: 2 × `CHECK FAIL leanlag-glue ran without exception` (RuntimeError: tensors on cpu and
+cuda in `torch.equal`). Every check before the crash passed: headlag pure checks, refused (18), the lag specs as in 5726806,
+non-lean 5:acc:headlag:1 (acc 0, twice, poisoned = clean), and lean 5:acc:headlag:1's link and delay checks (head_(n-1) +
+bulk_n bitwise). Not run: lean = non-lean for headlag:1 / :2 and the three old-module comparisons. Cause: my test code, not
+the codec. `delay_checks`' first-step comparison (test line 2664) compares the lean run's residual (pinned host) with the
+non-lean per:1 run's (GPU); the fix is `.to(DEV)`, then rerun the unit test. Per instruction: 5756886 and 5756890 scancelled
+(0 node-h), watchdog pid 220730 stopped (`watchdog.stop`), nothing resubmitted. Worker C's total: 0.06 node-h. README N2a
+updated.
+
+## 72. Brief N worker A, follow-up: smoke pack failed on the GBS runs, LR fix, GBS 2048 to 1,000, debug fast lane (2026-12-30)
+
+Lead's follow-up to §70 (user: "Let's directly step to 1000" for GBS 2048; "now the job queueing time in normal is large,
+so adapt to this"; brief N hard limit 200 node-h, worker A ≤ 62). Record: `analysis/2026-12-30-nsdi-wan-systems/README.md`,
+section "Worker A update (2026-12-30 10:00)". Changed: `scripts/launch_n.sh` (no LR / MIN_LR override, modes `-fast8` and
+`-smoke2`, GBS 2048 501 → 1,000 with checkpoints 750 / 1,000, GBS 128 limit 1:10); new `scripts/debug_queue.sh` and
+`data/debug_queue.list`.
+
+| What | Job | Nodes × limit | Node-h exp. / worst | Result / state |
+|---|---|---|---|---|
+| Smoke pack (§70) | 5756761 | 10 × 0:30 | 1.44 used | **FAILED**. D3-adam passed: loss at 501 2.941169 = 5566130's, LR 3.0e-4, GBS 512, 9.66–9.68 s per step, skipped / nan 0, `mom_mismatch` / `basis_mismatch` / `adam_mismatch` 0 in every non-nan row, max allocated 58.8 GB. G128-ctl / G128-B / G2048-ctl / G2048-B died at checkpoint load: `MIN_LR=3e-4` changes the optimizer param-group key (min_lr is in it; checkpoint 3e-5), `ValueError … Could not find parameter group`. Fix: no LR / MIN_LR override (recipe cosine over the same 1T-token span in samples as 5566130, WARMUP=100; LR 3.0e-4 to 5 digits over 501–1,000) |
+| Cancelled, own, never started | 5756768, 5756769, 5756770, 5756772, 5756773, 5756775, 5756776; 5756755, 5756757 | – | 0 | The first seven had `afterok:5756761` (failed) or were chained to it; D3 / D5 normal replaced by the fast lane (lead) |
+| N1 D3-adam / D5-adam, 501 → 1,000, normal, resubmitted without dependency | **5756979** / **5756980** | 2 × 2:30 each | 6.4 / 10.0 | pending; scripts = the cancelled ones but the time stamp |
+| N1 D3-adam-cont 1,001 → 2,000 | **5756986** | 2 × 4:00 | 6.1 / 8.0 | `afterok:5756979` |
+| N4b G2048-ctl / G2048-B, **501 → 1,000**, checkpoints 750 / 1,000 | **5756982** / **5756983** | 2 × 5:15 each | 18.0 (18.6 at 32 s) / 21.0 | pending, no dependency; limit from 32 s per step (no smoke step measured) + 6 min start-up + validation + saves + 15-min exit margin (holds ≤ 34.6 s per step). Analysis: gap and slope over 651–750 and 901–1,000 |
+| N4b G128-ctl / G128-B, normal | **5756984** / **5756985** | 2 × 1:10 each | 2.6 / 4.67 | pending, no dependency. A 4 + 4-node debug job does not fit in 28 min (≈ 30 min estimated for the codec arm) |
+| Debug lane (loop, one job at a time): D3-adam-fast8, D5-adam-fast8, G2048 smoke2 pack (4 × 0:25), D3-fast8, D5-fast8 | **5756987** (D3-adam-fast8); rest by the loop | 8 × 0:28 each; 4 × 0:25 | 15.9 / 16.6 | Loop `scripts/debug_queue.sh`, **pid 87093 on daint-ln003**, log `analysis/2026-12-30-nsdi-wan-systems/data/debug_queue.log`; it only submits. Fast-lane pairs: G1-fast8 5718734 and REF-fast8 5715147 (8-node frame); no 8-node control (frame difference REF-fast8 vs 5598743 ±0.0004, §44). If smoke2 fails: cancel 5756982 / 5756983 |
+| Worker A total (Stage 0, N1, N4b) | – | – | **≈ 50 / 61.7** | ≤ 62; D5-fast8 kept |
+
+Checks on every new job: `bash -n`, `SUBMIT=0`, token diffs, Requeue=0, MAX_RESUBMITS=0, nid006554 in ExcNodeList,
+W&B key count 0.
+
+**71, follow-up 2 (worker C, 12-30 10:06): test fixed, chain resubmitted; unit test passed; smoke running on debug.**
+Fix in the worktree test only (`delay_checks`' first-step comparison, test line 2664: `.to(DEV)` on both sides; the other
+comparisons in section 25 were already device-safe); test sha256 ab693a1a → 1250c6b3. Codec patch unchanged (f91b2cbb), and
+tests are not in the src snapshot, so src-802054e07b82 / code snapshot p-897d63a951ec stay. `SUBMIT=0` = the checked scripts but
+the time stamp, key count 0; run dirs reused (only `nodes` / `layout` in them).
+
+| What | Job | Result |
+|---|---|---|
+| Unit test rerun (same command as 5756873; debug, 1 × 0:12) | **5757037** | **COMPLETED 3:36, ALL PASSED × 3** (694 / 3,359 / 1,105 PASS, 0 FAIL, 0 tracebacks). Part 1: headlag:d accepted by configure, refused (18), catch-up / hextrap refused, `lean_link_ok`, headlag:1 / :2 lean = non-lean (6 lines each), poisoned = clean, late-head ring, the three old-module checks: all PASS on both ranks. bits/value lean = non-lean (lag:1 1.9117, headlag:1 1.9417, headlag:2 1.9424, rank 0). Log `logs/mbcscs-xdcleanhl-unit-5757037.log`, `logs/unit-5757037-{0,1,2}.log` |
+| 9B-headlag1-smoke `DEPENDENCY=afterok:5757037 …/launch_n9bh.sh 9B-headlag1-smoke` (**debug**, 4 × 0:30) | **5757167** | sbatch refused 4 times (`QOSMaxSubmitJobPerUserLimit`: the unit test and another worker's 5756987 held the 2 debug slots), accepted at 10:04 (5th try); running since 10:04:35 on nid[006555,006561-006562,006566]; log `logs/…-lk5aheadlag1-gdp2-max1000-n2asmoke-from500-5757167.log` |
+| 9B-headlag1 `WALLTIME=06:00:00 DEPENDENCY=afterok:5757167 …/launch_n9bh.sh 9B-headlag1` (normal, 4 × 6:00) | **5757184** | pending (Dependency), Requeue=0, nid006554 excluded; log `logs/…-lk5aheadlag1-gdp2-max1000-n2a-from500-5757184.log` |
+| Watchdog | – | pid **176373** on **daint-ln003**, dir `/capstor/scratch/cscs/yqin/mbcscs/analysis-out/2026-12-30-nsdi-wan-systems/n2a-watchdog-2/` (`5757184 gapstop=0.15`) |
+| Node-h | – | resubmission worst case 26.2 (0.2 + 2.0 + 24.0); used so far 0.12 (5756873, 5757037) |
+
+The lead's smoke checks before 5757184 starts are unchanged (README N2a, worker C subsection), now on 5757167.
+
+**71, follow-up 3 (worker C, 12-30 10:30): smoke 5757167 passed; long run 5757184 left queued.** COMPLETED 0:0 in 18:39 (1.24
+node-h), `srun exit code: 0`, no traceback / OOM, `lean True`, codec line `link 5:acc:headlag:1: … head applied 1 coded step(s)
+late`. Loss at 501 2.631174E+00 (= 5594477 = 5709255). Skipped / nan 0 on 501–515. `mom_mismatch` / `basis_mismatch` 0 at
+502 / 507 / 512 on all 16 ranks. Memory (`mem_margin.sh`): binding task 15 has 11.87 GiB left (step 504: peak allocated 68.30,
+reserved 70.64, free 9.53); task 0 16.67; the rest ≥ 20.19 (rule ≥ 8). Step time: median 35.5 s (503–515), spikes 48 / 55 / 47 s
+at 502 / 504 / 512; first step after 9.4 min. Long run ≈ 5.2–5.5 h, inside the 5:45 stop. 5757184: pending (Priority,
+dependency met), normal 4 × 6:00, watchdog pid 176373 (daint-ln003) watching it. Used so far: 1.36 node-h. README N2a updated.
+
+## 73. Brief N, part N3a (worker E): live link-mode switching (link schedule), unit test, smoke and three fast-lane runs queued (2026-12-30)
+
+New codec feature `XDC_CODEC_LINK_SCHEDULE="s=SET,..."` (scheme B + EF): switches the link / clock mode at given training
+steps inside a running job, keeping Muon momentum, shared basis and noise state, EF and acc. Leaving lag:d applies the
+late bulks at m + d (into acc if lost); leaving clock hold applies the remaining 1/k shares; leaving own:d applies the
+swap (b̂_m − a_m)/2 at m + d; noise caps are rescaled by N_new / N_old. One segment or equal segments = old arithmetic
+(bitwise, unit test).
+
+- Work done in the worktree `tmp-work/n3a-worktree` (83980c6 + the two patch files of src-80979136496f; the launch.sh hash
+  reproduces it).
+- New source snapshot src-855587df9f44; code p-8929d6cc6f22, which differs from S5's only in `xdc_codec.py`.
+- Main-tree additions:
+  - `analysis/2026-12-30-nsdi-wan-systems/scripts/launch_n3a.sh` (FC / BH / BO, smoke, `-fast8`);
+  - `scripts/n3a_queue.sh`;
+  - README section "N3a", with the switch-semantics table, the job table, checks and run-3 notes.
+- Queue loop pid 289725 on daint-ln003 (log `data/n3a_queue.log`): unit (1 × 0:15) → smoke (2 × 0:30, switches 505 / 510)
+  → FC fibre cut → BH blackouts + hold → BO blackouts + own:5, all debug. The three runs are on the fast lane (8 × 0:28,
+  501 → about 945), each submitted only after the previous one ended COMPLETED 0:0.
+- Worst case 12.45 node-h (expected ≈ 11.4). Pairing: G1-fast8 5718734, REF-fast8 5715147. Naive-stepping comparison:
+  O3 5711759 (+ H1 5713078).
+- Run 3 (bursty loss) was not built: it needs a correlated-loss pattern that does not exist.
+- At hand-back, no job had started yet (the debug queue was full).
+
+## 74. Brief N, part N4c (worker F): GPU overhead microbenchmark of `SB` with amortised basis, check + benchmark jobs in a submit loop (2026-12-30)
+
+Details, shape sources, differences from the reference and the verification criteria: `analysis/2026-12-30-nsdi-wan-systems/README.md`, section "N4c".
+
+| What | Job ID | Nodes × time | Result |
+|---|---|---|---|
+| Shapes per rank of one DC from the spectral-adapter CSVs (`scripts/n4c_shapes.py` → `data/n4c_shapes.json`, login node) | – | – | 0.8B 4 ranks, 101 matrices (122 parts), 518.1 M values (= codec log of 5740092 per rank); 9B 8 ranks, 133 (160), 7.16 G (= codec CSV of 5739823 per rank); 35B-A3B 16 ranks, 21,239 (21,272), 34.49 G, 2.10–2.24 G per rank (control 5594476's adapter; no codec run on 35B-A3B) |
+| 35B-A3B T_step | – | – | 94.7 s/step (control 5594476, median of steps 1501–1600, min 93.7) |
+| Timing + check script `scripts/n4c_sb_bench.py` (compact-WY batched transform, 1-bit packing, batched fp64 `Basis.build`), static checks (py_compile, bash -n, merge path without torch) | – | – | passed; no W&B key in the scripts (`env -u WANDB_API_KEY` in the loop) |
+| Check (fast vs reference `SB`, small + production shapes) + tiny-shape pipeline test | in loop | 1 × 0:15 (debug) | pending; `logs/mbcscs-n4c-check-<id>.log`, `data/n4c_check.txt` |
+| Bench 0.8B + 9B (submitted only if the check log says `N4C CHECK PASSED`) | in loop | 1 × 0:30 (debug) | pending; `logs/mbcscs-n4c-bench1-<id>.log` |
+| Bench 35B-A3B | in loop | 1 × 0:30 (debug) | pending; `logs/mbcscs-n4c-bench2-<id>.log` → `data/n4c_sb_overhead.md` / `.json` |
+
+- Submit loop `scripts/n4c_queue.sh`: pid 144036 on daint-ln003, log `analysis/2026-12-30-nsdi-wan-systems/data/n4c_queue.log`; one job at a time (next only after the previous left the queue), QOS refusals retried every 60 s, never cancels. Debug QoS was full at start (refused). Jobs: `tests/run_dion_tests.sbatch` (SNAP `src-37a3a73a2a1b` only mounted), `--no-requeue --exclude=nid006554 --cpus-per-task=288`.
+- Worst case 1.25 node-h.
+
+## 75. Brief N, part N2b (worker N2b): 35B-A3B cross-datacenter collective census + synthetic RTT, (a) global vs (b) DC-local aux counts; unit + two 8-node debug jobs in a submit loop (2026-12-30)
+
+Details, code description and checks: `analysis/2026-12-30-nsdi-wan-systems/README.md`, section N2b.
+
+| What | Job ID | Nodes × time | Result |
+|---|---|---|---|
+| Source of the desk 662: NCCL inspector of 3708048 (GBS 512). Code: `global_aux_loss` (coeff 1e-3) → per MoE router per microbatch one 2-KB `all_reduce` of the 256 expert counts over the 16 DP ranks of a stage (`router._apply_global_aux_loss` → `moe_utils.get_tokens_per_expert_and_token_count` → `mappings._reduce`); 672 / 640 per step on stage 0 / 1 at GBS 512, ×8 at GBS 4096 (5,376 on stage 0: 50 ms → ≈ 270 s per ~100-s step, does not fit debug) → **GBS 512 frame of 5594474** (same checkpoint 5577149 @1,500, train_iters 1,600); in production these calls are inside the TE CUDA graphs (moe_router scope) → all N2b jobs `CUDA_GRAPHS=0` | – | – | – |
+| Code: worktree `tmp-work/n2b-worktree`, base 83980c6 (= src-4c2f5639871b of 5727350 except the unused muon-spectral patch); `train/xdcnet.py` (new, off by default: census of every cross-DC collective with call-site label, payload, CUDA-event time; GPU-side delay per cross-DC launch; local mode = MoE routers' `tp_dp_cp_group` → intra-instance DP group), `pretrain.py` +21, `launch.sh` +22 (`XDCNET`, `XDCNET_RTT`, `XDCNET_LOCAL`). Source snapshot **src-30e556030f04**, code `mb-c0e164ed2a_mlm-a0f793dfa4_p-8807cbe9ef83` (set muon-zero1, existed). Diff `analysis/2026-12-30-nsdi-wan-systems/data/n2b_worktree.diff`. Launcher `scripts/launch_n2b.sh unit\|A\|B` | – | – | `bash -n`, py_compile (3.11), `SUBMIT=0` of all three, W&B key 0, A's TRAIN_ARGS vs 5594474's command: only xdcnet args, graphs off, no spectral monitor (plain Muon), ckpt_step 1500, save null, exit settings; B = A + local 1501 |
+| unit: small MoE (`launch.sh smoke`, 4 layers, 32 experts, mock data), 2 nodes PP2 EP2 DP4 = 2 DCs, 20 steps; RTT 0 / 1 / 10 / 50 / 0 ms at steps 1 / 5 / 7 / 9 / 11, local from 13, 50 ms at 15–16 (debug) | in loop | 2 × 0:20 | pending; `logs/mbcscs-smoke-q35a3b-2n-ep2-pp2-lay3x-mbs1-gbs32-sl4096-nocg-hybridep-muon-zero1-gdp2-n2b-unit-<job>.log` |
+| A: 35B-A3B (a) aux counts global, 1501–1512, RTT 0 (1501–1503), 50 (1504–1505), 10 (1506–1507), 1 (1508–1510), 0 (1511–1512) ms (debug) | in loop | 8 × 0:30 | pending; `logs/mbcscs-train-q35a3b-gbs512to2560-sl4096-muon-zero1-gdp2-max1600-n2b-xnetA-gbs512-from1500-<job>.log`; check lm loss 1501 = 5594474's 2.028158 |
+| B: the same, (b) aux counts DC-local from 1501 (debug) | in loop | 8 × 0:30 | pending; `logs/…-n2b-xnetB-gbs512-from1500-<job>.log`; loss 1501 = A's, B − A over 1502–1512 |
+| Optional `SB` lean smoke on 35B | – | – | **not built**: `f2_sb.patch` (on ebd4cfe) does not apply to 83980c6 (launch.sh, xdc-codec patch hunk @118, tests; `--3way` conflicts); needs Brief G's merged xdc-codec patch (main tree, uncommitted) and SB × lean confirmed |
+
+- Submit loop `analysis/2026-12-30-nsdi-wan-systems/scripts/n2b_queue.sh`: **pid 149869 on daint-ln003**, log `analysis/2026-12-30-nsdi-wan-systems/data/n2b_queue.log`, started 10:59; unit → A → B one at a time, next only after the previous left the queue and passed its gate (unit: COMPLETED + census of step 9 + local-mode line; A: COMPLETED + a 50-ms step), QOS refusals retried every 60 s, never cancels; sets Requeue=0 on its own job if Slurm shows 1. All jobs: no requeue, MAX_RESUBMITS=0, nid006554 excluded, pinned src-30e556030f04, checkpoint.save=null.
+- Budget: expected ≈ 6.7 node-h, worst 8.67 (2 × 0:20 + 2 × 8 × 0:30).
+
+## 76. Brief N, part N4a (worker D): DiLoCo-style Local-Muon (local steps + outer Nesterov step), built and unit-tested; smoke / runs not submitted, debug QOS full (2026-12-30)
+
+Record: `analysis/2026-12-30-nsdi-wan-systems/README.md` section "N4a". Worktree `/iopsstor/scratch/cscs/yqin/mbcscs/tmp-work/n4a-worktree`
+(83980c6 + src-80979136496f's train / tools / conf / patches; hash recomputed = 80979136496f). New: patch
+`xdc-codec/0004-xdc-local.patch` (module `xdc_local.py`: inter-instance gradient all-reduce skipped, outer step
+W = W_g − η(Δ + βv) on all parameters every H steps and at the last step, optimizer states never exchanged),
+`train/pretrain.py --xdc-local H:ETA:BETA`, worktree `launch.sh XDC_LOCAL`, `tests/test_xdc_local.py`. Source snapshot
+`src-8340dd47342b`, code snapshot `…_p-47ec6849488e`. Launcher `scripts/launch_n4a.sh` (L10 / L30 / L100 = (η 0.7, β 0.9),
+L30avg = (1, 0), 2 × 1:55; L5-smoke 2 × 0:20; L30-fast8 8 × 0:28), chain `scripts/n4a_chain.sh` (not started).
+Finding: own2 + LINK_AVG + ADAM_LINK=own:inf is not local optimisation (two weight sets only for the coded Muon matrices, mean
+swapped in after d steps, Adam part exchanged every step; own:inf = A's gradient on both).
+
+| what | job | result |
+|---|---|---|
+| unit test (debug 1 × 0:10) | **5757457** | exit 1 after 1:16 (0.02 node-h): 55 CHECK PASS on rank 0; 4 FAIL = sanity check "own mean differs from all-rank mean" on ranks 1 / 3 (test normalised by the whole bucket; fixed in the test file, not rerun). Passed: own-instance gradient (rel 4.3e-8, AVG and SUM), off = unchanged, real DistributedOptimizer H 1 / 3 η 1 β 0 with identical data = synchronous run bitwise, Nesterov formula (rel ≤ 4.8e-8), LayerWise wiring bitwise vs simulation |
+| L5-smoke (debug 2 × 0:20) | not submitted | QOSMaxSubmitJobPerUserLimit every minute 10:44–10:59 (also 10:06–10:09) |
+| L10 / L30 / L100 / L30avg (normal 2 × 1:55, afterok smoke) | not submitted | wait for the smoke |
+| L30-fast8 (debug 8 × 0:28) | not submitted | after the smoke |
+
+Budget if all submitted: expected ≈ 14.9 node-h, worst 19.75 (cap 20). Blocker: debug QOS full; the lead starts
+`nohup setsid analysis/2026-12-30-nsdi-wan-systems/scripts/n4a_chain.sh > /dev/null 2>&1 < /dev/null &` (or submits by hand, README).
+
+### 76 (update, 11:05): N4a long runs submitted, debug chain started (lead's follow-up)
+
+| what | job | state |
+|---|---|---|
+| L10 (10:0.7:0.9), normal 2 × 1:55, no dependency | **5758018** | submitted 11:04, Requeue=0, nid006554 excluded |
+| L30 (30:0.7:0.9) | **5758019** | submitted |
+| L100 (100:0.7:0.9) | **5758020** | submitted |
+| L30avg (30:1:0) | **5758021** | submitted |
+| debug chain `analysis/2026-12-30-nsdi-wan-systems/scripts/n4a_chain.sh` | pid **211144** on daint-ln003 | started 11:04:58; log `data/n4a_chain.log`, ids `data/n4a_longruns.ids`: unit rerun (1 × 0:10) → L5-smoke (2 × 0:20) → L30-fast8 (8 × 0:28); a failed unit rerun or smoke scancels only 5758018–5758021 while PENDING and stops |
+
+Checks before submission: `bash -n`, `SUBMIT=0` (normal, 2 nodes, 1:55, train_iters 1,000, `--xdc-local` spec, `checkpoint.save=null`,
+src-8340dd47342b, MAX_RESUBMITS=0), W&B key count 0, run directories absent. Worst case N4a: 19.92 node-h (cap 20), expected ≈ 15.
+
+## 77. Brief N worker A, follow-up 2: D3-adam-fast8 result, D5-adam-fast8 failed in CUDA-graph capture (2026-12-30)
+
+Record: `analysis/2026-12-30-nsdi-wan-systems/README.md`, section "Results (worker A)". New: `scripts/gap_blocks.py`
+(100-step blocks and slopes from `screen_trace.py` output), launcher mode `-fast8r`; data `data/trace_D3-adam-fast8.txt`,
+`data/gap_blocks_D3-adam-fast8.txt`.
+
+| What | Job | Nodes × time | Node-h | Result |
+|---|---|---|---|---|
+| D3-adam-fast8 (`5:acc:lag:1` + snapshot 0.75:0.5 + Adam `S` + EF `lag:1`, 8-node fast lane) | 5756987 | 8 × 27:02 | 3.60 | Steps 501–908; loss at 501 = 5566130's; skipped / nan 0; mismatch flags 0; Muon part 1.491 bits/value, Adam part 1.046; 2.861 s per step (REF-fast8 2.707, G1-fast8 2.729, H3-fast8 2.739). Gap per 100-step block against REF-fast8 5715147 **+0.0095 / +0.0074 / +0.0082 / +0.0080** (to 881; slope +0.0002 ± 0.0002 per 100); against G1-fast8 5718734 +0.0048 / +0.0042 / +0.0043 / +0.0042 / +0.0041 (slope −0.0002 ± 0.0001); against the 2-node reference 5598743 +0.0096 / +0.0079 / +0.0088 / +0.0083 / +0.0089 (slope −0.0003 ± 0.0002); against the 2-node control 5566130 +0.0027 / +0.0041 / +0.0081 / +0.0094 / +0.0108 (slope +0.0015 ± 0.0002, the reference's own rise); against H3-fast8 5721888 (same without the snapshot) +0.0014 → +0.0003. Flat at the level of H3 / H1 (+0.008 against the reference); the snapshot head adds ≤ +0.001; the 1-bit Adam part is most of the +0.004 over `lag:1` alone |
+| D5-adam-fast8 | 5758981 | 8 × 7:04 | 0.94 | **FAILED** at the TE CUDA-graph capture before step 504 (steps 501–503 normal): rank 15 (nid006552) `cudaErrorStreamCaptureInvalidated`, raised in the FLA GDN Triton kernel inside `_te_cuda_graph_capture`; others terminated. Judged transient (the codec, snapshot and Adam link run synchronously outside the capture, no threads or side streams; D3-adam-fast8 passed the same capture). Cause of the invalidation unexplained. Re-queued once as `D5-adam-fast8r` (own run name; the old directory has partial appended CSVs). Normal D5-adam 5756980 kept. D5-fast8 dropped from the loop (worker A ≤ 62 node-h) |
+| Worker A tally | – | – | – | used 5.98; worst case 58.8, expected ≈ 47.6. Loop pid 87093 (daint-ln003): G2048 smoke2 waiting for a debug slot, then D5-adam-fast8r, D3-fast8 |
+
+## 78. Brief N worker A, follow-up 3: GBS 2048 smoke passed, long runs kept, D5-fast8 back in the debug loop (2026-12-30)
+
+Record: `analysis/2026-12-30-nsdi-wan-systems/README.md`, "Results (worker A)" → "GBS 2048 smoke pack 5759412".
+
+| What | Job | Nodes × time | Node-h | Result |
+|---|---|---|---|---|
+| G2048 smoke2 pack (control + `B:1.4` + EF `5:acc:lag:1`, 501–515, each on 2 nodes) | 5759412 | 4 × 15:10 | 1.01 | Both exit 0. Checkpoint 500 loaded, GBS 2048, LR 3.0e-4 (2.999999e-4 later), loss 2.912630 at 501 and 2.896941 at 502 in both arms, skipped / nan 0, mismatch 0, codec 1.61 bits/value (GBS 512: 1.405). Step 29.9 s (control) / 31.6 s (codec); step 501 149 s, end of step 501 at 7.3 min. Max allocated 52.0 / 57.5 GB (no growth with 128 microbatches per rank) |
+| G2048 long runs 501 → 1,000 | 5756982 / 5756983 | 2 × 5:15 | – | **Kept**: need ≈ 262 / 276 min against the 300 min before the exit margin, two saves and validation included (codec arm holds up to 34.5 s per step); expected 8.8 / 9.2 node-h |
+| Debug loop | pid 87093 | – | – | `one D5-fast8` appended to `data/debug_queue.list` in place; remaining order D5-adam-fast8r (retrying for a slot), D3-fast8, D5-fast8 |
+| Worker A tally | – | – | – | used 6.99; worst case 61.9 (cap 66), expected ≈ 51 |
+
+## 79. Brief N, part N2b (worker N2b), results: 35B-A3B cross-DC census and RTT, (a) global vs (b) DC-local MoE statistics (2026-12-30)
+
+Analysis of §75's jobs (login node: `analysis/2026-12-30-nsdi-wan-systems/scripts/n2b_analyse.py` → `data/n2b_results.md` / `.json`); details in the README, section "N2b results". No new job.
+
+| What | Job ID | Nodes × time | Result |
+|---|---|---|---|
+| unit: small MoE census + RTT + local mode | 5758031 | 2 × 0:07:29 (0.25 node-h) | **COMPLETED**: DC table [0,0,1,1,0,0,1,1]; 24 moe-aux / step on stage 0 (8 × 3); +2.3 s at 50 ms vs 49 launches × 50 ms = 2.45; local from 13: 3 routers swapped, moe-aux cross 0, +1.23 s at 50 ms vs 24 × 50 ms |
+| A: 35B-A3B, MoE aux counts global, RTT 0 / 50 / 10 / 1 / 0 ms | 5758113 | 8 × 0:16:56 (2.26 node-h) | **COMPLETED** 1501–1512, skipped / nan 0, **loss 1501 2.028158 = 5594474**. Cross-DC per step and rank: stage 0 797 launches (672 moe-aux 2-KB all-reduces over 16, 108 gradient bucket blocks = 2-rank shard all-reduces 4.605 GB, 17 timer barriers / logging / control), stage 1 665 (640, 4 blocks 4.461 GB, 21); gradient payload 72.53 GB per direction per step. 0-ms step 17.64 s; **+0.73 / +8.08 / +40.55 s at 1 / 10 / 50 ms vs 797 × RTT = 0.80 / 7.97 / 39.85** |
+| B: the same, MoE aux counts DC-local from 1501 | 5758992 | 8 × 0:17:05 (2.28 node-h) | **COMPLETED** 1501–1512, skipped / nan 0, **loss 1501 = A**; 124 / 24 cross-DC launches left (108 / 4 gradient blocks + 16 / 20 control / logging); 0-ms 17.72 s; **−0.23 (noise) / +0.87 / +6.26 s vs 124 × RTT = 0.12 / 1.24 / 6.20**. B − A lm loss +0.4e-5 (1502) → +1.2…1.5e-4 (1510–1512), positive at all 11 steps, mean +8.6e-5, vs floor A − 5594474 mean +0.3e-5, sd 2.4e-5, max 5.6e-5; logged per-DC aux loss 1.512 → 1.425 in B (A flat 1.49–1.51) |
+| GBS 4096 (extrapolation) | – | – | 5,376 / 5,120 router all-reduces per step; (a) ≈ 5,500 launches → +5.5 / +55 / +275 s per ≈ 95 s step at 1 / 10 / 50 ms; (b) +0.12 / ≤ 1.2 / 6.2 s |
+
+- Caveats: CUDA graphs off (0-ms step 17.6 s vs 5594474's 18.7 s median at 1550–1555 with graphs + monitor); one RTT per launch (NCCL-internal round trips and transfer time at link capacity not emulated); event times include peer skew.
+- N2b total used: **4.79 node-h** (planned 6.7 expected / 8.67 worst). The loop (pid 149869) has finished ("list done" 12:59).

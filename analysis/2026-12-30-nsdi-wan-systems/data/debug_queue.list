@@ -1,0 +1,10 @@
+# Brief N worker A debug order (lead, 2026-12-30 follow-up). The GBS 128 pair does not fit side by side in 28 min (stays on
+# normal); in its place a 15-step smoke of the GBS 2048 pair (4 nodes) to check the LR fix, step time and memory.
+one D3-adam-fast8
+one D5-adam-fast8
+pack mbcscs-pack-N-g2048-smoke2 00:25:00 -smoke2 G2048-ctl G2048-B
+one D5-adam-fast8r
+one D3-fast8
+# 12:40: D5-adam-fast8 re-queued once as -fast8r (own run name; 5758981 failed in CUDA-graph capture on rank 15, transient); D5-fast8 dropped (worker A <= 62 node-h, lead's rule)
+one D5-fast8
+# 13:45: D5-fast8 re-added at the end (lead: worker A cap 66 node-h)

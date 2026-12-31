@@ -1,0 +1,20 @@
+2026-12-30 09:59:09 start: pid 87093 on daint-ln003, list /iopsstor/scratch/cscs/yqin/Megatron-Bridge-CSCS/analysis/2026-12-30-nsdi-wan-systems/data/debug_queue.list
+2026-12-30 09:59:12 D3-adam-fast8: submitted 5756987 after 0 refusals
+2026-12-30 12:08:46 D3-adam-fast8: 5756987 left the queue:  COMPLETED 11:40:41 00:27:02 0:0 
+2026-12-30 12:08:47 D5-adam-fast8: submission refused (1), again every 60 s
+2026-12-30 12:24:03 D5-adam-fast8: submission refused (16), again every 60 s
+2026-12-30 12:25:04 D5-adam-fast8: submitted 5758981 after 16 refusals
+2026-12-30 12:34:05 D5-adam-fast8: 5758981 left the queue:  FAILED 12:25:55 00:07:04 15:0 
+2026-12-30 12:34:05 pack mbcscs-pack-N-g2048-smoke2 (G2048-ctl G2048-B): handing to pack_screens.sh
+2026-12-30 13:37:34 pack mbcscs-pack-N-g2048-smoke2: tool exit 0; submitted 5759412; 
+2026-12-30 13:37:37 D5-adam-fast8r: submission refused (1), again every 60 s
+2026-12-30 13:52:55 D5-adam-fast8r: submission refused (16), again every 60 s
+2026-12-30 14:02:05 D5-adam-fast8r: submitted 5760345 after 24 refusals
+2026-12-30 15:09:13 D5-adam-fast8r: 5760345 left the queue:  COMPLETED 14:41:19 00:26:59 0:0 
+2026-12-30 15:09:14 D3-fast8: submission refused (1), again every 60 s
+2026-12-30 15:24:37 D3-fast8: submission refused (16), again every 60 s
+2026-12-30 15:34:49 D3-fast8: submitted 5761462 after 25 refusals
+2026-12-30 16:42:00 D3-fast8: 5761462 left the queue:  COMPLETED 16:14:25 00:27:12 0:0 
+2026-12-30 16:42:01 D5-fast8: submitted 5762388 after 0 refusals
+2026-12-30 19:45:41 D5-fast8: 5762388 left the queue:  COMPLETED 19:17:38 00:27:15 0:0 
+2026-12-30 19:45:41 list done

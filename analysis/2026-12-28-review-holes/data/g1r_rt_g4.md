@@ -1,0 +1,7 @@
+<!-- python3.11 -B analysis/2026-12-24-band-noise-baselines/scripts/run_table.py --ctl logs/mbcscs-train-q35-0.8b-gbs512to2560-sl4096-muon-zero1-spec-adapt0x1-gdp2-max1000-ppmon-5566130.log --win 100 SB_K1=5726057 SB_K10=5740092 SB_K50=5740093 -->
+
+| run | job | steps | checks | gap 501-600 | gap 601-700 | gap 701-800 | gap 801-900 | gap 901-1000 | slope last 200 /100 steps | bits/value (last window) | e_O shadow rms | lambda | validation (vs control) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| SB_K1 | 5726057 | 501-1000 (500) | gap at 501 +0.000000 (exact); skipped 0, nan 0; mismatch rows 0 of 12400 | -0.0078 ± 0.0009 | -0.0062 ± 0.0004 | -0.0028 ± 0.0003 | -0.0013 ± 0.0002 | -0.0000 ± 0.0001 | +0.0011 ± 0.0002 | 1.000 (1.000); 499 coded steps | 0.574 |  | 1000: 2.4305 (-0.0006) |
+| SB_K10 | 5740092 | 501-1000 (500) | gap at 501 +0.000000 (exact); skipped 0, nan 0; mismatch rows 0 of 12400 | -0.0018 ± 0.0004 | -0.0005 ± 0.0003 | +0.0020 ± 0.0002 | +0.0032 ± 0.0002 | +0.0041 ± 0.0001 | +0.0008 ± 0.0002 | 1.000 (1.000); 499 coded steps | 0.571 |  | 1000: 2.4355 (+0.0044) |
+| SB_K50 | 5740093 | 501-1000 (500) | gap at 501 +0.000000 (exact); skipped 0, nan 0; mismatch rows 0 of 12400 | -0.0017 ± 0.0006 | -0.0005 ± 0.0003 | +0.0012 ± 0.0002 | +0.0017 ± 0.0002 | +0.0022 ± 0.0002 | +0.0005 ± 0.0002 | 1.000 (1.000); 499 coded steps | 0.587 |  | 1000: 2.4324 (+0.0013) |

@@ -85,7 +85,8 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
                              "if a lag's field is missing on the step it first becomes available.")
     parser.add_argument("--xdc-codec", default="",
                         help="SCHEME:ALPHA (B or E, step size alpha), N:GROUP:LAMBDA (band noise, group T, U, M, L "
-                             "or W), S (scaled sign), K:FRAC (top-k) or R:FRAC (rank r): emulate a compressed exchange "
+                             "or W), S (scaled sign), SB (scaled sign per rank bin in B's basis), K:FRAC (top-k), R:FRAC "
+                             "(rank r) or X (pass-through: the exact gradient, brief G1.1): emulate a compressed exchange "
                              "of the Muon gradients between the two optimizer instances (patch set xdc-codec).")
     parser.add_argument("--xdc-codec-dir", default="", help="Per-step codec diagnostics (xdc_r<rank>.csv).")
     parser.add_argument("--xdc-codec-diag-every", type=int, default=5,
@@ -95,10 +96,10 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
     parser.add_argument("--xdc-codec-ef", action="store_true",
                         help="Error feedback: each instance adds its residual to the next gradient before encoding.")
     parser.add_argument("--xdc-codec-clock", default="",
-                        help="k:h:mode (scheme B with --xdc-codec-ef only): two clocks, the head (rank bins to h%%, "
+                        help="k:h:mode (scheme B or SB with --xdc-codec-ef only): two clocks, the head (rank bins to h%%, "
                              "h 1, 2, 5, 10, 25 or 50) every coded step, the bulk every k-th (mode burst or hold).")
     parser.add_argument("--xdc-codec-link", default="",
-                        help="h:mode:pattern (scheme B with --xdc-codec-ef, not with --xdc-codec-clock): link "
+                        help="h:mode:pattern (scheme B or X with --xdc-codec-ef, not with --xdc-codec-clock): link "
                              "impairments on the two-clock burst path; mode acc (undelivered data sent later) or drop; "
                              "pattern per:k, rand:p, out:P:L, pkt:p, lag:d (bulk applied d steps late), lag:d+pkt:p, "
                              "per:k+lag:d, alllag:d, headlag:d, headlag:dh+lag:db (brief L13) or own:d / own:inf (own gradient now, the other's late), "
@@ -139,9 +140,14 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
                              "of the message as without it; forward_step is wrapped to count the training microbatches.")
     parser.add_argument("--xdc-codec-bins-every", type=int, default=0,
                         help="Scheme B: per rank bin CSV (bits, conditional entropy, noise / cap share, gains) every N "
-                             "coded steps (0: off).")
+                             "coded steps (0: off); B, S, SB and X (brief G2.3): per rank bin error of the Muon input "
+                             "(xdc_nb_r<rank>.csv).")
     parser.add_argument("--xdc-codec-rc-every", type=int, default=0,
                         help="Scheme B: arithmetic coder on the rank's smallest part every N coded steps (0: off).")
+    parser.add_argument("--xdc-codec-basis-every", type=int, default=1,
+                        help="Brief G4: rebuild the codec's shared basis every K-th state update (B, SB, N; 1 = every step).")
+    parser.add_argument("--xdc-codec-lags", action="store_true",
+                        help="Brief G0: lag terms <G_t, G_t-1>, <G_t, G_t-2> of the exact sum (xdc_g_r<rank>.csv).")
     parser.add_argument("--xdc-codec-lean", action="store_true",
                         help="Codec without shadow momentum and bias sums (12 B per value less).")
     parser.add_argument("--xdc-adam", default="",
@@ -943,7 +949,7 @@ class XdcCodecCallback:
                  clock: str = "", bins_every: int = 0, rc_every: int = 0, lean: bool = False, link: str = "",
                  link_dark: str = "", link_gap: str = "", link_catchup: str = "", link_avg: int = 0,
                  link_extrap: float = 0.0, link_hextrap: float = 0.0, link_extrap_gap: int = 1,
-                 link_mextrap: float = 0.0, link_snap: str = "") -> None:
+                 link_mextrap: float = 0.0, link_snap: str = "", basis_every: int = 1, lags: bool = False) -> None:
         from megatron.core.optimizer import xdc_codec
 
         scheme, _, alpha = spec.partition(":")
@@ -952,7 +958,7 @@ class XdcCodecCallback:
         if scheme == "N":  # band noise N:GROUP:LAMBDA (2026-12-24)
             group, _, alpha = alpha.partition(":")
             extra["group"] = group
-        elif scheme == "S" and alpha == "":  # scaled sign has no parameter
+        elif scheme in ("S", "SB", "X") and alpha == "":  # scaled sign (per rank bin: SB, brief F2), pass-through X (G1.1): no parameter
             alpha = "1"
         try:
             alpha_f = float(alpha)
@@ -985,6 +991,10 @@ class XdcCodecCallback:
             extra["mextrap"] = link_mextrap
         if link_snap:  # head from a snapshot of the first k microbatches (brief S5), only when set
             extra["snap"] = link_snap
+        if basis_every != 1:  # brief G4, only when set
+            extra["basis_every"] = basis_every
+        if lags:  # brief G0, only when set
+            extra["lags"] = True
         xdc_codec.configure(scheme, alpha_f, out_dir or None, diag_every, gain_every, ef=ef, **extra)
         self.mod = xdc_codec
         # Planned stops (exit timer, exit signal, batch-size step) leave train() through sys.exit
@@ -1454,7 +1464,8 @@ def main(argv: list[str] | None = None) -> None:
                                  args.xdc_codec_link, args.xdc_codec_link_dark, args.xdc_codec_link_gap,
                                  args.xdc_codec_link_catchup, args.xdc_codec_link_avg, args.xdc_codec_link_extrap,
                                  args.xdc_codec_link_hextrap, args.xdc_codec_link_extrap_gap, args.xdc_codec_link_mextrap,
-                                 link_snap=args.xdc_codec_snap)
+                                 link_snap=args.xdc_codec_snap, basis_every=args.xdc_codec_basis_every,
+                                 lags=args.xdc_codec_lags)
         callbacks.register("on_train_step_start", codec.on_train_step_start)
         if args.xdc_codec_snap:  # brief S5: the codec counts the training microbatches and takes the head snapshot
             forward_step = codec.wrap_snap(forward_step)

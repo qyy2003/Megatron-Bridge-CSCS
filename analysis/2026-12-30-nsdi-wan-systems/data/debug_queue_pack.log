@@ -1,0 +1,17 @@
+2026-12-30 12:34:05 pack mbcscs-pack-N-g2048-smoke2: ids G2048-ctl G2048-B -> /iopsstor/scratch/cscs/yqin/Megatron-Bridge-CSCS/logs/packs/mbcscs-pack-N-g2048-smoke2-20261230-123405
+2026-12-30 12:34:05   G2048-ctl: 2 nodes, own limit 00:30:00, scripts src-80979136496f, line -> screens.md, mbcscs-train-q35-0.8b-gbs2048-sl4096-muon-zero1-spec-adapt0x1-gdp2-max1000-smoke2-from500
+2026-12-30 12:34:08   G2048-B: 2 nodes, own limit 00:30:00, scripts src-80979136496f, line -> screens.md, mbcscs-train-q35-0.8b-gbs2048-sl4096-muon-zero1-spec-adapt0x1-xdcB1.4ef-lk5alag1-gdp2-max1000-smoke2-from500
+2026-12-30 12:34:08 wrapper /iopsstor/scratch/cscs/yqin/Megatron-Bridge-CSCS/logs/packs/mbcscs-pack-N-g2048-smoke2-20261230-123405/pack.sbatch: 4 nodes x 00:25:00 (account=d135 ntasks-per-node=4 gpus-per-node=4 cpus-per-task=72 signal=USR1@60)
+2026-12-30 12:34:10 submission refused (1): sbatch: error: Batch job submission failed: Job violates accounting/QOS policy (job submit limit, user's size and/or time limits); again every 60 s
+2026-12-30 12:44:19 submission refused (11): sbatch: error: Batch job submission failed: Job violates accounting/QOS policy (job submit limit, user's size and/or time limits); again every 60 s
+2026-12-30 12:54:23 submission refused (21): sbatch: error: Batch job submission failed: Job violates accounting/QOS policy (job submit limit, user's size and/or time limits); again every 60 s
+2026-12-30 13:00:28 pack mbcscs-pack-N-g2048-smoke2 submitted 5759412 after 26 refusals: 4 nodes x 00:25:00, log logs/mbcscs-pack-N-g2048-smoke2-5759412.log, run logs logs/<job name>-5759412.log
+2026-12-30 13:00:28 pack 5759412: waiting for it to leave the queue
+2026-12-30 13:37:34 pack 5759412  COMPLETED 00:15:10 0:0 4 
+[pack] START Mi 30 Dez 2026 13:21:09 CET  job=5759412  nodes=4 (nid[006562,006565-006567])  limit 25:00, ends 2026-12-30T13:46:01
+[pack] G2048-ctl nodes=nid[006562,006565] log=/iopsstor/scratch/cscs/yqin/Megatron-Bridge-CSCS/logs/mbcscs-train-q35-0.8b-gbs2048-sl4096-muon-zero1-spec-adapt0x1-gdp2-max1000-smoke2-from500-5759412.log
+[pack] G2048-B nodes=nid[006566-006567] log=/iopsstor/scratch/cscs/yqin/Megatron-Bridge-CSCS/logs/mbcscs-train-q35-0.8b-gbs2048-sl4096-muon-zero1-spec-adapt0x1-xdcB1.4ef-lk5alag1-gdp2-max1000-smoke2-from500-5759412.log
+[pack] G2048-ctl exit 0 (waited for until 13:35:39)
+[pack] G2048-B exit 0 (waited for until 13:36:10)
+[pack] END Mi 30 Dez 2026 13:36:10 CET  exit 0
+2026-12-30 13:37:34 pack 5759412: no lines asked for

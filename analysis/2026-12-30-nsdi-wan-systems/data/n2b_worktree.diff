@@ -1,0 +1,514 @@
+diff --git a/launch.sh b/launch.sh
+index 38e01d2..5042f7f 100755
+--- a/launch.sh
++++ b/launch.sh
+@@ -365,6 +365,14 @@
+ #                       analysis/2026-12-14-perbin-snr). One extra forward-backward per measured step; on the
+ #                       first one a smoke check (re-evaluation at the old weights must reproduce training's loss
+ #                       and gradients, else the run stops). Training is unchanged. CSVs in <run>/logs/perbin/
++#   XDCNET [0]          1 = cross-datacenter collective census (train/xdcnet.py, Brief N2b): every torch.distributed
++#                       collective whose group crosses the GLOBAL_DP instance boundary is counted, labelled with its
++#                       call site and timed (CUDA events), one JSON line per step and rank in <run>/logs/xdcnet/.
++#                       Training unchanged. Needs CUDA_GRAPHS=0 (graph replays bypass Python).
++#   XDCNET_RTT []       (with XDCNET=1) "step:ms[,step:ms...]": from that step on a GPU-side delay of ms after every
++#                       cross-datacenter launch (synthetic round-trip time; coalesced gradient buckets = one launch)
++#   XDCNET_LOCAL [0]    (with XDCNET=1) from this step on the MoE routers reduce their global aux-loss token counts
++#                       within the own datacenter (changes training: load-balancing statistics per datacenter)
+ #   SPLITPROBE []       "first:count" (requirements as PERBIN; not with PERBIN / LOOKAHEAD): at the end of
+ #                       iterations first .. first+count-1, with the weights set back to the step's start, the
+ #                       step's microbatches are re-evaluated (control), then only the first 16 / 24 / 28 of them
+@@ -712,6 +720,15 @@ if [ -n "$PERBIN" ]; then
+     [ "$GRADSTAT_FULL" = 1 ] || { echo "PERBIN needs GRADSTAT=1 or both (the gradient copies of xdc-gradstat)"; exit 1; }
+     [ -z "$LOOKAHEAD" ] || { echo "PERBIN and LOOKAHEAD both tap the data iterator: use one"; exit 1; }
+ fi
++XDCNET=${XDCNET:-0}; XDCNET_RTT=${XDCNET_RTT:-}; XDCNET_LOCAL=${XDCNET_LOCAL:-0}
++[[ $XDCNET =~ ^[01]$ && $XDCNET_LOCAL =~ ^[0-9]+$ ]] || { echo "XDCNET must be 0 or 1, XDCNET_LOCAL an integer"; exit 1; }
++[ -z "$XDCNET_RTT" ] || [[ $XDCNET_RTT =~ ^[0-9]+:[0-9.]+(,[0-9]+:[0-9.]+)*$ ]] || { echo "XDCNET_RTT must be step:ms[,step:ms...]"; exit 1; }
++if [ "$XDCNET" = 0 ]; then
++    { [ -z "$XDCNET_RTT" ] && [ "$XDCNET_LOCAL" = 0 ]; } || { echo "XDCNET_RTT / XDCNET_LOCAL need XDCNET=1"; exit 1; }
++else
++    [ "${CUDA_GRAPHS:-1}" = 0 ] || { echo "XDCNET=1 needs CUDA_GRAPHS=0 (graph replays bypass the Python wrappers)"; exit 1; }
++    (( ${GLOBAL_DP:-1} > 1 )) || { echo "XDCNET=1 needs GLOBAL_DP > 1 (two emulated datacenters)"; exit 1; }
++fi
+ SPLITPROBE=${SPLITPROBE:-}
+ if [ -n "$SPLITPROBE" ]; then
+     [[ $SPLITPROBE =~ ^[1-9][0-9]*:[1-9][0-9]*$ ]] || { echo "SPLITPROBE must be first:count"; exit 1; }
+@@ -1293,6 +1310,11 @@ if [ -n "$LOOKAHEAD" ]; then
+ fi
+ if [ -n "$PERBIN" ]; then TRAIN_ARGS+=(--perbin "$PERBIN" --perbin-dir "$RUN_DIR/logs/perbin"); fi
+ if [ -n "$SPLITPROBE" ]; then TRAIN_ARGS+=(--splitprobe "$SPLITPROBE" --splitprobe-dir "$RUN_DIR/logs/splitprobe"); fi
++if [ "$XDCNET" = 1 ]; then
++    TRAIN_ARGS+=(--xdcnet-dir "$RUN_DIR/logs/xdcnet")
++    [ -n "$XDCNET_RTT" ] && TRAIN_ARGS+=(--xdcnet-rtt "$XDCNET_RTT")
++    [ "$XDCNET_LOCAL" = 0 ] || TRAIN_ARGS+=(--xdcnet-local "$XDCNET_LOCAL")
++fi
+ if [ "$ADAMSTAT" = 1 ]; then TRAIN_ARGS+=(--adamstat-dir "$RUN_DIR/logs/adamstat" --adamstat-svd "$ADAMSTAT_SVD"); fi
+ if [ -n "$ADAMSTAT_TRACE" ]; then TRAIN_ARGS+=(--adamstat-trace "$ADAMSTAT_TRACE" --adamstat-trace-dir "$MBCSCS_CAP/traces/$EXP_NAME"); fi
+ if [ -n "$XDC_CODEC" ]; then
+diff --git a/train/pretrain.py b/train/pretrain.py
+index 9d9310a..3609bb0 100644
+--- a/train/pretrain.py
++++ b/train/pretrain.py
+@@ -204,6 +204,16 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
+                              "half-batch gradients of every hidden matrix (bf16) and, at the window edges, Adam's "
+                              "first and second moments to --adamstat-trace-dir (train/adamstat.py).")
+     parser.add_argument("--adamstat-trace-dir", default="", help="Directory of the --adamstat-trace files.")
++    parser.add_argument("--xdcnet-dir", default="",
++                        help="Cross-datacenter collective census (train/xdcnet.py, Brief N2b): wrap torch.distributed's "
++                             "collectives, count / label / time every call whose group crosses the instance boundary, "
++                             "one JSON line per step and rank in this directory. Off when empty.")
++    parser.add_argument("--xdcnet-rtt", default="",
++                        help="With --xdcnet-dir, 'step:ms[,step:ms...]': from that step on, a GPU-side delay of ms after "
++                             "every cross-datacenter launch (synthetic round-trip time). Empty = no delay.")
++    parser.add_argument("--xdcnet-local", type=int, default=0,
++                        help="With --xdcnet-dir, from this step on the MoE routers reduce their global aux-loss token "
++                             "counts within the own datacenter (changes training). 0 = never.")
+     parser.add_argument("--dry-run", action="store_true", help="Resolve and print the config, then exit.")
+     args, rest = parser.parse_known_args(argv)
+     overrides = []
+@@ -1313,6 +1323,13 @@ def main(argv: list[str] | None = None) -> None:
+     """Build the config and run pretraining."""
+     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s: %(message)s")
+     args, overrides = parse_args(argv)
++    xdcnet = None
++    if args.xdcnet_dir:  # before anything imports Megatron (it binds torch.distributed._coalescing_manager at import)
++        import xdcnet as _xdcnet
++
++        xdcnet = _xdcnet.install(args.xdcnet_dir, args.xdcnet_rtt, args.xdcnet_local)
++    elif args.xdcnet_rtt or args.xdcnet_local:
++        raise SystemExit("--xdcnet-rtt / --xdcnet-local need --xdcnet-dir")
+     cfg = build_config(args, overrides)
+     if args.exit_signal:
+         # Before pretrain(): Bridge installs the handler when the config is set on its global state.
+@@ -1336,6 +1353,10 @@ def main(argv: list[str] | None = None) -> None:
+     from megatron.bridge.training.pretrain import pretrain
+ 
+     callbacks = CallbackManager()
++    if xdcnet is not None:  # first, so that its step window opens before the other callbacks' collectives
++        callbacks.register("on_train_start", xdcnet.on_train_start)
++        callbacks.register("on_train_step_start", xdcnet.on_train_step_start)
++        callbacks.register("on_train_end", xdcnet.on_train_end)
+     if os.environ.get("MBCSCS_NO_MALLOC_TRIM") != "1":  # only for A/B memory tests
+         callbacks.register("on_train_start", trim_host_memory)
+         callbacks.register("on_checkpoint_save", trim_host_memory)
+diff --git a/train/xdcnet.py b/train/xdcnet.py
+new file mode 100644
+index 0000000..fc83339
+--- /dev/null
++++ b/train/xdcnet.py
+@@ -0,0 +1,415 @@
++"""Cross-datacenter collective census and synthetic round-trip time (Brief N, part N2b;
++analysis/2026-12-30-nsdi-wan-systems/README.md, section N2b).
++
++Off unless pretrain.py gets --xdcnet-dir. install() must run before Megatron is imported: it replaces the collective
++functions of torch.distributed (and torch.distributed._coalescing_manager, which Megatron binds at import) by wrappers.
++
++* Datacenter (DC) of a rank = its distributed-optimizer instance, from its data-parallel rank (instances are contiguous
++  blocks of the DP group, as Megatron builds the partial DP groups). The rank -> DC table is built at on_train_start
++  by one all_gather_object over the world and checked against the intra-instance DP group.
++* Every call is classified: its process group crosses the DC boundary if its ranks lie in more than one DC (P2P: if
++  a peer lies in another DC). It is labelled with its call site (the first megatron / train frames of the Python
++  stack, function name and group size in front) and its payload (bytes of the largest tensor argument = the full
++  collective buffer, e.g. the gathered output of an all-gather).
++* A cross-DC launch is timed with two CUDA events on the current stream: before the call, and after its result is
++  usable on that stream (after the injected delay): its cost on the GPU timeline, including waiting for peers.
++* RTT: after every cross-DC launch, torch.cuda._sleep(rtt) on the current stream, so whatever consumes the result
++  waits rtt longer, as on a link with that round-trip time. A coalesced block (_coalescing_manager, used for the
++  gradient buckets) is one launch: one delay at its exit, its member calls are counted but not delayed. Async calls
++  get the delay when their handle is waited on. The sleep is calibrated in cycles per ms at train start.
++* Arithmetic is unchanged in census / RTT mode: the wrappers pass the arguments through, the delay is a spin kernel.
++  Local mode (--xdcnet-local S, from step S on) swaps the process group of every MoE router (Router.tp_dp_cp_group:
++  the global aux-loss token counts per microbatch and their logging reduction) for the DC-local data-parallel
++  group. That changes training: the load-balancing statistics are those of the own DC. Needs TP = CP = 1.
++
++Output: <dir>/xdcnet_r<rank>.jsonl, one JSON line per step window (one on_train_step_start to the next, so the
++logging collectives after a step belong to it), and per step one summary line in the job log from rank 0 and from
++the last rank (the two pipeline ends, in different DCs).
++"""
++from __future__ import annotations
++
++import atexit
++import contextlib
++import inspect
++import json
++import os
++import sys
++import time
++
++import torch
++import torch.distributed as dist
++
++FUNCS = ("all_reduce", "all_gather_into_tensor", "_all_gather_base", "all_gather", "reduce_scatter_tensor",
++         "_reduce_scatter_base", "reduce_scatter", "broadcast", "reduce", "all_to_all_single", "all_to_all",
++         "barrier", "monitored_barrier", "all_gather_object", "broadcast_object_list", "gather", "scatter",
++         "all_reduce_coalesced")   # blocking send / recv are not wrapped (P2P goes through batch_isend_irecv)
++KEEP = ("/megatron/", "/train/")
++MIB = 1 << 20
++_S = None        # the active state (None: not installed)
++_orig = {}
++
++
++def parse_schedule(text: str) -> list[tuple[int, float]]:
++    """'1501:0,1504:50,1506:10' -> [(1501, 0.0), (1504, 50.0), (1506, 10.0)]: rtt in ms from that step on."""
++    out = []
++    for part in filter(None, (p.strip() for p in (text or "").split(","))):
++        s, v = part.split(":")
++        out.append((int(s), float(v)))
++    if any(b[0] <= a[0] for a, b in zip(out, out[1:])) or any(v < 0 for _, v in out):
++        raise ValueError(f"--xdcnet-rtt {text!r}: steps must increase, delays >= 0")
++    return out
++
++
++def rtt_at(sched, step: int) -> float:
++    v = 0.0
++    for s, ms in sched:
++        if step >= s:
++            v = ms
++    return v
++
++
++def classify(label: str, nbytes: int) -> str:
++    """Class of a call from its label (call site) and payload; the labels themselves are in the output."""
++    l = label
++    if "router.py" in l or "get_tokens_per_expert" in l:
++        return "moe-aux"
++    if "moe_logging.py" in l or "track_moe" in l:
++        return "moe-logging"
++    if "param_and_grad_buffer.py" in l or "distributed_data_parallel.py" in l or "finalize_model_grads" in l:
++        return "grad-param" if nbytes >= MIB or l.startswith("coalesced") else "grad-small"
++    if any(k in l for k in ("optimizer", "muon", "clip_grads", "grad_norm", "count_zeros", "found_inf")):
++        return "optimizer-large" if nbytes >= MIB else "optimizer-stats"
++    if any(k in l for k in ("loss", "training_log", "reduce_max_stat", "log_")):
++        return "loss-logging"
++    if any(k in l for k in ("exit", "barrier", "signal", "timer", "should_")):
++        return "control"
++    return "large-other" if nbytes >= MIB else "other"
++
++
++def _nbytes(x) -> int:
++    if isinstance(x, torch.Tensor):
++        return x.numel() * x.element_size()
++    if isinstance(x, (list, tuple)) and x and all(isinstance(t, torch.Tensor) for t in x):
++        return sum(t.numel() * t.element_size() for t in x)
++    return 0
++
++
++def _label(prefix: str) -> str:
++    f, out, depth = sys._getframe(1), [], 0
++    while f is not None and len(out) < 4 and depth < 60:
++        fn = f.f_code.co_filename
++        if any(k in fn for k in KEEP) and not fn.endswith("xdcnet.py"):
++            out.append(f"{os.path.basename(fn)}:{f.f_code.co_name}:{f.f_lineno}")
++        f, depth = f.f_back, depth + 1
++    return prefix + "@" + ("<".join(out) or "?")
++
++
++class _State:
++    def __init__(self, out_dir: str, sched, local_from: int):
++        self.dir, self.sched, self.local_from = out_dir, sched, local_from
++        self.dc = None            # rank -> DC id, set at on_train_start
++        self.me = self.world = None
++        self.step = None          # current step window (None outside training steps)
++        self.rtt = 0.0
++        self.cycles = 0           # sleep cycles for self.rtt
++        self.cyc_per_ms = None
++        self.local = False
++        self.groups = {}          # id(group) -> (group, crosses, size)
++        self.win = {}             # label -> [cls, cross, launches, calls, bytes, t_sum_ms, t_max_ms, n_timed]
++        self.timed = []           # (label, e0, e1)
++        self.pool = []
++        self.coal = []            # open coalescing blocks: [calls, bytes]
++        self.pre = 0
++        self.t0 = None
++        self.fh = None
++
++    # -- helpers -------------------------------------------------------------------------------------------------
++    def crosses(self, group):
++        key = 0 if group is None else id(group)
++        hit = self.groups.get(key)
++        if hit is None:
++            ranks = range(self.world) if group is None else dist.get_process_group_ranks(group)
++            hit = (group, len({self.dc[r] for r in ranks}) > 1, len(ranks))
++            self.groups[key] = hit
++        return hit[1], hit[2]
++
++    def ev(self):
++        return self.pool.pop() if self.pool else torch.cuda.Event(enable_timing=True)
++
++    def count(self, label, cls, cross, nbytes, launches, calls):
++        r = self.win.get(label)
++        if r is None:
++            r = self.win[label] = [cls, cross, 0, 0, 0, 0.0, 0.0, 0]
++        r[2] += launches
++        r[3] += calls
++        r[4] += nbytes
++
++    def after(self, label, e0):
++        """The result is usable on the current stream: add the delay, close the timing."""
++        if self.cycles:
++            torch.cuda._sleep(self.cycles)
++        e1 = self.ev()
++        e1.record()
++        self.timed.append((label, e0, e1))
++
++
++class _Work:
++    """Handle of an async cross-DC call: the delay and the timing end go where the result is waited for."""
++
++    def __init__(self, work, label, e0):
++        self._work, self._label, self._e0 = work, label, e0
++
++    def wait(self, *a, **k):
++        out = self._work.wait(*a, **k)
++        S = _S
++        if self._e0 is not None and S is not None and S.step is not None:
++            S.after(self._label, self._e0)
++        self._e0 = None
++        return out
++
++    def __getattr__(self, name):
++        return getattr(self._work, name)
++
++
++def _wrap(name, fn):
++    try:
++        params = list(inspect.signature(fn).parameters)
++    except (TypeError, ValueError):
++        params = []
++    gi = params.index("group") if "group" in params else None
++    ai = params.index("async_op") if "async_op" in params else None
++
++    def wrapper(*args, **kwargs):
++        S = _S
++        if S is None or S.dc is None or S.step is None:
++            if S is not None:
++                S.pre += 1
++            return fn(*args, **kwargs)
++        group = kwargs["group"] if "group" in kwargs else (args[gi] if gi is not None and len(args) > gi else None)
++        cross, size = S.crosses(group)
++        nbytes = max([_nbytes(a) for a in args] + [_nbytes(v) for v in kwargs.values()] + [0])
++        label = _label(f"{name}[{size}]")
++        cls = classify(label, nbytes)
++        if torch.cuda.is_current_stream_capturing():  # inside a CUDA graph: replays are invisible here (CUDA_GRAPHS=0)
++            S.count(label + " (captured)", cls, cross, nbytes, 0, 1)
++            return fn(*args, **kwargs)
++        if S.coal:                                  # member of a coalesced block: launched with the block
++            S.coal[-1][0] += 1
++            S.coal[-1][1] += nbytes
++            S.count(label, cls, cross, nbytes, 0, 1)
++            return fn(*args, **kwargs)
++        S.count(label, cls, cross, nbytes, 1, 1)
++        if not cross:
++            return fn(*args, **kwargs)
++        async_op = kwargs["async_op"] if "async_op" in kwargs else (
++            args[ai] if ai is not None and len(args) > ai else False)
++        e0 = S.ev()
++        e0.record()
++        out = fn(*args, **kwargs)
++        if async_op and out is not None:
++            return _Work(out, label, e0)
++        S.after(label, e0)
++        return out
++
++    wrapper.__wrapped__ = fn
++    wrapper.__name__ = getattr(fn, "__name__", name)
++    return wrapper
++
++
++def _wrap_coalescing(fn):
++    @contextlib.contextmanager
++    def coalescing(group=None, device=None, async_ops=False):
++        S = _S
++        if S is None or S.dc is None or S.step is None:
++            with fn(group, device, async_ops) as cm:
++                yield cm
++            return
++        cross, size = S.crosses(group)
++        label = _label(f"coalesced[{size}]")
++        e0 = None
++        if cross and not async_ops:
++            e0 = S.ev()
++            e0.record()
++        S.coal.append([0, 0])
++        try:
++            with fn(group, device, async_ops) as cm:
++                yield cm
++        finally:
++            calls, nbytes = S.coal.pop()
++        # one launch, payload on the member rows (bytes 0 here, so sums over labels do not double count)
++        S.count(label, classify(label, nbytes), cross, 0, 1, 0)
++        if e0 is not None:
++            S.after(label, e0)
++        elif cross and not S.win[label][0].endswith("-async-undelayed"):  # counted, not delayed (unused here)
++            S.win[label][0] += "-async-undelayed"
++
++    coalescing.__wrapped__ = fn
++    return coalescing
++
++
++def _wrap_p2p(fn):
++    def batch_isend_irecv(p2p_op_list):
++        S = _S
++        if S is None or S.dc is None or S.step is None:
++            return fn(p2p_op_list)
++        mine = S.dc[S.me]
++        cross = any(S.dc[op.peer] != mine for op in p2p_op_list)
++        nbytes = sum(_nbytes(op.tensor) for op in p2p_op_list)
++        # P2P is counted only (pipeline neighbours are in one DC in this layout: a cross row here is a finding)
++        S.count(_label(f"batch_isend_irecv[{len(p2p_op_list)}]"), "p2p", cross, nbytes, 1, len(p2p_op_list))
++        return fn(p2p_op_list)
++
++    batch_isend_irecv.__wrapped__ = fn
++    return batch_isend_irecv
++
++
++def install(out_dir: str, rtt: str = "", local_from: int = 0) -> "XdcNet":
++    """Wrap torch.distributed's collectives (call before Megatron is imported) and return the callbacks."""
++    global _S
++    if _S is not None:
++        raise RuntimeError("xdcnet installed twice")
++    _S = _State(out_dir, parse_schedule(rtt), int(local_from))
++    for name in FUNCS:
++        fn = getattr(dist, name, None)
++        if fn is not None:
++            _orig[name] = fn
++            setattr(dist, name, _wrap(name, fn))
++    _orig["_coalescing_manager"] = dist._coalescing_manager
++    dist._coalescing_manager = _wrap_coalescing(dist._coalescing_manager)
++    _orig["batch_isend_irecv"] = dist.batch_isend_irecv
++    dist.batch_isend_irecv = _wrap_p2p(dist.batch_isend_irecv)
++    return XdcNet()
++
++
++def _calibrate() -> float:
++    """Cycles of torch.cuda._sleep per millisecond on this GPU (median of three 20M-cycle sleeps)."""
++    a, b = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
++    torch.cuda.synchronize()
++    torch.cuda._sleep(1000)
++    vals = []
++    for _ in range(3):
++        a.record()
++        torch.cuda._sleep(20_000_000)
++        b.record()
++        b.synchronize()
++        vals.append(a.elapsed_time(b))
++    return 20_000_000 / sorted(vals)[1]
++
++
++class XdcNet:
++    """Callbacks: on_train_start (DC table, calibration, output file), on_train_step_start, on_train_end."""
++
++    def _say(self, msg):
++        S = _S
++        if S.me in (0, S.world - 1):
++            print(f"xdcnet r{S.me}: {msg}", flush=True)
++
++    def on_train_start(self, context) -> None:
++        from megatron.core import parallel_state as ps
++
++        S = _S
++        S.world, S.me = dist.get_world_size(), dist.get_rank()
++        ni = int(getattr(context.state.cfg.ddp, "num_distributed_optimizer_instances", 1) or 1)
++        dps = ps.get_data_parallel_world_size(with_context_parallel=True)
++        dpr = ps.get_data_parallel_rank(with_context_parallel=True)
++        if dps % ni:
++            raise RuntimeError(f"xdcnet: DP size {dps} not divisible by {ni} instances")
++        mine = dpr // (dps // ni)
++        table = [None] * S.world
++        _orig["all_gather_object"](table, mine)
++        intra = dist.get_process_group_ranks(ps.get_data_parallel_group(with_context_parallel=True,
++                                                                        partial_data_parallel=True))
++        if len(intra) != dps // ni or any(table[r] != mine for r in intra):
++            raise RuntimeError(f"xdcnet: rank {S.me} DC {mine}, but its intra-instance DP group {intra} has DCs "
++                               f"{[table[r] for r in intra]}")
++        S.cyc_per_ms = _calibrate()
++        S.dc = table
++        os.makedirs(S.dir, exist_ok=True)
++        S.fh = open(os.path.join(S.dir, f"xdcnet_r{S.me:03d}.jsonl"), "a")
++        S.fh.write(json.dumps({"rank": S.me, "dc": mine, "instances": ni, "dc_table": table, "intra_dp": intra,
++                               "cycles_per_ms": S.cyc_per_ms, "rtt_schedule": S.sched, "local_from": S.local_from,
++                               "calls_before_train": S.pre}) + "\n")
++        S.fh.flush()
++        atexit.register(self._atexit)   # exit_interval / exit_duration end with sys.exit before on_train_end
++        self._say(f"DC {mine} of {ni}, DC table {table}, intra-DC DP group {intra}, sleep {S.cyc_per_ms:.0f} "
++                  f"cycles/ms, RTT schedule {S.sched or 'none'}, local from step {S.local_from or 'never'}, "
++                  f"{S.pre} collective calls before training")
++
++    def _flush(self) -> None:
++        S = _S
++        if S.step is None or S.fh is None:
++            return
++        torch.cuda.synchronize()   # events on the compute and the gradient communication streams
++        for label, e0, e1 in S.timed:
++            ms = e0.elapsed_time(e1)
++            r = S.win[label]
++            r[5] += ms
++            r[6] = max(r[6], ms)
++            r[7] += 1
++            S.pool += (e0, e1)
++        S.timed = []
++        wall = time.time() - S.t0
++        rows = [{"label": k, "cls": v[0], "cross": v[1], "launches": v[2], "calls": v[3], "bytes": v[4],
++                 "t_ms": round(v[5], 3), "t_max_ms": round(v[6], 3), "n_timed": v[7]} for k, v in S.win.items()]
++        S.fh.write(json.dumps({"step": S.step, "rtt_ms": S.rtt, "local": S.local, "window_s": round(wall, 3),
++                               "rows": rows}) + "\n")
++        S.fh.flush()
++        cross = [r for r in rows if r["cross"]]
++        by = {}
++        for r in cross:
++            b = by.setdefault(r["cls"], [0, 0, 0.0])
++            b[0] += r["launches"]
++            b[1] += r["bytes"]
++            b[2] += r["t_ms"]
++        cls = "; ".join(f"{c} {v[0]} / {v[1] / 1e9:.4g} GB / {v[2] / 1e3:.3f} s" for c, v in sorted(by.items()))
++        self._say(f"step {S.step} rtt {S.rtt:g} ms local {int(S.local)} window {wall:.2f} s | cross-DC launches "
++                  f"{sum(r['launches'] for r in cross)} calls {sum(r['calls'] for r in cross)} payload "
++                  f"{sum(r['bytes'] for r in cross) / 1e9:.4g} GB GPU time {sum(r['t_ms'] for r in cross) / 1e3:.3f} s"
++                  f" | {cls}")
++        S.win = {}
++
++    def _make_local(self, context) -> None:
++        from megatron.core import parallel_state as ps
++
++        S = _S
++        if ps.get_tensor_model_parallel_world_size() != 1 or ps.get_context_parallel_world_size() != 1:
++            raise RuntimeError("xdcnet local mode needs TP = CP = 1 (router group = DP group)")
++        full = set(dist.get_process_group_ranks(ps.get_data_parallel_group(with_context_parallel=True)))
++        loc = ps.get_data_parallel_group(with_context_parallel=True, partial_data_parallel=True)
++        n = 0
++        for chunk in context.model:
++            for m in chunk.modules():
++                g = getattr(m, "tp_dp_cp_group", None)
++                if g is None or "Router" not in type(m).__name__:
++                    continue
++                if set(dist.get_process_group_ranks(g)) != full:
++                    raise RuntimeError(f"xdcnet: router group {dist.get_process_group_ranks(g)} != DP group {full}")
++                m.tp_dp_cp_group = loc
++                n += 1
++        S.local = True
++        self._say(f"local mode from step {S.step}: {n} MoE routers reduce their aux-loss token counts over "
++                  f"{dist.get_process_group_ranks(loc)} instead of {sorted(full)}")
++
++    def on_train_step_start(self, context) -> None:
++        S = _S
++        self._flush()
++        S.step = context.state.train_state.step + 1
++        S.rtt = rtt_at(S.sched, S.step)
++        S.cycles = int(round(S.rtt * S.cyc_per_ms))
++        if S.local_from and S.step >= S.local_from and not S.local:
++            self._make_local(context)
++        S.t0 = time.time()
++
++    def on_train_end(self, context) -> None:
++        S = _S
++        self._flush()
++        S.step = None
++        if S.fh:
++            S.fh.close()
++            S.fh = None
++
++    def _atexit(self) -> None:
++        try:
++            self.on_train_end(None)
++        except Exception as e:  # interpreter shutdown: report, never mask the exit code
++            print(f"xdcnet r{_S.me}: last window not written at exit: {e!r}", flush=True)

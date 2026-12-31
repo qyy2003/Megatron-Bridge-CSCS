@@ -233,7 +233,13 @@
 #                       U = 1-10%, M = 10-50%, L = 50-100%, W = all), no XDC_CODEC_EF. Baselines (brief B2,
 #                       meant with XDC_CODEC_EF=1): S = scaled sign (mean|X| sign(X)); K:<frac> = top-k, the
 #                       frac largest entries as signed powers of two (natural compression); R:<frac> = rank
-#                       r = frac x min(m, n), one warm-started power iteration per step, factors in bf16. Each
+#                       r = frac x min(m, n), one warm-started power iteration per step, factors in bf16. SB =
+#                       scaled sign per rank bin in B's shared basis (s_b sign(C), s_b = mean|C_b|, 8 scales
+#                       per part; brief F2, analysis/2026-12-27-programme-additions). X = pass-through: the
+#                       message is the exact gradient (no quantization, bits 0), B's shared basis built as for
+#                       N; with XDC_CODEC_EF=1 and XDC_CODEC_LINK <h>:acc:per:1 (nothing late) or lag:<d>,
+#                       headlag:<d>, alllag:<d>, headlag:<dh>+lag:<db> (pieces of the exact mean late; brief G1.1,
+#                       analysis/2026-12-28-review-holes); run name "-xdcXef-lk<link>". Each
 #                       datacenter's gradient of every Muon matrix is replaced by its decoded message before
 #                       the cross-datacenter all-reduce; other parameters are exchanged exactly. The first
 #                       step after a start is exchanged exactly (warm-up). Per-step diagnostics (bits per
@@ -245,19 +251,28 @@
 #                       Run name "-xdc<scheme><alpha>[ef]" (N: "-xdcN<group><lambda>")
 #                       Accounting (2026-12-24, off by default, no run-name tag): XDC_CODEC_BINS_EVERY [0] = K: per
 #                       rank bin CSV (bits, entropy conditional on the dither, noise / cap share, gains) every K-th
-#                       coded step, scheme B; XDC_CODEC_RC_EVERY [0] = K: arithmetic coder on the rank's smallest
+#                       coded step, scheme B; schemes B, S, SB, X (2026-12-28, brief G2.3), not with XDC_CODEC_LEAN=1: per rank
+#                       bin error of the Muon input in the basis of the shadow's N (xdc_nb_r<rank>.csv: |dN_b|^2,
+#                       |N_b|^2, |dg_b|^2, |g_b|^2; two-clock summary S.5's quantity) every K-th coded step;
+#                       XDC_CODEC_RC_EVERY [0] = K: arithmetic coder on the rank's smallest
 #                       part every K-th coded step (stream size vs entropy), scheme B; XDC_CODEC_LEAN [0] 1 = no
 #                       shadow momentum and bias sums (12 B per value less; shadow diagnostics nan); with
 #                       XDC_CODEC_LINK only <h>:acc:lag:<d> (2026-12-27: no acc / D_send, late-bulk ring in pinned
 #                       host memory; no GAP=head, CATCHUP, EXTRAP, MEXTRAP, SNAP or XDC_ADAM with it)
-#                       XDC_CODEC_CLOCK [] <k>:<h>:<mode> (needs XDC_CODEC=B:* and XDC_CODEC_EF=1): two clocks
+#                       XDC_CODEC_BASIS_EVERY [1] K (brief G4, analysis/2026-12-28-review-holes; XDC_CODEC=B:*, SB
+#                       or N:*, not with XDC_CODEC_CLOCK / XDC_CODEC_LINK): the shared basis rebuilt every K-th
+#                       state update and kept in between (K = 1 = without the option); run-name tag "-bk<K>" after
+#                       the ef tag. XDC_CODEC_LAGS [0] 1 (brief G0; not with XDC_CODEC_LEAN=1; no run-name tag): lag
+#                       terms <G_t, G_t-1>, <G_t, G_t-2> of the exact sum per step and part kind (xdc_g_r<rank>.csv)
+#                       XDC_CODEC_CLOCK [] <k>:<h>:<mode> (needs XDC_CODEC=B:* or SB and XDC_CODEC_EF=1; SB: brief
+#                       G2.5, head and accumulated bulk coded as SB, not with XDC_CODEC_LEAN): two clocks
 #                       (analysis/2026-12-22-codec-two-clock). The head (rank bins 0-1 for h=1, 0-2 for h=2,
 #                       0-3 for h=5, 0-4 for h=10, 0-5 for h=25, 0-6 for h=50)
 #                       is sent every coded step, the bulk only every k-th coded step (accumulated in between,
 #                       per datacenter); mode burst applies a bulk when it arrives, hold applies 1/k of it in
 #                       the send step and the k-1 steps after it. k=1 burst = plain B+EF. Run name tag
 #                       "-ck<k>h<h><b|h>" after the ef tag
-#                       XDC_CODEC_LINK [] <h>:<mode>:<pattern> (needs XDC_CODEC=B:* and XDC_CODEC_EF=1, not with
+#                       XDC_CODEC_LINK [] <h>:<mode>:<pattern> (needs XDC_CODEC=B:* or X and XDC_CODEC_EF=1, not with
 #                       XDC_CODEC_CLOCK or XDC_CODEC_RC_EVERY, XDC_CODEC_LEAN=1 only with <h>:acc:lag:<d>;
 #                       analysis/2026-12-25-adaptive-link-codec): link impairments on the two
 #                       clocks' burst path. h = head as for the clock; mode acc (what was not delivered is sent
@@ -531,15 +546,31 @@ XDC_CODEC_CLOCK=${XDC_CODEC_CLOCK:-}
 XDC_CODEC_BINS_EVERY=${XDC_CODEC_BINS_EVERY:-0}; XDC_CODEC_RC_EVERY=${XDC_CODEC_RC_EVERY:-0}; XDC_CODEC_LEAN=${XDC_CODEC_LEAN:-0}
 [[ $XDC_CODEC_BINS_EVERY =~ ^[0-9]+$ && $XDC_CODEC_RC_EVERY =~ ^[0-9]+$ && $XDC_CODEC_LEAN =~ ^[01]$ ]] \
     || { echo "XDC_CODEC_BINS_EVERY and XDC_CODEC_RC_EVERY must be integers >= 0, XDC_CODEC_LEAN 0 or 1"; exit 1; }
-if [ "$XDC_CODEC_BINS_EVERY$XDC_CODEC_RC_EVERY" != 00 ]; then
-    [[ $XDC_CODEC == B:* ]] || { echo "XDC_CODEC_BINS_EVERY / XDC_CODEC_RC_EVERY need XDC_CODEC=B:<alpha>"; exit 1; }
+if [ "$XDC_CODEC_RC_EVERY" != 0 ]; then
+    [[ $XDC_CODEC == B:* ]] || { echo "XDC_CODEC_RC_EVERY needs XDC_CODEC=B:<alpha>"; exit 1; }
+fi
+if [ "$XDC_CODEC_BINS_EVERY" != 0 ]; then   # brief G2.3: B, S, SB, X (xdc_nb CSV; scheme B also xdc_bins)
+    [[ $XDC_CODEC == B:* || $XDC_CODEC = S || $XDC_CODEC = SB || $XDC_CODEC = X ]] \
+        || { echo "XDC_CODEC_BINS_EVERY needs XDC_CODEC=B:<alpha>, S, SB or X"; exit 1; }
+    [[ $XDC_CODEC == B:* || $XDC_CODEC_LEAN = 0 ]] || { echo "XDC_CODEC_BINS_EVERY with XDC_CODEC_LEAN=1 needs XDC_CODEC=B:<alpha>"; exit 1; }
 fi
 [ "$XDC_CODEC_LEAN" = 0 ] || [ -n "$XDC_CODEC" ] || { echo "XDC_CODEC_LEAN=1 needs XDC_CODEC"; exit 1; }
+XDC_CODEC_BASIS_EVERY=${XDC_CODEC_BASIS_EVERY:-1}; XDC_CODEC_LAGS=${XDC_CODEC_LAGS:-0}   # brief G4 / G0
+[[ $XDC_CODEC_BASIS_EVERY =~ ^[1-9][0-9]*$ && $XDC_CODEC_LAGS =~ ^[01]$ ]] \
+    || { echo "XDC_CODEC_BASIS_EVERY must be an integer >= 1, XDC_CODEC_LAGS 0 or 1"; exit 1; }
+if [ "$XDC_CODEC_BASIS_EVERY" != 1 ]; then
+    { [[ $XDC_CODEC == B:* || $XDC_CODEC = SB || $XDC_CODEC == N:* ]] && [ -z "${XDC_CODEC_CLOCK:-}" ] && [ -z "${XDC_CODEC_LINK:-}" ]; } \
+        || { echo "XDC_CODEC_BASIS_EVERY needs XDC_CODEC=B:<alpha>, SB or N:<group>:<lambda>, without XDC_CODEC_CLOCK / XDC_CODEC_LINK"; exit 1; }
+fi
+if [ "$XDC_CODEC_LAGS" = 1 ]; then
+    [ -n "$XDC_CODEC" ] && [ "$XDC_CODEC_LEAN" = 0 ] || { echo "XDC_CODEC_LAGS=1 needs XDC_CODEC and no XDC_CODEC_LEAN"; exit 1; }
+fi
 if [ -n "$XDC_CODEC_CLOCK" ]; then
     [[ $XDC_CODEC_CLOCK =~ ^[1-9][0-9]*:(1|2|5|10|25|50):(burst|hold)$ ]] \
         || { echo "XDC_CODEC_CLOCK must be <k>:<h>:<mode> (k >= 1, h 1, 2, 5, 10, 25 or 50, mode burst or hold), got '$XDC_CODEC_CLOCK'"; exit 1; }
-    { [[ $XDC_CODEC == B:* ]] && [ "$XDC_CODEC_EF" = 1 ]; } \
-        || { echo "XDC_CODEC_CLOCK needs XDC_CODEC=B:<alpha> and XDC_CODEC_EF=1"; exit 1; }
+    { [[ $XDC_CODEC == B:* || $XDC_CODEC = SB ]] && [ "$XDC_CODEC_EF" = 1 ]; } \
+        || { echo "XDC_CODEC_CLOCK needs XDC_CODEC=B:<alpha> or SB and XDC_CODEC_EF=1"; exit 1; }
+    [[ $XDC_CODEC != SB || $XDC_CODEC_LEAN = 0 ]] || { echo "XDC_CODEC=SB with XDC_CODEC_CLOCK takes no XDC_CODEC_LEAN (brief G2.5)"; exit 1; }
 fi
 XDC_CODEC_LINK=${XDC_CODEC_LINK:-}
 if [ -n "$XDC_CODEC_LINK" ]; then
@@ -558,8 +589,10 @@ if [ -n "$XDC_CODEC_LINK" ]; then
         XDC_LPP=${XDC_LPAT##*:}
         awk -v p="$XDC_LPP" 'BEGIN { exit !(p + 0 >= 0 && p + 0 < 1) }' || { echo "XDC_CODEC_LINK: p needs 0 <= p < 1, got '$XDC_CODEC_LINK'"; exit 1; }
     fi
-    { [[ $XDC_CODEC == B:* ]] && [ "$XDC_CODEC_EF" = 1 ] && [ -z "$XDC_CODEC_CLOCK" ] && [ "$XDC_CODEC_RC_EVERY" = 0 ]; } \
-        || { echo "XDC_CODEC_LINK needs XDC_CODEC=B:<alpha> and XDC_CODEC_EF=1, and takes no XDC_CODEC_CLOCK or XDC_CODEC_RC_EVERY"; exit 1; }
+    { [[ $XDC_CODEC == B:* || $XDC_CODEC = X ]] && [ "$XDC_CODEC_EF" = 1 ] && [ -z "$XDC_CODEC_CLOCK" ] && [ "$XDC_CODEC_RC_EVERY" = 0 ]; } \
+        || { echo "XDC_CODEC_LINK needs XDC_CODEC=B:<alpha> or X and XDC_CODEC_EF=1, and takes no XDC_CODEC_CLOCK or XDC_CODEC_RC_EVERY"; exit 1; }
+    [ "$XDC_CODEC" != X ] || { [[ $XDC_CODEC_LINK =~ ^[0-9]+:acc:(per:1|lag:[1-9][0-9]*|headlag:[1-9][0-9]*|alllag:[1-9][0-9]*|headlag:[1-9][0-9]*\+lag:[1-9][0-9]*)$ ]] && [ "$XDC_CODEC_LEAN" = 0 ]; } \
+        || { echo "XDC_CODEC=X takes XDC_CODEC_LINK <h>:acc:per:1, lag:<d>, headlag:<d>, alllag:<d> or headlag:<dh>+lag:<db> only, without XDC_CODEC_LEAN (brief G1.1), got '$XDC_CODEC_LINK'"; exit 1; }
     [ "$XDC_CODEC_LEAN" = 0 ] || [[ $XDC_CODEC_LINK =~ ^[0-9]+:acc:lag:[1-9][0-9]*$ ]] \
         || { echo "XDC_CODEC_LEAN=1 takes only XDC_CODEC_LINK=<h>:acc:lag:<d> (2026-12-27), got '$XDC_CODEC_LINK'"; exit 1; }
 fi
@@ -651,6 +684,12 @@ if [ -n "$XDC_CODEC_SNAP" ]; then
       && [ -z "$XDC_CODEC_LINK_MEXTRAP" ] && [ -z "$XDC_CODEC_LINK_HEXTRAP" ] \
         || { echo "XDC_CODEC_SNAP does not go with XDC_CODEC_LINK_GAP=head, XDC_CODEC_LINK_CATCHUP or an extrapolation"; exit 1; }
 fi
+if [ "$XDC_CODEC" = X ] && [ -n "$XDC_CODEC_LINK" ]; then   # brief G1.1: the pass-through is wired for the plain patterns only
+    [ "${XDC_CODEC_LINK_GAP:-full}" = full ] && [ -z "${XDC_CODEC_LINK_CATCHUP:-}" ] && [ -z "$XDC_CODEC_LINK_EXTRAP" ] \
+      && [ -z "$XDC_CODEC_LINK_MEXTRAP" ] && [ -z "$XDC_CODEC_LINK_HEXTRAP" ] && [ -z "$XDC_CODEC_SNAP" ] \
+      && [ "${XDC_CODEC_LINK_DARK:-step}" = step ] && (( XDC_CODEC_LINK_AVG == 0 )) \
+        || { echo "XDC_CODEC=X with XDC_CODEC_LINK takes no XDC_CODEC_LINK_GAP=head, CATCHUP, an extrapolation, SNAP, DARK=hold or AVG"; exit 1; }
+fi
 if [ "$XDC_CODEC_LEAN" = 1 ] && [ -n "$XDC_CODEC_LINK" ]; then   # 2026-12-27: lean wired and tested for plain lag:<d> only
     [ "${XDC_CODEC_LINK_GAP:-full}" = full ] && [ -z "${XDC_CODEC_LINK_CATCHUP:-}" ] && [ -z "$XDC_CODEC_LINK_EXTRAP" ] \
       && [ -z "$XDC_CODEC_LINK_MEXTRAP" ] && [ -z "$XDC_CODEC_LINK_HEXTRAP" ] && [ -z "$XDC_CODEC_SNAP" ] \
@@ -659,8 +698,8 @@ if [ "$XDC_CODEC_LEAN" = 1 ] && [ -n "$XDC_CODEC_LINK" ]; then   # 2026-12-27: l
         || { echo "XDC_CODEC_LEAN=1 with XDC_CODEC_LINK takes no XDC_CODEC_LINK_GAP=head, CATCHUP, EXTRAP, MEXTRAP, HEXTRAP, DARK=hold, AVG, XDC_CODEC_SNAP or XDC_ADAM"; exit 1; }
 fi
 if [ -n "$XDC_CODEC" ]; then
-    [[ $XDC_CODEC =~ ^[BE]:[0-9]*\.?[0-9]+$ || $XDC_CODEC =~ ^N:[TUMLW]:[0-9]*\.?[0-9]+$ || $XDC_CODEC = S || $XDC_CODEC =~ ^[KR]:[0-9]*\.?[0-9]+$ ]] \
-        || { echo "XDC_CODEC must be B:<alpha>, E:<alpha>, N:<group>:<lambda> (group T, U, M, L or W), S, K:<frac> or R:<frac>, got '$XDC_CODEC'"; exit 1; }
+    [[ $XDC_CODEC =~ ^[BE]:[0-9]*\.?[0-9]+$ || $XDC_CODEC =~ ^N:[TUMLW]:[0-9]*\.?[0-9]+$ || $XDC_CODEC = S || $XDC_CODEC = SB || $XDC_CODEC = X || $XDC_CODEC =~ ^[KR]:[0-9]*\.?[0-9]+$ ]] \
+        || { echo "XDC_CODEC must be B:<alpha>, E:<alpha>, N:<group>:<lambda> (group T, U, M, L or W), S, SB, X, K:<frac> or R:<frac>, got '$XDC_CODEC'"; exit 1; }
     if [[ $XDC_CODEC == [KR]:* ]]; then
         awk -v f="${XDC_CODEC#?:}" 'BEGIN { exit !(f + 0 > 0 && f + 0 <= 1) }' || { echo "XDC_CODEC=$XDC_CODEC: the fraction must be in (0, 1]"; exit 1; }
     fi
@@ -1052,6 +1091,7 @@ fi
 if [ "$GRADSTAT_FULL" = 1 ]; then OPT_TAG+="-gradstat"; fi
 if [ "$GRADSTAT_NORMS" = 1 ]; then OPT_TAG+="-gnorms"; fi
 if [ -n "$XDC_CODEC" ]; then OPT_TAG+="-xdc${XDC_CODEC//:/}"; [ "$XDC_CODEC_EF" = 1 ] && OPT_TAG+="ef"; fi
+[ -n "$XDC_CODEC" ] && [ "$XDC_CODEC_BASIS_EVERY" != 1 ] && OPT_TAG+="-bk$XDC_CODEC_BASIS_EVERY"   # brief G4
 if [ -n "$XDC_CODEC_CLOCK" ]; then   # -ck<k>h<h><b|h>
     IFS=: read -r XDC_CK XDC_CH XDC_CM <<< "$XDC_CODEC_CLOCK"; OPT_TAG+="-ck${XDC_CK}h${XDC_CH}${XDC_CM:0:1}"
 fi
@@ -1243,6 +1283,22 @@ if [ -n "${SRC_SNAPSHOT:-}" ]; then   # reuse an older snapshot (and its job bod
         grep -qs encode_k "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
             || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC=S / K / R (xdc-codec of 2026-12-24, stage 2, or later)"; exit 1; }
     fi
+    if [ "$XDC_CODEC" = SB ]; then
+        grep -qs encode_sb "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC=SB (xdc-codec of 2026-12-27, brief F2, or later)"; exit 1; }
+    fi
+    if [ "$XDC_CODEC" = X ] || { [ "$XDC_CODEC_BINS_EVERY" != 0 ] && [[ $XDC_CODEC != B:* ]]; }; then
+        grep -qs encode_link_x "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC=X and no per-bin N error CSV (xdc-codec of 2026-12-28, brief G, or later)"; exit 1; }
+    fi
+    if [ "$XDC_CODEC" = SB ] && [ -n "$XDC_CODEC_CLOCK" ]; then   # brief G2.5
+        grep -qs encode_two_clock_sb "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC=SB with XDC_CODEC_CLOCK (xdc-codec of 2026-12-28, brief G2.5, or later)"; exit 1; }
+    fi
+    if [ "$XDC_CODEC_BASIS_EVERY$XDC_CODEC_LAGS" != 10 ]; then   # brief G4 / G0
+        grep -qs G_FIELDS "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch && grep -qs -e --xdc-codec-lags "$SRC/train/pretrain.py" \
+            || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC_BASIS_EVERY / XDC_CODEC_LAGS (xdc-codec of 2026-12-28, brief G round 2, or later)"; exit 1; }
+    fi
     if [[ $XDC_CODEC == N:* ]] || { [ -n "$XDC_CODEC_CLOCK" ] && [[ ! $XDC_CODEC_CLOCK =~ ^[0-9]+:(1|5): ]]; }; then
         grep -qs NOISE_GROUPS "$SRC"/patches/optional/xdc-codec/megatron-lm/*.patch \
             || { echo "SRC_SNAPSHOT: $SRC has no XDC_CODEC=N and no clock heads but 1 and 5 (xdc-codec of 2026-12-24 or later)"; exit 1; }
@@ -1311,6 +1367,8 @@ if [ -n "$XDC_CODEC" ]; then
     [ -n "$XDC_CODEC_LINK_HEXTRAP" ] && TRAIN_ARGS+=(--xdc-codec-link-hextrap "$XDC_CODEC_LINK_HEXTRAP")
     [ -n "$XDC_CODEC_SNAP" ] && TRAIN_ARGS+=(--xdc-codec-snap "$XDC_CODEC_SNAP")
     [ "$XDC_CODEC_BINS_EVERY" = 0 ] || TRAIN_ARGS+=(--xdc-codec-bins-every "$XDC_CODEC_BINS_EVERY")
+    [ "$XDC_CODEC_BASIS_EVERY" = 1 ] || TRAIN_ARGS+=(--xdc-codec-basis-every "$XDC_CODEC_BASIS_EVERY")   # brief G4
+    [ "$XDC_CODEC_LAGS" = 0 ] || TRAIN_ARGS+=(--xdc-codec-lags)   # brief G0
     [ "$XDC_CODEC_RC_EVERY" = 0 ] || TRAIN_ARGS+=(--xdc-codec-rc-every "$XDC_CODEC_RC_EVERY")
     [ "$XDC_CODEC_LEAN" = 0 ] || TRAIN_ARGS+=(--xdc-codec-lean)
 fi

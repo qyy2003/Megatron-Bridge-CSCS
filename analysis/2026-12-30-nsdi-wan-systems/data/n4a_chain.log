@@ -1,0 +1,10 @@
+2026-12-30 11:04:58 start: pid 211144 on daint-ln003; long runs: 5758018 L10 5758019 L30 5758020 L100 5758021 L30avg 
+2026-12-30 12:58:08 unit-rerun: submitted 5759399 after 112 refusals
+2026-12-30 12:58:08   5759399: Requeue=0 TimeLimit=00:10:00 Partition=debug ExcNodeList=nid006554 NumNodes=1 
+2026-12-30 13:01:08 unit-rerun 5759399: COMPLETED 0:0; CHECK PASS (rank 0) 55, CHECK FAIL 0, ALL PASSED: yes
+2026-12-30 13:46:00 L5-smoke: submitted 5759952 after 44 refusals
+2026-12-30 13:46:00   5759952: Requeue=0 TimeLimit=00:20:00 Partition=debug ExcNodeList=nid[005393,005563,005587,005597,005690,005849,005873,005933,005947,006554] NumNodes=2 
+2026-12-30 14:03:03 L5-smoke 5759952: COMPLETED 0:0 (log /iopsstor/scratch/cscs/yqin/Megatron-Bridge-CSCS/logs/mbcscs-train-q35-0.8b-gbs512to2560-sl4096-muon-zero1-spec-adapt0x1-loc5e0.7b0.9-gdp2-max1000-smoke-from500-5759952.log)
+2026-12-30 14:41:47 L30-fast8: submitted 5760807 after 38 refusals
+2026-12-30 14:41:47   5760807: Requeue=0 TimeLimit=00:28:00 Partition=debug ExcNodeList=nid[005393,005563,005587,005597,005690,005849,005873,005933,005947,006554] NumNodes=8 
+2026-12-30 14:41:47 L30-fast8 5760807 submitted; chain done

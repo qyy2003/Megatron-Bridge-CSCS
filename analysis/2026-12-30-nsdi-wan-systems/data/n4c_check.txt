@@ -1,0 +1,18 @@
+pack/unpack round trip, 8 bits x 3: bitwise OK
+pack/unpack round trip, 15 bits x 3: bitwise OK
+pack/unpack round trip, 64 bits x 3: bitwise OK
+pack/unpack round trip, 1001 bits x 3: bitwise OK
+| m x n | B | basis batched = reference (|U|, Y, tau, d bitwise; signs consistent) | fwd rel err | quantiser on ref C: scales / signs / message bitwise | sign flips (fast C) | scale rel err | inv rel err | X_hat rel err (ref basis / batched basis) | zeros in C | pass |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 x 64 | 3 | bitwise | 8.4e-08 | bitwise | 0 / 192 | 6.5e-08 | 3.4e-08 | 7.2e-08 / 7.2e-08 | 0 | OK |
+| 3 x 5 | 2 | bitwise | 1.0e-07 | bitwise | 0 / 30 | 1.4e-07 | 9.3e-08 | 1.3e-07 / 1.3e-07 | 0 | OK |
+| 8 x 8 | 3 | bitwise | 1.6e-07 | bitwise | 0 / 192 | 1.5e-07 | 1.6e-07 | 1.9e-07 / 1.9e-07 | 0 | OK |
+| 16 x 40 | 3 | bitwise | 2.4e-07 | bitwise | 0 / 1920 | 1.2e-07 | 2.8e-07 | 2.9e-07 / 2.9e-07 | 0 | OK |
+| 64 x 256 | 2 | bitwise | 4.2e-07 | bitwise | 0 / 32768 | 7.4e-08 | 4.7e-07 | 4.7e-07 / 4.7e-07 | 0 | OK |
+| 100 x 300 | 2 | bitwise | 5.2e-07 | bitwise | 0 / 60000 | 1.0e-07 | 5.8e-07 | 5.8e-07 / 5.8e-07 | 0 | OK |
+| 512 x 2048 | 2 | max diff 1.5e-08 | 1.0e-06 | bitwise | 1 / 2097152 | 9.0e-08 | 1.2e-06 | 1.4e-03 / 1.4e-03 | 0 | OK |
+| 1024 x 3584 | 1 | bitwise | 8.5e-07 | bitwise | 1 / 3670016 | 0.0e+00 | 1.2e-06 | 1.1e-03 / 1.1e-03 | 0 | OK |
+| 2048 x 12352 | 1 | bitwise | 2.0e-06 | bitwise | 15 / 25296896 | 0.0e+00 | 2.3e-06 | 1.6e-03 / 1.6e-03 | 0 | OK |
+| 4096 x 12288 | 1 | bitwise | 3.1e-06 | bitwise | 40 / 50331648 | 0.0e+00 | 3.4e-06 | 1.8e-03 / 1.7e-03 | 0 | OK |
+Tolerances: basis |U|, Y, tau within 1e-5 and U's column signs = d's; quantiser bitwise (or scales within 1 ulp: float64 summation order); forward / inverse transform relative error <= 2e-5 (fp32: compact-WY GEMMs and cuSOLVER ormqr sum the same products in a different order); sign flips <= 1e-4 of the coefficients (only rounding-level coefficients can flip; the X_hat difference is these flips); bin scales within 1e-5; no exact zeros in C (1 bit cannot send sign 0).
+N4C CHECK PASSED

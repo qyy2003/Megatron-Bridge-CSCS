@@ -1,0 +1,18 @@
+2026-12-30 10:59:10 start: pid 144036 on daint-ln003
+2026-12-30 10:59:10 mbcscs-n4c-check: submission refused (1), again every 60 s
+2026-12-30 11:14:18 mbcscs-n4c-check: submission refused (16), again every 60 s
+2026-12-30 11:29:27 mbcscs-n4c-check: submission refused (31), again every 60 s
+2026-12-30 11:44:34 mbcscs-n4c-check: submission refused (46), again every 60 s
+2026-12-30 11:59:43 mbcscs-n4c-check: submission refused (61), again every 60 s
+2026-12-30 12:07:48 mbcscs-n4c-check: submitted 5758749 after 68 refusals (log logs/mbcscs-n4c-check-5758749.log)
+2026-12-30 12:26:53 mbcscs-n4c-check: 5758749 left the queue:  COMPLETED 12:24:56 00:00:52 0:0 
+2026-12-30 12:26:53 mbcscs-n4c-bench1: submission refused (1), again every 60 s
+2026-12-30 12:42:03 mbcscs-n4c-bench1: submission refused (16), again every 60 s
+2026-12-30 12:57:13 mbcscs-n4c-bench1: submission refused (31), again every 60 s
+2026-12-30 13:12:21 mbcscs-n4c-bench1: submission refused (46), again every 60 s
+2026-12-30 13:27:30 mbcscs-n4c-bench1: submission refused (61), again every 60 s
+2026-12-30 13:36:33 mbcscs-n4c-bench1: submitted 5759837 after 69 refusals (log logs/mbcscs-n4c-bench1-5759837.log)
+2026-12-30 13:38:33 mbcscs-n4c-bench1: 5759837 left the queue:  COMPLETED 13:36:43 00:01:41 0:0 
+2026-12-30 13:38:34 mbcscs-n4c-bench2: submitted 5759855 after 0 refusals (log logs/mbcscs-n4c-bench2-5759855.log)
+2026-12-30 13:46:34 mbcscs-n4c-bench2: 5759855 left the queue:  COMPLETED 13:42:46 00:03:09 0:0 
+2026-12-30 13:46:34 list done

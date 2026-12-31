@@ -1,0 +1,21 @@
+2026-12-30 10:35:33 start: pid 289725 on daint-ln003, items: unit FC-smoke FC-fast8 BH-fast8 BO-fast8
+2026-12-30 10:35:33 unit: submission refused (1), again every 60 s
+2026-12-30 10:44:39 unit: submitted 5757539 after 9 refusals; Requeue=0 TimeLimit=00:15:00 Partition=debug ExcNodeList=nid006554 NumNodes=1 
+2026-12-30 10:53:41 unit: 5757539 left the queue:  COMPLETED 0:0 10:51:56 00:01:33 
+2026-12-30 10:53:42 FC-smoke: submitted 5757938 after 0 refusals; Requeue=0 TimeLimit=00:30:00 Partition=debug ExcNodeList=nid[005393,005563,005587,005597,005690,005849,005873,005933,006554] NumNodes=2 
+2026-12-30 11:06:43 FC-smoke: 5757938 left the queue:  COMPLETED 0:0 10:56:44 00:08:52 
+2026-12-30 11:06:45 FC-fast8: submission refused (1), again every 60 s
+2026-12-30 11:22:03 FC-fast8: submission refused (16), again every 60 s
+2026-12-30 11:37:23 FC-fast8: submission refused (31), again every 60 s
+2026-12-30 11:52:43 FC-fast8: submission refused (46), again every 60 s
+2026-12-30 12:08:01 FC-fast8: submission refused (61), again every 60 s
+2026-12-30 12:23:20 FC-fast8: submission refused (76), again every 60 s
+2026-12-30 12:33:33 FC-fast8: submitted 5759080 after 85 refusals; Requeue=0 TimeLimit=00:28:00 Partition=debug ExcNodeList=nid[005393,005563,005587,005597,005690,005849,005873,005933,006554] NumNodes=8 
+2026-12-30 14:42:09 FC-fast8: 5759080 left the queue:  COMPLETED 0:0 14:14:02 00:27:07 
+2026-12-30 14:42:11 BH-fast8: submission refused (1), again every 60 s
+2026-12-30 14:57:26 BH-fast8: submission refused (16), again every 60 s
+2026-12-30 15:08:39 BH-fast8: submitted 5761115 after 26 refusals; Requeue=0 TimeLimit=00:28:00 Partition=debug ExcNodeList=nid[005393,005563,005587,005597,005690,005849,005873,005933,005947,006554] NumNodes=8 
+2026-12-30 16:02:53 BH-fast8: 5761115 left the queue:  COMPLETED 0:0 15:34:36 00:27:00 
+2026-12-30 16:02:55 BO-fast8: submitted 5761931 after 0 refusals; Requeue=0 TimeLimit=00:28:00 Partition=debug ExcNodeList=nid[005393,005435,005587,005597,005690,005849,005873,005933,005947,006428,006438,006554] NumNodes=8 
+2026-12-30 17:17:05 BO-fast8: 5761931 left the queue:  COMPLETED 0:0 16:49:01 00:26:51 
+2026-12-30 17:17:05 list done

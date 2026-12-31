@@ -1,0 +1,2324 @@
+{
+ "A": {
+  "job": 5758113,
+  "t0": 17.640749999999997,
+  "per_step": {
+   "1501": {
+    "rtt": 0.0,
+    "local": false,
+    "t_step": 349.6245,
+    "loss": 2.028158,
+    "s0": {
+     "launches": [
+      797,
+      797
+     ],
+     "aux": [
+      672,
+      672
+     ],
+     "t_aux_s": 6.8135225,
+     "t_cross_s": 11.6133300625
+    },
+    "s1": {
+     "launches": [
+      665,
+      665
+     ],
+     "aux": [
+      640,
+      640
+     ],
+     "t_aux_s": 4.2088934375,
+     "t_cross_s": 8.8855
+    }
+   },
+   "1502": {
+    "rtt": 0.0,
+    "local": false,
+    "t_step": 17.8785,
+    "loss": 2.008376,
+    "s0": {
+     "launches": [
+      797,
+      797
+     ],
+     "aux": [
+      672,
+      672
+     ],
+     "t_aux_s": 1.290154875,
+     "t_cross_s": 2.247116125
+    },
+    "s1": {
+     "launches": [
+      665,
+      665
+     ],
+     "aux": [
+      640,
+      640
+     ],
+     "t_aux_s": 1.0746868125,
+     "t_cross_s": 2.1435445
+    }
+   },
+   "1503": {
+    "rtt": 0.0,
+    "local": false,
+    "t_step": 17.7108,
+    "loss": 2.06593,
+    "s0": {
+     "launches": [
+      797,
+      797
+     ],
+     "aux": [
+      672,
+      672
+     ],
+     "t_aux_s": 1.2458354999999999,
+     "t_cross_s": 2.06565025
+    },
+    "s1": {
+     "launches": [
+      665,
+      665
+     ],
+     "aux": [
+      640,
+      640
+     ],
+     "t_aux_s": 0.9591216875,
+     "t_cross_s": 1.9242440625
+    }
+   },
+   "1504": {
+    "rtt": 50.0,
+    "local": false,
+    "t_step": 58.152699999999996,
+    "loss": 2.013901,
+    "s0": {
+     "launches": [
+      797,
+      797
+     ],
+     "aux": [
+      672,
+      672
+     ],
+     "t_aux_s": 34.6903220625,
+     "t_cross_s": 46.8392926875
+    },
+    "s1": {
+     "launches": [
+      665,
+      665
+     ],
+     "aux": [
+      640,
+      640
+     ],
+     "t_aux_s": 32.720528,
+     "t_cross_s": 40.010650999999996
+    }
+   },
+   "1505": {
+    "rtt": 50.0,
+    "local": false,
+    "t_step": 58.2301,
+    "loss": 2.063743,
+    "s0": {
+     "launches": [
+      797,
+      797
+     ],
+     "aux": [
+      672,
+      672
+     ],
+     "t_aux_s": 34.631765625,
+     "t_cross_s": 46.746578
+    },
+    "s1": {
+     "launches": [
+      665,
+      665
+     ],
+     "aux": [
+      640,
+      640
+     ],
+     "t_aux_s": 32.700932,
+     "t_cross_s": 40.1006665
+    }
+   },
+   "1506": {
+    "rtt": 10.0,
+    "local": false,
+    "t_step": 25.5407,
+    "loss": 1.993831,
+    "s0": {
+     "launches": [
+      797,
+      797
+     ],
+     "aux": [
+      672,
+      672
+     ],
+     "t_aux_s": 7.7983393125000005,
+     "t_cross_s": 10.8459176875
+    },
+    "s1": {
+     "launches": [
+      665,
+      665
+     ],
+     "aux": [
+      640,
+      640
+     ],
+     "t_aux_s": 7.1840101875,
+     "t_cross_s": 9.318796749999999
+    }
+   },
+   "1507": {
+    "rtt": 10.0,
+    "local": false,
+    "t_step": 25.895400000000002,
+    "loss": 2.005418,
+    "s0": {
+     "launches": [
+      797,
+      797
+     ],
+     "aux": [
+      672,
+      672
+     ],
+     "t_aux_s": 8.219349,
+     "t_cross_s": 11.283880625000002
+    },
+    "s1": {
+     "launches": [
+      665,
+      665
+     ],
+     "aux": [
+      640,
+      640
+     ],
+     "t_aux_s": 7.2216941875,
+     "t_cross_s": 9.3607214375
+    }
+   },
+   "1508": {
+    "rtt": 1.0,
+    "local": false,
+    "t_step": 18.991400000000002,
+    "loss": 2.060783,
+    "s0": {
+     "launches": [
+      797,
+      797
+     ],
+     "aux": [
+      672,
+      672
+     ],
+     "t_aux_s": 2.389629125,
+     "t_cross_s": 3.346698
+    },
+    "s1": {
+     "launches": [
+      665,
+      665
+     ],
+     "aux": [
+      640,
+      640
+     ],
+     "t_aux_s": 1.735136,
+     "t_cross_s": 2.7362763125000003
+    }
+   },
+   "1509": {
+    "rtt": 1.0,
+    "local": false,
+    "t_step": 17.9552,
+    "loss": 1.972823,
+    "s0": {
+     "launches": [
+      797,
+      797
+     ],
+     "aux": [
+      672,
+      672
+     ],
+     "t_aux_s": 1.6906516875,
+     "t_cross_s": 2.6854973125000003
+    },
+    "s1": {
+     "launches": [
+      665,
+      665
+     ],
+     "aux": [
+      640,
+      640
+     ],
+     "t_aux_s": 1.4117885625,
+     "t_cross_s": 2.45407
+    }
+   },
+   "1510": {
+    "rtt": 1.0,
+    "local": false,
+    "t_step": 18.1629,
+    "loss": 2.072882,
+    "s0": {
+     "launches": [
+      797,
+      797
+     ],
+     "aux": [
+      672,
+      672
+     ],
+     "t_aux_s": 1.793196875,
+     "t_cross_s": 2.825595
+    },
+    "s1": {
+     "launches": [
+      665,
+      665
+     ],
+     "aux": [
+      640,
+      640
+     ],
+     "t_aux_s": 1.4265538125000001,
+     "t_cross_s": 2.5040164375
+    }
+   },
+   "1511": {
+    "rtt": 0.0,
+    "local": false,
+    "t_step": 17.492099999999997,
+    "loss": 1.997659,
+    "s0": {
+     "launches": [
+      797,
+      797
+     ],
+     "aux": [
+      672,
+      672
+     ],
+     "t_aux_s": 1.1483535624999999,
+     "t_cross_s": 1.965071125
+    },
+    "s1": {
+     "launches": [
+      665,
+      665
+     ],
+     "aux": [
+      640,
+      640
+     ],
+     "t_aux_s": 0.9308540000000001,
+     "t_cross_s": 1.8823966250000002
+    }
+   },
+   "1512": {
+    "rtt": 0.0,
+    "local": false,
+    "t_step": 17.4816,
+    "loss": 1.984718,
+    "s0": {
+     "launches": [
+      798,
+      798
+     ],
+     "aux": [
+      672,
+      672
+     ],
+     "t_aux_s": 1.136223875,
+     "t_cross_s": 1.9689280624999999
+    },
+    "s1": {
+     "launches": [
+      666,
+      666
+     ],
+     "aux": [
+      640,
+      640
+     ],
+     "t_aux_s": 0.9510615,
+     "t_cross_s": 1.9500331875
+    }
+   }
+  },
+  "grad_bytes_per_direction": {
+   "1502": 72528676864,
+   "1503": 72528676864,
+   "1511": 72528676864,
+   "1512": 72528676864
+  },
+  "table": {
+   "0": {
+    "loss-logging | barrier[32] @ log_utils.py:barrier_and_log < train.py:checkpoint_and_decide_exit": {
+     "launch": [
+      0,
+      1,
+      0.25
+     ],
+     "calls": [
+      0,
+      1,
+      0.25
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      0.0,
+      0.192,
+      0.044453124999999996
+     ],
+     "tmax": [
+      0.0,
+      0.192,
+      0.044453124999999996
+     ]
+    },
+    "loss-logging | barrier[32] @ timers.py:start < timers.py:elapsed": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      0.169,
+      0.242,
+      0.20400000000000001
+     ],
+     "tmax": [
+      0.169,
+      0.242,
+      0.20400000000000001
+     ]
+    },
+    "control | all_gather[32] @ sig_utils.py:all_gather_item < sig_utils.py:signals_received": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      128,
+      128,
+      128
+     ],
+     "t": [
+      0.339,
+      0.879,
+      0.533453125
+     ],
+     "tmax": [
+      0.339,
+      0.879,
+      0.533453125
+     ]
+    },
+    "other | all_gather_into_tensor[32] @ pretrain.py:on_train_step_end < callbacks.py:fire": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      128,
+      128,
+      128
+     ],
+     "t": [
+      0.287,
+      87.067,
+      59.929390625
+     ],
+     "tmax": [
+      0.287,
+      87.067,
+      59.929390625
+     ]
+    },
+    "loss-logging | barrier[32] @ timers.py:stop < timers.py:elapsed": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      3.503,
+      4.952,
+      4.33728125
+     ],
+     "tmax": [
+      3.503,
+      4.952,
+      4.33728125
+     ]
+    },
+    "control | all_gather_into_tensor[32] @ timers.py:_get_elapsed_time_all_ranks < timers.py:_get_global_min_max_time": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      1536,
+      1536,
+      1536
+     ],
+     "t": [
+      1.659,
+      4.115,
+      2.458875
+     ],
+     "tmax": [
+      1.659,
+      4.115,
+      2.458875
+     ]
+    },
+    "moe-logging | all_reduce[16] @ moe_logging.py:_sync_metrics < moe_logging.py:report": {
+     "launch": [
+      2,
+      2,
+      2
+     ],
+     "calls": [
+      2,
+      2,
+      2
+     ],
+     "bytes": [
+      328,
+      328,
+      328
+     ],
+     "t": [
+      0.268,
+      5.422,
+      4.217140625
+     ],
+     "tmax": [
+      0.142,
+      5.205,
+      4.078640625
+     ]
+    },
+    "grad-param | all_reduce[2] @ param_and_grad_buffer.py:start_grad_sync < param_and_grad_buffer.py:register_grad_ready": {
+     "launch": [
+      0,
+      0,
+      0
+     ],
+     "calls": [
+      108,
+      108,
+      108
+     ],
+     "bytes": [
+      4605434496,
+      4605434496,
+      4605434496
+     ],
+     "t": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "tmax": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "moe-aux | all_reduce[16] @ mappings.py:_reduce < mappings.py:forward": {
+     "launch": [
+      672,
+      672,
+      672
+     ],
+     "calls": [
+      672,
+      672,
+      672
+     ],
+     "bytes": [
+      1376256,
+      1376256,
+      1376256
+     ],
+     "t": [
+      723.032,
+      1722.135,
+      1205.141953125
+     ],
+     "tmax": [
+      17.641,
+      64.138,
+      38.208015625
+     ]
+    },
+    "grad-small | barrier[32] @ timers.py:start < finalize_model_grads.py:finalize_model_grads": {
+     "launch": [
+      4,
+      4,
+      4
+     ],
+     "calls": [
+      4,
+      4,
+      4
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      1.735,
+      264.943,
+      45.82828125
+     ],
+     "tmax": [
+      0.633,
+      263.609,
+      43.61803125
+     ]
+    },
+    "control | all_reduce[32] @ train.py:checkpoint_and_decide_exit < train.py:train": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      4,
+      4,
+      4
+     ],
+     "t": [
+      0.122,
+      0.698,
+      0.436234375
+     ],
+     "tmax": [
+      0.122,
+      0.698,
+      0.436234375
+     ]
+    },
+    "control | barrier[32] @ timers.py:start < schedules.py:forward_backward_pipelining_without_interleaving": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      0.057,
+      1.368,
+      0.87290625
+     ],
+     "tmax": [
+      0.057,
+      1.368,
+      0.87290625
+     ]
+    },
+    "loss-logging | all_gather_into_tensor[32] @ timers.py:_get_elapsed_time_all_ranks < timers.py:_get_global_min_max_time": {
+     "launch": [
+      4,
+      4,
+      4
+     ],
+     "calls": [
+      4,
+      4,
+      4
+     ],
+     "bytes": [
+      6144,
+      6144,
+      6144
+     ],
+     "t": [
+      3.4659999999999997,
+      6.095,
+      5.549453125
+     ],
+     "tmax": [
+      2.356,
+      2.743,
+      2.582734375
+     ]
+    },
+    "grad-param | coalesced[2] @ param_and_grad_buffer.py:start_grad_sync < param_and_grad_buffer.py:register_grad_ready": {
+     "launch": [
+      108,
+      108,
+      108
+     ],
+     "calls": [
+      0,
+      0,
+      0
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      486.579,
+      982.406,
+      732.13796875
+     ],
+     "tmax": [
+      85.075,
+      172.191,
+      127.869171875
+     ]
+    }
+   },
+   "1": {
+    "loss-logging | barrier[32] @ log_utils.py:barrier_and_log < train.py:checkpoint_and_decide_exit": {
+     "launch": [
+      0,
+      1,
+      0.25
+     ],
+     "calls": [
+      0,
+      1,
+      0.25
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      0.0,
+      0.211,
+      0.047328125
+     ],
+     "tmax": [
+      0.0,
+      0.211,
+      0.047328125
+     ]
+    },
+    "loss-logging | barrier[32] @ timers.py:start < timers.py:elapsed": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      0.167,
+      0.244,
+      0.203328125
+     ],
+     "tmax": [
+      0.167,
+      0.244,
+      0.203328125
+     ]
+    },
+    "control | all_gather[32] @ sig_utils.py:all_gather_item < sig_utils.py:signals_received": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      128,
+      128,
+      128
+     ],
+     "t": [
+      0.335,
+      0.882,
+      0.52246875
+     ],
+     "tmax": [
+      0.335,
+      0.882,
+      0.52246875
+     ]
+    },
+    "other | all_reduce[16] @ train.py:train_step < utils.py:wrapper": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      8,
+      8,
+      8
+     ],
+     "t": [
+      0.108,
+      20.802,
+      4.989609375
+     ],
+     "tmax": [
+      0.108,
+      20.802,
+      4.989609375
+     ]
+    },
+    "other | all_gather_into_tensor[32] @ pretrain.py:on_train_step_end < callbacks.py:fire": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      128,
+      128,
+      128
+     ],
+     "t": [
+      0.307,
+      76.3,
+      52.848734375
+     ],
+     "tmax": [
+      0.307,
+      76.3,
+      52.848734375
+     ]
+    },
+    "loss-logging | barrier[32] @ timers.py:stop < timers.py:elapsed": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      0.165,
+      2.699,
+      2.006703125
+     ],
+     "tmax": [
+      0.165,
+      2.699,
+      2.006703125
+     ]
+    },
+    "loss-logging | all_reduce[16] @ multi_token_prediction.py:reduce_metrics_in_tracker < multi_token_prediction.py:track_mtp_metrics": {
+     "launch": [
+      3,
+      3,
+      3
+     ],
+     "calls": [
+      3,
+      3,
+      3
+     ],
+     "bytes": [
+      12,
+      12,
+      12
+     ],
+     "t": [
+      0.28200000000000003,
+      2.779,
+      1.983375
+     ],
+     "tmax": [
+      0.117,
+      2.443,
+      1.633984375
+     ]
+    },
+    "control | all_gather_into_tensor[32] @ timers.py:_get_elapsed_time_all_ranks < timers.py:_get_global_min_max_time": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      1536,
+      1536,
+      1536
+     ],
+     "t": [
+      0.118,
+      4.045,
+      2.23859375
+     ],
+     "tmax": [
+      0.118,
+      4.045,
+      2.23859375
+     ]
+    },
+    "grad-param | all_reduce[2] @ param_and_grad_buffer.py:start_grad_sync < distributed_data_parallel.py:start_grad_sync": {
+     "launch": [
+      0,
+      0,
+      0
+     ],
+     "calls": [
+      4,
+      4,
+      4
+     ],
+     "bytes": [
+      4460650112,
+      4460650112,
+      4460650112
+     ],
+     "t": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "tmax": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "moe-logging | all_reduce[16] @ moe_logging.py:_sync_metrics < moe_logging.py:report": {
+     "launch": [
+      2,
+      2,
+      2
+     ],
+     "calls": [
+      2,
+      2,
+      2
+     ],
+     "bytes": [
+      328,
+      328,
+      328
+     ],
+     "t": [
+      0.22399999999999998,
+      5.44,
+      4.3007656249999995
+     ],
+     "tmax": [
+      0.119,
+      5.184,
+      4.0789375
+     ]
+    },
+    "moe-aux | all_reduce[16] @ mappings.py:_reduce < mappings.py:forward": {
+     "launch": [
+      640,
+      640,
+      640
+     ],
+     "calls": [
+      640,
+      640,
+      640
+     ],
+     "bytes": [
+      1310720,
+      1310720,
+      1310720
+     ],
+     "t": [
+      479.238,
+      1288.201,
+      978.931
+     ],
+     "tmax": [
+      4.641,
+      40.723,
+      24.24784375
+     ]
+    },
+    "grad-param | coalesced[2] @ param_and_grad_buffer.py:start_grad_sync < distributed_data_parallel.py:start_grad_sync": {
+     "launch": [
+      4,
+      4,
+      4
+     ],
+     "calls": [
+      0,
+      0,
+      0
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      205.314,
+      350.394,
+      255.201453125
+     ],
+     "tmax": [
+      172.003,
+      219.414,
+      180.51003125
+     ]
+    },
+    "grad-small | barrier[32] @ timers.py:start < finalize_model_grads.py:finalize_model_grads": {
+     "launch": [
+      4,
+      4,
+      4
+     ],
+     "calls": [
+      4,
+      4,
+      4
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      587.3570000000001,
+      752.887,
+      664.699125
+     ],
+     "tmax": [
+      343.702,
+      617.327,
+      417.844703125
+     ]
+    },
+    "control | all_reduce[32] @ train.py:checkpoint_and_decide_exit < train.py:train": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      4,
+      4,
+      4
+     ],
+     "t": [
+      0.108,
+      0.696,
+      0.4064375
+     ],
+     "tmax": [
+      0.108,
+      0.696,
+      0.4064375
+     ]
+    },
+    "control | barrier[32] @ timers.py:start < schedules.py:forward_backward_pipelining_without_interleaving": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      0.079,
+      2.089,
+      1.384484375
+     ],
+     "tmax": [
+      0.079,
+      2.089,
+      1.384484375
+     ]
+    },
+    "loss-logging | all_gather_into_tensor[32] @ timers.py:_get_elapsed_time_all_ranks < timers.py:_get_global_min_max_time": {
+     "launch": [
+      4,
+      4,
+      4
+     ],
+     "calls": [
+      4,
+      4,
+      4
+     ],
+     "bytes": [
+      6144,
+      6144,
+      6144
+     ],
+     "t": [
+      0.45099999999999996,
+      6.062,
+      5.2911875
+     ],
+     "tmax": [
+      0.125,
+      2.727,
+      2.4206875
+     ]
+    }
+   }
+  }
+ },
+ "B": {
+  "job": 5758992,
+  "t0": 17.719275,
+  "per_step": {
+   "1501": {
+    "rtt": 0.0,
+    "local": true,
+    "t_step": 344.2454,
+    "loss": 2.028158,
+    "s0": {
+     "launches": [
+      124,
+      124
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 4.6295295625
+    },
+    "s1": {
+     "launches": [
+      24,
+      24
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 4.4805030624999995
+    }
+   },
+   "1502": {
+    "rtt": 0.0,
+    "local": true,
+    "t_step": 17.9666,
+    "loss": 2.00838,
+    "s0": {
+     "launches": [
+      124,
+      124
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 1.3883050000000001
+    },
+    "s1": {
+     "launches": [
+      24,
+      24
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 1.472836125
+    }
+   },
+   "1503": {
+    "rtt": 0.0,
+    "local": true,
+    "t_step": 17.6659,
+    "loss": 2.065954,
+    "s0": {
+     "launches": [
+      124,
+      124
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 1.3800382500000001
+    },
+    "s1": {
+     "launches": [
+      24,
+      24
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 1.3916084375
+    }
+   },
+   "1504": {
+    "rtt": 50.0,
+    "local": true,
+    "t_step": 23.870099999999997,
+    "loss": 2.013949,
+    "s0": {
+     "launches": [
+      124,
+      124
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 12.7658336875
+    },
+    "s1": {
+     "launches": [
+      24,
+      24
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 7.9351188125
+    }
+   },
+   "1505": {
+    "rtt": 50.0,
+    "local": true,
+    "t_step": 24.076900000000002,
+    "loss": 2.063793,
+    "s0": {
+     "launches": [
+      124,
+      124
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 12.8922104375
+    },
+    "s1": {
+     "launches": [
+      24,
+      24
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 8.0707526875
+    }
+   },
+   "1506": {
+    "rtt": 10.0,
+    "local": true,
+    "t_step": 18.691,
+    "loss": 1.993916,
+    "s0": {
+     "launches": [
+      124,
+      124
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 3.3041683125
+    },
+    "s1": {
+     "launches": [
+      24,
+      24
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 2.3827490625
+    }
+   },
+   "1507": {
+    "rtt": 10.0,
+    "local": true,
+    "t_step": 18.4863,
+    "loss": 2.005522,
+    "s0": {
+     "launches": [
+      124,
+      124
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 3.08122575
+    },
+    "s1": {
+     "launches": [
+      24,
+      24
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 2.1875768125000006
+    }
+   },
+   "1508": {
+    "rtt": 1.0,
+    "local": true,
+    "t_step": 17.482400000000002,
+    "loss": 2.060894,
+    "s0": {
+     "launches": [
+      124,
+      124
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 1.1982295
+    },
+    "s1": {
+     "launches": [
+      24,
+      24
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 1.1710091875000002
+    }
+   },
+   "1509": {
+    "rtt": 1.0,
+    "local": true,
+    "t_step": 17.4719,
+    "loss": 1.972924,
+    "s0": {
+     "launches": [
+      124,
+      124
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 1.2927890625
+    },
+    "s1": {
+     "launches": [
+      24,
+      24
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 1.291990875
+    }
+   },
+   "1510": {
+    "rtt": 1.0,
+    "local": true,
+    "t_step": 17.5233,
+    "loss": 2.07303,
+    "s0": {
+     "launches": [
+      124,
+      124
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 1.313525875
+    },
+    "s1": {
+     "launches": [
+      24,
+      24
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 1.4018643125
+    }
+   },
+   "1511": {
+    "rtt": 0.0,
+    "local": true,
+    "t_step": 17.734099999999998,
+    "loss": 1.997813,
+    "s0": {
+     "launches": [
+      124,
+      124
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 1.5300395624999998
+    },
+    "s1": {
+     "launches": [
+      24,
+      24
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 1.5402360624999998
+    }
+   },
+   "1512": {
+    "rtt": 0.0,
+    "local": true,
+    "t_step": 17.5105,
+    "loss": 1.984839,
+    "s0": {
+     "launches": [
+      125,
+      125
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 1.4201305
+    },
+    "s1": {
+     "launches": [
+      25,
+      25
+     ],
+     "aux": [
+      0,
+      0
+     ],
+     "t_aux_s": 0.0,
+     "t_cross_s": 1.4160559375
+    }
+   }
+  },
+  "grad_bytes_per_direction": {
+   "1502": 72528676864,
+   "1503": 72528676864,
+   "1511": 72528676864,
+   "1512": 72528676864
+  },
+  "table": {
+   "0": {
+    "loss-logging | barrier[32] @ log_utils.py:barrier_and_log < train.py:checkpoint_and_decide_exit": {
+     "launch": [
+      0,
+      1,
+      0.25
+     ],
+     "calls": [
+      0,
+      1,
+      0.25
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      0.0,
+      0.319,
+      0.075546875
+     ],
+     "tmax": [
+      0.0,
+      0.319,
+      0.075546875
+     ]
+    },
+    "loss-logging | barrier[32] @ timers.py:start < timers.py:elapsed": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      0.165,
+      11.205,
+      2.78784375
+     ],
+     "tmax": [
+      0.165,
+      11.205,
+      2.78784375
+     ]
+    },
+    "control | all_gather[32] @ sig_utils.py:all_gather_item < sig_utils.py:signals_received": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      128,
+      128,
+      128
+     ],
+     "t": [
+      0.386,
+      0.612,
+      0.52209375
+     ],
+     "tmax": [
+      0.386,
+      0.612,
+      0.52209375
+     ]
+    },
+    "other | all_gather_into_tensor[32] @ pretrain.py:on_train_step_end < callbacks.py:fire": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      128,
+      128,
+      128
+     ],
+     "t": [
+      0.285,
+      93.834,
+      59.20696875
+     ],
+     "tmax": [
+      0.285,
+      93.834,
+      59.20696875
+     ]
+    },
+    "loss-logging | barrier[32] @ timers.py:stop < timers.py:elapsed": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      3.805,
+      10.333,
+      4.564359375
+     ],
+     "tmax": [
+      3.805,
+      10.333,
+      4.564359375
+     ]
+    },
+    "control | all_gather_into_tensor[32] @ timers.py:_get_elapsed_time_all_ranks < timers.py:_get_global_min_max_time": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      1536,
+      1536,
+      1536
+     ],
+     "t": [
+      1.809,
+      2.601,
+      2.26315625
+     ],
+     "tmax": [
+      1.809,
+      2.601,
+      2.26315625
+     ]
+    },
+    "moe-logging | all_reduce[16] @ moe_logging.py:_sync_metrics < moe_logging.py:report": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      164,
+      164,
+      164
+     ],
+     "t": [
+      0.088,
+      5.713,
+      4.4932187500000005
+     ],
+     "tmax": [
+      0.088,
+      5.713,
+      4.4932187500000005
+     ]
+    },
+    "grad-param | all_reduce[2] @ param_and_grad_buffer.py:start_grad_sync < param_and_grad_buffer.py:register_grad_ready": {
+     "launch": [
+      0,
+      0,
+      0
+     ],
+     "calls": [
+      108,
+      108,
+      108
+     ],
+     "bytes": [
+      4605434496,
+      4605434496,
+      4605434496
+     ],
+     "t": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "tmax": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "grad-small | barrier[32] @ timers.py:start < finalize_model_grads.py:finalize_model_grads": {
+     "launch": [
+      4,
+      4,
+      4
+     ],
+     "calls": [
+      4,
+      4,
+      4
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      2.49,
+      616.545,
+      172.45665625
+     ],
+     "tmax": [
+      1.15,
+      615.477,
+      170.026921875
+     ]
+    },
+    "control | all_reduce[32] @ train.py:checkpoint_and_decide_exit < train.py:train": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      4,
+      4,
+      4
+     ],
+     "t": [
+      0.115,
+      0.536,
+      0.43696875
+     ],
+     "tmax": [
+      0.115,
+      0.536,
+      0.43696875
+     ]
+    },
+    "control | barrier[32] @ timers.py:start < schedules.py:forward_backward_pipelining_without_interleaving": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      0.06,
+      26.188,
+      6.82978125
+     ],
+     "tmax": [
+      0.06,
+      26.188,
+      6.82978125
+     ]
+    },
+    "loss-logging | all_gather_into_tensor[32] @ timers.py:_get_elapsed_time_all_ranks < timers.py:_get_global_min_max_time": {
+     "launch": [
+      4,
+      4,
+      4
+     ],
+     "calls": [
+      4,
+      4,
+      4
+     ],
+     "bytes": [
+      6144,
+      6144,
+      6144
+     ],
+     "t": [
+      3.4319999999999995,
+      7.2940000000000005,
+      6.552734375
+     ],
+     "tmax": [
+      2.416,
+      3.69,
+      3.241421875
+     ]
+    },
+    "grad-param | coalesced[2] @ param_and_grad_buffer.py:start_grad_sync < param_and_grad_buffer.py:register_grad_ready": {
+     "launch": [
+      108,
+      108,
+      108
+     ],
+     "calls": [
+      0,
+      0,
+      0
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      736.54,
+      1685.89,
+      1169.439
+     ],
+     "tmax": [
+      128.589,
+      451.241,
+      259.563046875
+     ]
+    }
+   },
+   "1": {
+    "loss-logging | barrier[32] @ log_utils.py:barrier_and_log < train.py:checkpoint_and_decide_exit": {
+     "launch": [
+      0,
+      1,
+      0.25
+     ],
+     "calls": [
+      0,
+      1,
+      0.25
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      0.0,
+      0.351,
+      0.07628125
+     ],
+     "tmax": [
+      0.0,
+      0.351,
+      0.07628125
+     ]
+    },
+    "loss-logging | barrier[32] @ timers.py:start < timers.py:elapsed": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      0.14,
+      11.276,
+      2.96209375
+     ],
+     "tmax": [
+      0.14,
+      11.276,
+      2.96209375
+     ]
+    },
+    "control | all_gather[32] @ sig_utils.py:all_gather_item < sig_utils.py:signals_received": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      128,
+      128,
+      128
+     ],
+     "t": [
+      0.348,
+      0.632,
+      0.50553125
+     ],
+     "tmax": [
+      0.348,
+      0.632,
+      0.50553125
+     ]
+    },
+    "other | all_reduce[16] @ train.py:train_step < utils.py:wrapper": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      8,
+      8,
+      8
+     ],
+     "t": [
+      0.126,
+      36.774,
+      11.761156249999999
+     ],
+     "tmax": [
+      0.126,
+      36.774,
+      11.761156249999999
+     ]
+    },
+    "other | all_gather_into_tensor[32] @ pretrain.py:on_train_step_end < callbacks.py:fire": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      128,
+      128,
+      128
+     ],
+     "t": [
+      0.286,
+      65.995,
+      47.87409375
+     ],
+     "tmax": [
+      0.286,
+      65.995,
+      47.87409375
+     ]
+    },
+    "loss-logging | barrier[32] @ timers.py:stop < timers.py:elapsed": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      0.193,
+      2.395,
+      2.15375
+     ],
+     "tmax": [
+      0.193,
+      2.395,
+      2.15375
+     ]
+    },
+    "loss-logging | all_reduce[16] @ multi_token_prediction.py:reduce_metrics_in_tracker < multi_token_prediction.py:track_mtp_metrics": {
+     "launch": [
+      3,
+      3,
+      3
+     ],
+     "calls": [
+      3,
+      3,
+      3
+     ],
+     "bytes": [
+      12,
+      12,
+      12
+     ],
+     "t": [
+      0.313,
+      2.374,
+      1.972765625
+     ],
+     "tmax": [
+      0.129,
+      1.962,
+      1.5872656250000001
+     ]
+    },
+    "control | all_gather_into_tensor[32] @ timers.py:_get_elapsed_time_all_ranks < timers.py:_get_global_min_max_time": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      1536,
+      1536,
+      1536
+     ],
+     "t": [
+      0.13,
+      2.53,
+      2.066328125
+     ],
+     "tmax": [
+      0.13,
+      2.53,
+      2.066328125
+     ]
+    },
+    "grad-param | all_reduce[2] @ param_and_grad_buffer.py:start_grad_sync < distributed_data_parallel.py:start_grad_sync": {
+     "launch": [
+      0,
+      0,
+      0
+     ],
+     "calls": [
+      4,
+      4,
+      4
+     ],
+     "bytes": [
+      4460650112,
+      4460650112,
+      4460650112
+     ],
+     "t": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "tmax": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "moe-logging | all_reduce[16] @ moe_logging.py:_sync_metrics < moe_logging.py:report": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      164,
+      164,
+      164
+     ],
+     "t": [
+      0.128,
+      5.782,
+      4.599921875
+     ],
+     "tmax": [
+      0.128,
+      5.782,
+      4.599921875
+     ]
+    },
+    "grad-param | coalesced[2] @ param_and_grad_buffer.py:start_grad_sync < distributed_data_parallel.py:start_grad_sync": {
+     "launch": [
+      4,
+      4,
+      4
+     ],
+     "calls": [
+      0,
+      0,
+      0
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      224.925,
+      989.129,
+      501.034546875
+     ],
+     "tmax": [
+      173.416,
+      560.738,
+      323.067046875
+     ]
+    },
+    "grad-small | barrier[32] @ timers.py:start < finalize_model_grads.py:finalize_model_grads": {
+     "launch": [
+      4,
+      4,
+      4
+     ],
+     "calls": [
+      4,
+      4,
+      4
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      702.035,
+      1057.559,
+      865.86684375
+     ],
+     "tmax": [
+      366.096,
+      982.155,
+      583.92565625
+     ]
+    },
+    "control | all_reduce[32] @ train.py:checkpoint_and_decide_exit < train.py:train": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      4,
+      4,
+      4
+     ],
+     "t": [
+      0.112,
+      0.545,
+      0.41765625
+     ],
+     "tmax": [
+      0.112,
+      0.545,
+      0.41765625
+     ]
+    },
+    "control | barrier[32] @ timers.py:start < schedules.py:forward_backward_pipelining_without_interleaving": {
+     "launch": [
+      1,
+      1,
+      1
+     ],
+     "calls": [
+      1,
+      1,
+      1
+     ],
+     "bytes": [
+      0,
+      0,
+      0
+     ],
+     "t": [
+      0.087,
+      26.603,
+      7.630921875
+     ],
+     "tmax": [
+      0.087,
+      26.603,
+      7.630921875
+     ]
+    },
+    "loss-logging | all_gather_into_tensor[32] @ timers.py:_get_elapsed_time_all_ranks < timers.py:_get_global_min_max_time": {
+     "launch": [
+      4,
+      4,
+      4
+     ],
+     "calls": [
+      4,
+      4,
+      4
+     ],
+     "bytes": [
+      6144,
+      6144,
+      6144
+     ],
+     "t": [
+      0.447,
+      7.303,
+      6.26225
+     ],
+     "tmax": [
+      0.12,
+      3.71,
+      3.0408125
+     ]
+    }
+   }
+  }
+ }
+}
