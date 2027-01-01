@@ -1,6 +1,6 @@
 # Brief H: ICML final hole-closing runs (worker record, 2026-12-31)
 
-Brief: pasted by the user (debug partition only, 8 × 0:30, nothing to `normal`). WORKLOG §85. `README.md` of this folder
+Brief: pasted by the user (debug partition only, 8 × 0:30, nothing to `normal`). WORKLOG §85-H. `README.md` of this folder
 is left to the lead (standing rule: workers never write an analysis folder's README.md); the H0.2 values the brief wanted
 there are in section H0 below.
 

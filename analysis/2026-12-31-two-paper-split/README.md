@@ -235,6 +235,39 @@ A1–A3 are written as a worker brief: `BRIEF_T_transport.md` (debug partition o
 | 2027-01-29 | A4 in; last run |
 | 2027-02-02 | SIGCOMM paper |
 
+### 3.5 Brief T is run (read 2027-01-01; `2026-12-31-wan-transport/README.md`, WORKLOG §84, §85)
+
+T0–T4 done on the debug partition, 16.96 of 30 node-h; T5 (Adam part, head snapshot) not started. The code is
+not committed (`2026-12-31-wan-transport/data/t_worktree.diff`).
+
+- **The system works.** What the receiver decodes from the bytes equals the all-reduce bitwise (unit test, and
+  0 differing elements in the in-job comparison). The 8-node head-first run is within ±0.0004 per 100 steps
+  of the emulator's G1-fast8, also while the link is limited.
+- **Measured slowdown against ρ (0.8B, 8 nodes, Muon matrices only):**
+
+  | ρ (about) | everything before the step | head first | simple model, head first |
+  |---|---|---|---|
+  | 10 | +13.4% | +1.2% | +0.9% |
+  | 2.4 | +55.9% | +5.8% | +3.4% |
+  | 1.05 | +129% | +20.4% | +7.8% |
+  | 0.6 | +222% | +96% | +58% |
+
+- **Why the numbers are above the simple model** (properties of this prototype, not of the schedule): the
+  exchange runs once per bucket group (4–5 blocking head exchanges per step); the capacity is split between
+  rank pairs by coded values, so the slowest pair sets the step; the bulk is needed at the next step's first
+  exchange call, so it has 2.17 s of a 2.87 s step (my recomputation from `data/traffic_head_first.jsonl`),
+  not the whole step.
+- **Delay:** 50 ms one-way adds 0.28 s per step, about 5.5 delays, for the same first reason.
+- **Packing:** fixed width costs 3.5–4.8 wire bits per value against 1.45 entropy-counted. The ρ axis is
+  consistent; a capacity in Mbit/s is 2.4–3.3 times what an entropy coder would need.
+- **Cost on an unlimited link:** the wire run is 5–8% slower per step than the emulator (packing, decoding,
+  host copies; not optimized).
+
+Before these tables are a paper figure: the link shared by demand, each bulk frame awaited only when its own
+matrices are coded again, one wait for the head per step, the Adam part on the wire, then both policies
+again twice each with unlimited blocks between the limited ones. Written as a worker brief on 2027-01-01:
+`2026-12-31-wan-transport/BRIEF_T2.md` (debug partition only, 25 node-h worst case; WORKLOG §86).
+
 ## 4. Open decisions for the user
 
 1. arXiv for the ICML paper before 2027-02-02 (section 1).
