@@ -1,11 +1,11 @@
-"""Brief G6 controls: AdamW at 1.5e-4 / 3e-4 / 6e-4 beside Muon at the same rates (login node, stdlib).
+"""Brief G6 controls: AdamW at 1.5e-4 / 3e-4 / 6e-4 / 1.2e-3 beside Muon at the same rates (login node, stdlib).
   python3.11 -B analysis/2026-12-28-review-holes/scripts/g6_table.py > analysis/2026-12-28-review-holes/data/g6_controls.md
 Reads logs/*-<job>.log (repo root = cwd): lm loss per step, learning rate, skipped / nan counts, validation lines."""
 import glob, re, sys
 
-ADAM = {"1.5e-4": 5735942, "3e-4": 5709399, "6e-4": 5735941}
-MUON = {"1.5e-4": 5735456, "3e-4": 5566130, "6e-4": 5735457}
-RATES = ["1.5e-4", "3e-4", "6e-4"]
+ADAM = {"1.5e-4": 5735942, "3e-4": 5709399, "6e-4": 5735941, "1.2e-3": 5748776}
+MUON = {"1.5e-4": 5735456, "3e-4": 5566130, "6e-4": 5735457, "1.2e-3": 5748784}
+RATES = ["1.5e-4", "3e-4", "6e-4", "1.2e-3"]
 IT = re.compile(r"iteration +(\d+)/ +\d+ \|.*?learning rate: ([0-9.E+-]+) .*?lm loss: ([0-9.E+-]+) .*?skipped iterations: +(\d+) .*?nan iterations: +(\d+)")
 VAL = re.compile(r"validation loss at iteration (\d+) \| lm loss value: ([0-9.E+-]+)")
 
@@ -33,10 +33,10 @@ def block(st, lo, hi):
 
 A = {r: load(j) for r, j in ADAM.items()}
 M = {r: load(j) for r, j in MUON.items()}
-print("# G6: AdamW vs Muon at three peak rates, steps 1-1,000\n")
+print("# G6: AdamW vs Muon at four peak rates, steps 1-1,000\n")
 print("## Checks of the AdamW controls (against 5709399 at 3e-4)\n")
 ref = A["3e-4"][0]
-for r, f in (("6e-4", 2.0), ("1.5e-4", 0.5)):
+for r, f in (("6e-4", 2.0), ("1.5e-4", 0.5), ("1.2e-3", 4.0)):
     st, val, tb = A[r]
     steps = sorted(st)
     bad = [k for k in range(1, 1001) if float(st[k][0]) != f * float(ref[k][0])]
@@ -59,8 +59,8 @@ for name, a, m in rows:
     print(f"| {name} | " + " | ".join(f"{a[r]:.4f}" for r in RATES) + " | " + " | ".join(f"{m[r]:.4f}" for r in RATES) + " | "
           + " | ".join(f"{a[r] - m[r]:+.4f}" for r in RATES) + f" | {ab - mb:+.4f} |")
 print("\nGap AdamW(rate) − AdamW(3e-4) per 100 steps:")
-for r in ("6e-4", "1.5e-4"):
+for r in ("6e-4", "1.5e-4", "1.2e-3"):
     print(f"- {r}: " + " ".join(f"{block(A[r][0], lo, lo + 99) - block(A['3e-4'][0], lo, lo + 99):+.4f}" for lo in range(1, 1001, 100)))
 for name, D in (("AdamW", A), ("Muon", M)):
-    print(f"\nBest of the three at 1,000 ({name}): train 901-1000 {min(RATES, key=lambda r: block(D[r][0], 901, 1000))}, "
+    print(f"\nBest of the four at 1,000 ({name}): train 901-1000 {min(RATES, key=lambda r: block(D[r][0], 901, 1000))}, "
           f"validation {min(RATES, key=lambda r: D[r][1][1000])}")

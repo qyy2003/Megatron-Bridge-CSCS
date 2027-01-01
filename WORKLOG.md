@@ -3105,6 +3105,27 @@ Measured: on the plain Transformer the bottom half is again the costlier band, L
 
 Unexplained: (1) bulk late below the control on one run, against +0.0024 on three seeds of the hybrid. (2) The flip comes at a summed learning rate of 4.45e-4, not at the hybrid's about 1e-3 (the rate schedule is the same at every step), so the "fixed summed rate" does not carry over to this model. (3) The front recedes from 2% at step 90 to none at 190 and then stops at 25% (worker's table; not examined per bin). (4) Both noise gaps are about twice the hybrid's at the same injected energy (1.75x and 1.99x) and both still rise.
 
+**01-01 01:55, AdamW at 1.2e-3 (Task 5; done by the lead, no worker; `G6_adamw.md` section "AdamW at 1.2e-3: result", `data/g6_controls.md`).**
+
+Checks on 5748776 (COMPLETED 0:0, 1 node, 4:52:24 = 4.9 node-h): 1,000 steps, skipped / nan 0, tracebacks 0, key count 0 in log and job script, `optimizer.lr=1.2e-3` in the job script, losses at steps 1-2 equal to 5709399's, learning rate 4 x 5709399's exactly up to step 410 and within 5e-7 relative after, checkpoints 500 and 1,000 saved. Table from `scripts/g6_table.py` (extended by the 1.2e-3 column for both optimizers: AdamW 5748776, Muon 5748784); the train mean 901-1,000 and both validation losses also read from the log by a second script of mine, equal.
+
+| | 1.5e-4 | 3e-4 | 6e-4 | 1.2e-3 |
+|---|---|---|---|---|
+| AdamW, train 901-1,000 | 2.9561 | 2.6692 | 2.5039 | 2.4096 |
+| AdamW, validation at 500 | 4.0181 | 3.3770 | 3.0312 | 2.8709 |
+| AdamW, validation at 1,000 | 2.9311 | 2.6551 | 2.4972 | 2.4032 |
+| Muon, train 901-1,000 | 2.5588 | 2.4305 | 2.3692 | 2.3465 |
+| Muon, validation at 500 | 3.1885 | 2.9114 | 2.7539 | 2.6712 |
+| Muon, validation at 1,000 | 2.5531 | 2.4311 | 2.3727 | 2.3507 |
+| AdamW - Muon, train 901-1,000 | +0.3972 | +0.2387 | +0.1348 | +0.0631 |
+| AdamW - Muon, validation at 1,000 | +0.3780 | +0.2240 | +0.1245 | +0.0524 |
+
+Measured: **both optimizers are best at 1.2e-3**, again the top of the range tested, in the train loss of every 100-step window and at both validations; neither optimum is bracketed. AdamW minus Muon at each optimizer's best tested rate (1.2e-3 for both) is **+0.0524 in validation at 1,000** (+0.0631 in train 901-1,000). The difference has halved with each doubling of the rate: +0.378 / +0.224 / +0.125 / +0.052. From 6e-4 to 1.2e-3 AdamW gains 0.094 in validation and Muon 0.022 (from 3e-4 to 6e-4: 0.158 and 0.058). The AdamW run shows no instability in the log: skipped / nan 0, largest gradient norm over 301-1,000 0.590 (0.891 at 6e-4). +0.052 is about 13 times the Muon seed scale quoted in this record (0.004); no AdamW seed spread exists and all rates other than Muon 3e-4 are single runs. Reading: the lead of Muon over AdamW at 1,000 steps depends strongly on the rate, and these four rates do not say what it is at the two optima, or whether it has a fixed sign there.
+
+Node-hours of brief G, all jobs finished: about 213 (208 at 12-31 17:09 plus 4.9). No brief G job is left in the queue.
+
+**01-01, closing table (Task 6).** `analysis/2026-12-28-review-holes/README.md` now opens with one row per line of the brief's expectations table (holds / fails / not run, record), the updated list of unexplained items and the open decisions; the status text of 12-28 and the worker table are removed. Tasks 1-4 were committed and pushed at the user's request on 12-31 (`405134a`); tasks 5 and 6 are not committed.
+
 ## 69. Brief N, part N2a (worker B): 9B `lag:1` submitted, `headlag:1` refused in lean mode (2026-12-30)
 
 Brief `analysis/2026-12-30-nsdi-wan-systems/BRIEF_N.md` (N2a only; Stage 0, N1, N4b: worker A). Record:

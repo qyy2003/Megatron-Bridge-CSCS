@@ -155,3 +155,22 @@ These equal the lead's figures to 4 decimals.
 **AdamW at 1.2e-3 (2026-12-29)**: job 5748776, `launch_g6.sh lr4x` (LR=1.2e-3, src-0290c88a8b39, normal 1 × 5:00, 1-1,000, checkpoints 500 / 1,000), to bracket AdamW's optimum (6e-4 was the top of the range tested).
 Job-script diff vs 5735941 (names masked): only `--time` 5:15 → 5:00, the timestamp, `optimizer.lr` 6e-4 → 1.2e-3, and `train.exit_duration_in_mins` 300 → 285 (walltime − 15, overridden later by =0); key count 0, Requeue=0, nid006554 excluded, in `watchdog.jobs`.
 No smoke (the rate override was checked by smoke 5736702 and controls 5735941 / 5735942). The run may diverge at this rate; that would be a result.
+
+## AdamW at 1.2e-3: result (2027-01-01, lead; Task 5 of HANDOFF.md)
+
+Checks on 5748776 (COMPLETED 0:0, 1 node, 4:52:24 = 4.9 node-h): 1,000 steps, skipped / nan 0, tracebacks 0, key count 0 in log and job script, `optimizer.lr=1.2e-3` in the job script, losses at steps 1-2 equal to 5709399's, learning rate 4 x 5709399's exactly up to step 410 and within 5e-7 relative after, checkpoints 500 and 1,000 saved. Table from `scripts/g6_table.py` (extended by the 1.2e-3 column for both optimizers: AdamW 5748776, Muon 5748784); the train mean 901-1,000 and both validation losses also read from the log by a second script of mine, equal.
+
+| | 1.5e-4 | 3e-4 | 6e-4 | 1.2e-3 |
+|---|---|---|---|---|
+| AdamW, train 901-1,000 | 2.9561 | 2.6692 | 2.5039 | 2.4096 |
+| AdamW, validation at 500 | 4.0181 | 3.3770 | 3.0312 | 2.8709 |
+| AdamW, validation at 1,000 | 2.9311 | 2.6551 | 2.4972 | 2.4032 |
+| Muon, train 901-1,000 | 2.5588 | 2.4305 | 2.3692 | 2.3465 |
+| Muon, validation at 500 | 3.1885 | 2.9114 | 2.7539 | 2.6712 |
+| Muon, validation at 1,000 | 2.5531 | 2.4311 | 2.3727 | 2.3507 |
+| AdamW - Muon, train 901-1,000 | +0.3972 | +0.2387 | +0.1348 | +0.0631 |
+| AdamW - Muon, validation at 1,000 | +0.3780 | +0.2240 | +0.1245 | +0.0524 |
+
+Measured: **both optimizers are best at 1.2e-3**, again the top of the range tested, in the train loss of every 100-step window and at both validations; neither optimum is bracketed. AdamW minus Muon at each optimizer's best tested rate (1.2e-3 for both) is **+0.0524 in validation at 1,000** (+0.0631 in train 901-1,000). The difference has halved with each doubling of the rate: +0.378 / +0.224 / +0.125 / +0.052. From 6e-4 to 1.2e-3 AdamW gains 0.094 in validation and Muon 0.022 (from 3e-4 to 6e-4: 0.158 and 0.058). The AdamW run shows no instability in the log: skipped / nan 0, largest gradient norm over 301-1,000 0.590 (0.891 at 6e-4). +0.052 is about 13 times the Muon seed scale quoted in this record (0.004); no AdamW seed spread exists and all rates other than Muon 3e-4 are single runs. Reading: the lead of Muon over AdamW at 1,000 steps depends strongly on the rate, and these four rates do not say what it is at the two optima, or whether it has a fixed sign there.
+
+Full table per 100 steps: `data/g6_controls.md`.

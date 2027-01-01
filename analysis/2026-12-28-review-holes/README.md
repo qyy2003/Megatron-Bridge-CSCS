@@ -1,28 +1,82 @@
 # Review holes (brief G of the paper programme, 2026-12-28)
 
 Brief: `analysis/2026-12-24-paper-program/README.md`, "Brief G: closing the holes an outside review found".
-The work is done by external Opus workers (relay logs under `/users/yqin/opus-logs/`); the lead checks their
-hand-backs and keeps this index and the WORKLOG. Watchdog for the brief G jobs: pid 280553 on daint-ln003,
-`/capstor/scratch/cscs/yqin/mbcscs/analysis-out/2026-12-28-review-holes/` (`watchdog.jobs`, `watchdog.log`); its
-`gapstop=<x>` rule compares with the seed-0 control 5566130 only, so it is used for seed-0 runs over 501–1,000.
+Hand-backs in time order: `WORKLOG.md` section 68. Job list with launch entry and control of every job:
+`/capstor/scratch/cscs/yqin/mbcscs/analysis-out/2026-12-28-review-holes/watchdog.jobs`.
 
-Status (2026-12-28 14:55): round 1 is fully submitted. Finished: G0, G1.2 / G1.3 (delays on exact gradients, three
-seeds), G2.1 (`SB` and `S` on two more seeds), G3.1 (band noise from step 2,000), the `S` parts of G2.2 and G3.3.
-Queued: `SB` to 3,000, the delay and `SB` runs from step 2,000, the late-by-2 screens, the per-band runs. Round 2: the
-two 9B runs and the two learning-rate controls are queued; the code worker is on G4, the lag terms for G0, and `SB`
-with two clocks. The external Opus account was out of usage from 11:00 to 14:20, which stopped five workers; they were
-resumed at 14:50, at most three at a time. G6 and G5b (stage 0) wait for a free worker.
+Status (2027-01-01 02:00): every brief G job has run and is analysed; none is left in the queue. About 213 node-h
+(estimate in the brief: 220). All runs are single runs unless seeds are named; the resolution is the seed spread at
+0.8B and 3e-4 (0.0008 for the control and B, 0.0010-0.0015 for `S` / `SB`). No seed spread exists at 9B, at the other
+learning rates, for the plain Transformer or for AdamW.
 
-| Worker | Parts | Record | State |
-|---|---|---|---|
-| code | stage 1: merge of `SB`, scheme `X` (exact-gradient frame), per-band CSV. Stage 2: G1.2–G1.4, G2.1 / G2.2 (`SB`), G3.2, G3.3 (`SB`), G2.3 runs. Stage 3: G4, lag terms for G0, G2.5 | `G_code.md`, `scripts/launch_g_code.sh`, `scripts/g2_perband.py` | stages 1 and 2 done (source `src-24fb4ec5fecd`); stage 3 handed back 20:06: G4 (basis every K) and the lag terms tested and their runs queued (5740092, 5740093; 5740094, 5740095); `SB` with two clocks tested (5740101); its smoke 5740116 passes the checks but the gap reaches +0.09 by step 515 and rises; run 5740329 queued with `gapstop=0.20`. Snapshots `src-37a3a73a2a1b` (A + B), `src-942d6857c5a9` (C) |
-| runs without code change | G2.1 `S` on seeds (5733791, 5733792); G2.2 `S` to 2,000 (5733851); G3.1 (5733818, 5733820, 5733821, 5733822); G3.3 `S` (5733849, 5733850). **G1.5 exists already**: 5709457 | `G_runs_nocode.md`, `scripts/launch_g.sh` | done; all nine runs COMPLETED |
-| G0 | the early dip | `G0_dip.md`, `data/g0_*`, `scripts/g0_*`, `scripts/launch_g0.sh` | **done 10:49** |
-| round-1 tables | gaps per 100 steps, slopes, validation gaps, verdicts for the finished runs | `G_round1.md`, `scripts/g_round1.py`, `data/g1r_*` | done 15:06; rerun the script when the queued runs finish |
-| from scratch | G5a controls at 1.5e-4 and 6e-4 (5735456, 5735457); G5c `SB` + EF and B:1.4 + EF from step 1 (5735929, 5735930); smokes 5734154, 5735461 passed. Later in the same session: four runs from each control's step 500 | `G5_scratch.md`, `scripts/launch_g5.sh` | handed back 16:16; four runs queued (cluster full, starts expected 12-29) |
-| 9B | G2.4 `SB` + EF and `S` + EF, lean: memory smoke 5734146 passed (16.68 / 11.88 GiB left, 34.4 s/step); runs 5735471, 5735472 queued | `G2_9b.md`, `scripts/launch_g9b.sh` | done (runs queued) |
-| AdamW | G6 stage 0: **scheme N cannot run on the AdamW path; the port is 1.5–2 days, over the brief's one-day line, so the noise runs stop**; 5709399 has no step-500 checkpoint. Rate controls 5735941 (6e-4), 5735942 (1.5e-4) queued; smoke 5736702 passed | `G6_adamw.md`, `scripts/launch_g6.sh` | handed back 19:45 |
-| plain Transformer | G5b stage 0: **feasible with overrides only** (0.8B recipe + 10 `model.*` overrides: 24 layers of softmax attention, 619 M parameters, 96 Muon matrices); smoke 5735591 passed; control 5736051 queued. Later in the same session: four runs from its step 500 | `G5b_plain.md`, `scripts/launch_g5b.sh` | handed back 16:29 |
+## Closing table: the brief's expectations against the results
+
+| Part | Expectation (written before the runs) | Result | Verdict | Record |
+|---|---|---|---|---|
+| G0 | the dip is larger where \|G\|² falls more in the first 100 steps | ordered so for B (-0.0069, -7.5%), E (-0.0110, -12.8%) and the top-1% removal (-0.0267, -79%); not for `S` (no dip, +0.0010, at -36%) and `SB` (-0.0078 at -66%). Lag-1 under `SB` is nearly gone (-0.04 against -0.78) while B and E keep the oscillation | **fails** as a rule (holds for three of five runs) | `G0_dip.md` |
+| G1 | exact gradients: bulk late +0.002 to +0.006, level; head late above +0.04 at 901-1,000; ratio at least 8 on all seeds | head late +0.050, bulk late +0.002, ratio 21-26 on three seeds. At two steps late both cost (+0.144 / +0.100) | **holds** | `G_round1.md` |
+| G2.1 | `SB` - `S` at most -0.005 on both new seeds | -0.0074 to -0.0077 on three seeds | **holds** | `G_round1.md` |
+| G2.2 | `SB` at 2,501-3,000 at most +0.006 and not rising | +0.0019, slope -0.0003 per 100 steps; validation gap +0.0015 at 3,000 | **holds** | `G_round1.md` (section of 12-31) |
+| G3 | L/T stays at least 3 under decay | 4.3 under decay, 4.5 at constant rate | **holds** | `G_round1.md` |
+| G3 | head / bulk falls towards 1 as lag-1 goes to 0 | stays near 7-8 under decay while lag-1 goes to 0 | **fails** | `G_round1.md` |
+| G4 | K = 10 within 0.001 of K = 1; K = 50 unknown | K = 10 ends +0.0041 above K = 1, K = 50 +0.0023; the difference arises in the first 40 steps | **fails** | `G_round1.md`, `G_code.md` |
+| G5a | at 1.5e-4 the flip comes later | step 81 against 57 (39 at 6e-4, 29 at 1.2e-3) | **holds** | `G5_scratch.md` |
+| G5a | at 1.5e-4 the top-1% share is lower | about 0.91 at all three rates | **fails** | `G5_scratch.md` |
+| G5a | L/T at least 3 at both rates | 4.97 at 1.5e-4, 4.29 at 6e-4 (3e-4: 4.55) | **holds** | `G5_scratch.md` (section of 12-31) |
+| G5b | unknown | plain Transformer: L/T 5.2, head late +0.0686, bulk late -0.0032 (below the control, one run); flip at step 38 | no expectation; run and reported | `G5b_plain.md` (section of 12-31) |
+| G6 | under AdamW the two bands cost within a factor of 2 of each other at equal energy | band noise under AdamW needs a port of 1.5-2 days and was stopped under the brief's one-day rule | **not run** | `G6_adamw.md` |
+
+Parts of the brief that have no line in its expectations table:
+
+| Part | Result | Record |
+|---|---|---|
+| G2.3 per-band error | `SB` beats `S` only in the bulk; neither is close to B at the top | `G_round1.md` |
+| G2.4 9B | `SB` - `S` = -0.0083 (carries over from 0.8B); `SB` - B = +0.0023, the opposite sign to 0.8B; no validation line in any 9B log | `G2_9b.md` |
+| G2.5 `SB` with two clocks | +0.076 at 901-1,000 at 0.53 bits (B: +0.004); stopped at seed 0 by the brief's rule (not below +0.006) | `G_round1.md` |
+| G5a rates (added 1.2e-3) | Muon is best at 1.2e-3, the top of the range tested: validation 2.3507 against 2.3727 at 6e-4; gradient-norm spikes over 450-624 without a loss excursion | `G5_scratch.md` |
+| G5c codec from step 1 | `SB` ends -0.0086 below the control, B +0.0045; the "stable head" proxy does not work | `G5_scratch.md` |
+| G6 rate controls (added 1.2e-3) | both optimizers best at 1.2e-3; AdamW - Muon in validation at 1,000: +0.378 / +0.224 / +0.125 / +0.052 at 1.5e-4 / 3e-4 / 6e-4 / 1.2e-3 | `G6_adamw.md` |
+
+## Unexplained (2027-01-01)
+
+Carried forward from the hand-off, with what the last runs add:
+
+- `SB` ends below B from step 500 at 0.8B but loses to `S` from step 2,000, and under decay the sign turns. Added: at 9B
+  `SB` ends above B (+0.0023), because `SB`'s early dip is smaller there (-0.0029 against -0.0078) and B's larger.
+  Started at step 500, `SB` stays below `S` through step 2,000 (horizon run), unlike `SB` started at step 2,000.
+- `S` costs more under decay than at constant rate; `SB` does not show this. One gradient spike at step 2,415 in the
+  constant `S` run (5733850). Added: `S` costs +0.0095 at 9B against +0.0073 at 0.8B.
+- Head / bulk ratio: 21-26 from step 500, 12-13 from step 2,000 at constant rate, 7-8 under decay. Added: 22.8 at
+  6e-4; not defined at 1.5e-4 (bulk late within +-0.0008 of 0) and on the plain Transformer (bulk late -0.0032).
+- A kept basis (K = 10 / 50) removes most of `SB`'s early dip without raising the codec error.
+- `SB` with two clocks costs +0.076 while an exact bulk one step late costs +0.002.
+- `SB` from step 1 ends below the control; no lag terms were recorded on that run.
+- Why the flip comes at a fixed summed learning rate. Added: it does so at a fourth rate (1.2e-3: step 28-29, sum
+  9.7e-4 to 1.04e-3), but on the plain Transformer the flip is at 4.45e-4 on the same schedule, so the value is not
+  common to both models.
+
+New:
+
+- Horizon run: the per-step gap jumps to +0.0095 at step 1,002, after the uncoded restart step, and alternates for a
+  few steps. The step from -0.0000 (901-1,000) to +0.0010 (1,001-1,100) coincides with the change of control log and
+  the codec restart; the logs cannot separate the two.
+- Bulk late at 1.5e-4 costs nothing measurable in the train loss, yet its validation gap (+0.0019) equals that of the
+  other two rates, whose train gaps differ.
+- The cost of `N:L` falls as the rate rises (+0.0445 / +0.0351 / +0.0318) while `N:T` stays at +0.0074 to +0.0090.
+- Muon at 1.2e-3: gradient-norm spikes (up to 1.633 against a median of 0.147) and a weakened lag-1 over 501-600
+  (-0.537 against -0.822 at 6e-4), including a block (561-580) with no large spike.
+- Plain Transformer: bulk late below the control on one run; both noise gaps about twice the hybrid's at the same
+  injected energy and still rising; the front recedes from 2% at step 90 to none at 190 and then stops at 25%.
+- AdamW - Muon halves with each doubling of the rate; neither optimum is bracketed, so the difference at the optima is
+  not known.
+
+## Open decisions for the user
+
+1. Port band noise to AdamW (1.5-2 days of code) or leave G6's expectation as "not run".
+2. Rates above 1.2e-3: both optimizers are still best at the top of the range. The brief allows no new experiment
+   after 2027-01-10.
+3. A validation pass for the 9B runs (none of the five 9B logs has one), if the paper needs a 9B validation gap.
+4. The records of 12-31 are committed and pushed (`405134a`); the AdamW result and this closing table are not.
 
 ## Results
 
@@ -351,3 +405,20 @@ worker's).
 Measured: on the plain Transformer the bottom half is again the costlier band, L/T = 5.2 at 901-1,000 (hybrid 4.6), and the head one step late costs +0.0686 (hybrid +0.0502). The bulk one step late ends **below** the control, -0.0032, level from 601 on and -0.0027 in validation, so head / bulk is not defined (hybrid: 21). The brief's expectation for G5b is "unknown", so nothing holds or fails. No seed spread exists for the plain model; with the hybrid's 0.0008 as an assumed resolution, -0.0032 is about four units, but the nothing-late share run 5745189 shows per-step differences up to 0.0062 on this model against 0.0028 on the hybrid (worker's number).
 
 Unexplained: (1) bulk late below the control on one run, against +0.0024 on three seeds of the hybrid. (2) The flip comes at a summed learning rate of 4.45e-4, not at the hybrid's about 1e-3 (the rate schedule is the same at every step), so the "fixed summed rate" does not carry over to this model. (3) The front recedes from 2% at step 90 to none at 190 and then stops at 25% (worker's table; not examined per bin). (4) Both noise gaps are about twice the hybrid's at the same injected energy (1.75x and 1.99x) and both still rise.
+
+### G6, AdamW at 1.2e-3 (2027-01-01; job 5748776; detail in `G6_adamw.md`, `data/g6_controls.md`)
+
+Checks on 5748776 (COMPLETED 0:0, 1 node, 4:52:24 = 4.9 node-h): 1,000 steps, skipped / nan 0, tracebacks 0, key count 0 in log and job script, `optimizer.lr=1.2e-3` in the job script, losses at steps 1-2 equal to 5709399's, learning rate 4 x 5709399's exactly up to step 410 and within 5e-7 relative after, checkpoints 500 and 1,000 saved. Table from `scripts/g6_table.py` (extended by the 1.2e-3 column for both optimizers: AdamW 5748776, Muon 5748784); the train mean 901-1,000 and both validation losses also read from the log by a second script of mine, equal.
+
+| | 1.5e-4 | 3e-4 | 6e-4 | 1.2e-3 |
+|---|---|---|---|---|
+| AdamW, train 901-1,000 | 2.9561 | 2.6692 | 2.5039 | 2.4096 |
+| AdamW, validation at 500 | 4.0181 | 3.3770 | 3.0312 | 2.8709 |
+| AdamW, validation at 1,000 | 2.9311 | 2.6551 | 2.4972 | 2.4032 |
+| Muon, train 901-1,000 | 2.5588 | 2.4305 | 2.3692 | 2.3465 |
+| Muon, validation at 500 | 3.1885 | 2.9114 | 2.7539 | 2.6712 |
+| Muon, validation at 1,000 | 2.5531 | 2.4311 | 2.3727 | 2.3507 |
+| AdamW - Muon, train 901-1,000 | +0.3972 | +0.2387 | +0.1348 | +0.0631 |
+| AdamW - Muon, validation at 1,000 | +0.3780 | +0.2240 | +0.1245 | +0.0524 |
+
+Measured: **both optimizers are best at 1.2e-3**, again the top of the range tested, in the train loss of every 100-step window and at both validations; neither optimum is bracketed. AdamW minus Muon at each optimizer's best tested rate (1.2e-3 for both) is **+0.0524 in validation at 1,000** (+0.0631 in train 901-1,000). The difference has halved with each doubling of the rate: +0.378 / +0.224 / +0.125 / +0.052. From 6e-4 to 1.2e-3 AdamW gains 0.094 in validation and Muon 0.022 (from 3e-4 to 6e-4: 0.158 and 0.058). The AdamW run shows no instability in the log: skipped / nan 0, largest gradient norm over 301-1,000 0.590 (0.891 at 6e-4). +0.052 is about 13 times the Muon seed scale quoted in this record (0.004); no AdamW seed spread exists and all rates other than Muon 3e-4 are single runs. Reading: the lead of Muon over AdamW at 1,000 steps depends strongly on the rate, and these four rates do not say what it is at the two optima, or whether it has a fixed sign there.
