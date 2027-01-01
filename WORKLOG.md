@@ -3761,6 +3761,31 @@ the pull in the session scratchpad). Read `analysis/2026-12-31-wan-transport/REA
 - Budget 25 node-h worst case for the round (above the 15 I first named, because each schedule runs twice).
   Expectations are in the brief. The cluster session's WORKLOG sections start at 87.
 
+## 87. Brief H-Q1: analysis of the finished Q4 runs + three 2-node `normal` jobs (2027-01-01, cluster session)
+
+Brief pasted by the user: Q1 quota; no H4, no ES:2.45, no B:0.4, no H2 rerun; ≤ 8.5 node-h. Record:
+`analysis/2026-12-31-icml-debug-holes/H_runs.md` § Brief H-Q1.
+
+**Part 1.1 (login node).** `scripts/h2_perbin.py` on H2 5771666's 47 PERBIN steps (2,440–2,486). Lag-1 on basis t−1 is
+−0.73 for the top 5% (signal −0.80) and +0.16 for the bulk (signal +0.57). The whole-gradient lag-1 from H2's GRADSTAT is
+−0.04 over 2,401–2,440 and +0.004 over 2,441–2,450 (cos_ab 0.12). Basis overlap: ov1 0.57 / 0.59, ov5 0.40 / 0.47 (top /
+bulk); relative to random subspaces the top basis is ~40× more stable, the bulk ~2×.
+
+**Part 1.2.** `scripts/hq1_k026.py`. H3-K0.26 5771668: 501–1,000, first-step gap 0 (exact), skipped/nan 0, 0 of 8,600
+mismatch rows, **1.466 bits/value**, e_O 0.708. Gap 851–950 / 901–1,000: **+0.0064 / +0.0071** vs 5566130 and +0.0063 /
++0.0066 vs H1r; slope +0.0015 / 100 steps. H1r 5771346 vs 5566130: +0.0001 / +0.0004, slope +0.0002 (frame offset ≈ 0).
+
+**Part 2, submitted (normal, 2 nodes, 02:15:00, `scripts/launch_hq1.sh`).**
+
+| run | job | state |
+|---|---|---|
+| ES:1.08 + EF | 5772334 | submitted |
+| E:3.0 + EF | 5772340 | submitted |
+| E:1.1 + EF | 5772341 | submitted |
+
+Budget ≤ 3 × 2 × 2.25 = 13.5 node-h worst case, ~8.5 node-h expected at ~1.4 h each. Logs:
+`logs/mbcscs-train-q35-0.8b-gbs512to2560-sl4096-muon-zero1-spec-adapt0x1-xdc{ES1.08,E3.0,E1.1}ef-gdp2-max1000-hq1n2-from500-<job>.log`.
+
 ## 88. Brief T2: second round of the wire transport, debug queue only (2027-01-01, cluster session)
 
 (The brief asks for sections from 87 on; 87 was taken by another cluster session before this one wrote, so this is 88.)

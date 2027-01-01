@@ -149,3 +149,83 @@ before the long runs. H6 (optional: B with a cap multiplier, SignMuon) is not bu
 - Smoke pack 2 5771860: ES:1.0 1.470 · 1.15 1.379 · 1.3 1.305 · 1.45 1.243 bits/value → alpha 1.08 for 1.42 bits, 2.45 for ~1.0 bit.
 - H3-E1.1 5771946 FAILED at step 503: CUDA error during capture on rank 23 (Triton), likely a node fault.
 - To do: H3-E1.1, H3-E3.0r, H3-B0.4, H4-ctl/headlag/lag, ES 1.42 / 1.0.
+
+## Brief H-Q1 (1.1.2027): analysis of the finished runs, three 2-node `normal` jobs
+
+### Part 1.1 — H2 (5771666): per-bin lag-1 and basis drift at the end of the LR decay
+
+`scripts/h2_perbin.py` → `data/h2_perbin.csv`: 47 flushed PERBIN steps 2,440–2,486 (all 32 ranks), so 46 lag-1 pairs
+(2,441–2,486). LR here is 6.24e-5 → 3.76e-5 (printed; linear decay 2,000 → 2,500, 3e-4 → 3e-5). Lag-1 is measured on the basis of step
+t−1 (U, V of the Nesterov momentum N₍t−1₎): C = Σᵢ sᵢ(G₍t−1₎) sᵢ(G₍t₎) = (ss₍t−1₎ + prev_ss₍t₎ − prev_dx₍t₎)/2.
+`cos1` = C / √(ss₍t−1₎ · prev_ss₍t₎) (raw). `cos1s` removes the noise power nn from both norms (signal only; the cross term
+has no noise bias because the two batches are independent). `ov1` / `ov5` = the mean overlap of the bin's U and V with
+the same bin 1 / 5 steps earlier; `rand` = random subspaces of that size; `c` = cumulative to the bin's upper edge.
+Sums run over all matrices and steps.
+
+| bin | cos1 | cos1s | SNR (next batch) | ov1 | ov1c | ov5 | ov5c | rand |
+|---|---|---|---|---|---|---|---|---|
+| rank 1 | −0.789 | −0.844 | 7.17 | 0.674 | 0.674 | 0.535 | 0.535 | 0.001 |
+| to 1% | −0.433 | −0.611 | 1.04 | 0.672 | 0.676 | 0.503 | 0.507 | 0.006 |
+| 1–2% | −0.140 | −0.309 | 0.26 | 0.519 | 0.600 | 0.349 | 0.435 | 0.006 |
+| 2–5% | −0.038 | −0.102 | 0.16 | 0.548 | 0.615 | 0.381 | 0.456 | 0.020 |
+| 5–10% | +0.073 | +0.256 | 0.09 | 0.481 | 0.587 | 0.324 | 0.440 | 0.033 |
+| 10–25% | +0.162 | +0.572 | 0.09 | 0.539 | 0.633 | 0.390 | 0.501 | 0.098 |
+| 25–50% | +0.205 | +0.756 | 0.08 | 0.511 | 0.648 | 0.375 | 0.538 | 0.165 |
+| 50–100% | +0.194 | +0.805 | 0.06 | 0.661 | 0.813 | 0.551 | 0.746 | 0.329 |
+| **top 5%** (bins 1–4) | **−0.734** | **−0.795** | 5.92 | 0.569 | 0.625 | 0.401 | 0.463 | 0.014 |
+| **bulk** (5–100%) | **+0.156** | **+0.569** | 0.08 | 0.593 | 0.729 | 0.468 | 0.637 | 0.234 |
+| all bins (diagonal) | −0.678 | −0.738 | 5.65 | 0.592 | 0.724 | 0.464 | 0.628 | 0.223 |
+
+Halves (top 5% / bulk): cos1 −0.764 / +0.113 over 2,441–2,463, then −0.701 / +0.197 over 2,464–2,486. cos1s
+−0.819 / +0.446, then −0.773 / +0.679. ov5 0.397 / 0.466, then 0.405 / 0.469.
+
+Whole-gradient lag-1 over the same span, from H2's own GRADSTAT (`gradstat_summary.py` of analysis/2026-12-07-muon-grad-video,
+`cos_l1` of group "all"; the files are flushed every 50 steps, so they end at 2,450): 2,001–2,050 −0.789 · 2,201–2,250
+−0.590 · 2,401–2,440 **−0.041** · 2,441–2,450 **+0.004**. cos_ab (the share both instances have in common) falls
+0.78 → 0.12 over the same span.
+
+**Answer.** Yes, the two differ sharply when the whole-gradient lag-1 is ≈ −0.01 … 0.
+- **Top 5%:** still flips sign from step to step (cos1 −0.73, signal −0.80; rank 1 alone −0.79 / −0.84).
+- **Bulk:** lag-1 is *positive* (+0.16 raw, +0.57 signal), so it drifts consistently.
+- **Why the whole gradient shows ≈ 0:** the gradient is ~85% batch noise here (cos_ab 0.12–0.15), which hides both.
+  The bulk's positive signal correlation also offsets the top's negative one.
+- **Trend over the window:** the top's alternation weakens slightly and the bulk's persistence grows.
+- **Basis drift is similar in absolute terms** (ov1 0.57 top vs 0.59 bulk; ov5 0.40 vs 0.47). **Relative to random
+  subspaces the top basis is far more stable** (≈ 40× vs ≈ 2× above random at lag 1). The bulk keeps more only when
+  counted cumulatively (ov5c 0.64 vs 0.46): its directions reshuffle within the bulk rather than leave it.
+- **Caveat:** the basis at t−1 is chosen on B₍t−1₎'s noise, so ss₍t−1₎ is selected upward in the deep bins. cos1s is
+  therefore a lower bound in size there. The cross term itself is unbiased.
+
+### Part 1.2 — H3-K0.26 (5771668) vs H1r (5771346) and 5566130
+
+`scripts/hq1_k026.py` → `data/hq1_k026.md` (run_table.py's parser and statistics; ± = Newey-West s.e., lag 10). Full
+run_table output in 50-step windows: `data/hq1_rt_vs5566130.md`, `data/hq1_rt_vsH1r.md`.
+
+| run | control | steps | gap at 501 | skipped / nan | mom/basis mismatch rows | bits/value (log · CSV) | e_O rms | gap 851–950 | gap 901–1,000 | slope last 200 (/100 steps) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| K:0.26 + EF | 5566130 | 501–1,000 (500) | 0 (exact) | 0 / 0 | 0 of 8,600 | 1.4656 · 1.4655 | 0.708 | +0.0064 ± 0.0002 | +0.0071 ± 0.0001 | +0.0015 ± 0.0002 |
+| K:0.26 + EF | H1r | 501–1,000 (500) | 0 (exact) | 0 / 0 | 0 of 8,600 | 1.4656 · 1.4655 | 0.708 | +0.0063 ± 0.0002 | +0.0066 ± 0.0001 | +0.0013 ± 0.0002 |
+| H1r (8 nodes) | 5566130 | 501–1,000 (500) | 0 (exact) | 0 / 0 | — | — | — | +0.0001 ± 0.0002 | +0.0004 ± 0.0001 | +0.0002 ± 0.0002 |
+
+- **Rate:** K:0.26 runs at **1.466 bits/value**, not 1.42. The formula H_b(f) + f(1 + H_exp) was 3% low. It therefore
+  sits slightly above the 1.42-bit point, so its gap is, if anything, flattered.
+- **Gap trend:** negative early (−0.009 over 501–550), crosses 0 near step 680, and is still growing at the end
+  (+0.0015 / 100 steps).
+- **Frame offset:** H1r vs 5566130 is +0.0001 / +0.0004 with slope +0.0002 ± 0.0002, so the 8-node `-fast8` frame
+  reproduces the 2-node Table 1 frame within about the seed-noise resolution. Both also print the same LR
+  (2.999993e-4) and batch (512) at step 1,000.
+
+### Part 2 — three lean 2-node `normal` jobs (submitted 1.1.2027)
+
+`scripts/launch_hq1.sh <id>`: 5566130's frame (2 nodes, GLOBAL_DP=2, MBS=2, GBS=512, EVAL_INTERVAL=500 / EVAL_ITERS=16
+→ validation at 1,000), 501 → 1,000 from 5566130's step 500, `checkpoint.save=null`, EF, WALLTIME 02:15:00 (exit 120
+min), requeue off, MAX_RESUBMITS=0, nid006554 excluded. SUBMIT=0 check: key 0; against 5566130's job script the
+TRAIN_ARGS differ only in codec flags, source snapshot, run paths and no-save. Code snapshots were confirmed on the login
+node (reused: p-f7d9ef2db437 for ES, p-7b3e662224cd for E). Run names `…-xdc<scheme>ef-gdp2-max1000-hq1n2-from500`
+(new).
+
+| id | scheme | source snapshot | job |
+|---|---|---|---|
+| ES1.08 | ES:1.08 + EF (1.42 bits from the smoke packs) | src-6573c6283a43 | 5772334 |
+| E3.0 | E:3.0 + EF (~1.0 bit) | src-24fb4ec5fecd | 5772340 |
+| E1.1 | E:1.1 + EF (~2.0 bits) | src-24fb4ec5fecd | 5772341 |
