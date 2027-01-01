@@ -159,6 +159,9 @@
 #            encode_two_clock_sb: head bins coded as SB every coded step, the bulk accumulated and coded as SB with
 #            the head every k-th step (burst / hold as B's clock); bits = head signs' entropy + SIDE per head bin, or
 #            SB's count on send steps. k = 1 burst = SB + EF bitwise; every other path unchanged (unit test).
+#            Scheme ES (2026-12-31, brief H5, analysis/2026-12-31-icml-debug-holes): E's one dithered uniform step
+#            alpha x rms(C) on the coefficients C of B's shared basis (no per-band gains / caps), bits as E; plain ES
+#            (+ EF) only. With the identity basis ES = E bitwise; every other scheme unchanged (unit test).
 # Porting:   the hook goes between the intra-instance reduce-scatter and the inter-instance
 #            all-reduce in start_grad_sync (where xdc-gradstat records its copy: the two sets
 #            touch the same lines, use one); the optimizer hooks around super().step_with_ready_grads()
@@ -221,10 +224,10 @@ index 1053ac1..355a59a 100644
          # is deferred to the forward pre-hooks via DDP bucket infrastructure.
 diff --git a/megatron/core/optimizer/xdc_codec.py b/megatron/core/optimizer/xdc_codec.py
 new file mode 100644
-index 0000000..c033983
+index 0000000..b3246c5
 --- /dev/null
 +++ b/megatron/core/optimizer/xdc_codec.py
-@@ -0,0 +1,3997 @@
+@@ -0,0 +1,4023 @@
 +# Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
 +
 +"""Emulated compressed exchange of Muon gradients between optimizer instances ("datacenters").
@@ -300,6 +303,13 @@ index 0000000..c033983
 +  bin), the bulk inv(C ~H) added to the accumulator; send step: Y = X + acc coded as SB in all bins; hold / burst as
 +  B's clock. Bits: head-only step = entropy of the head signs + TABLE per used symbol + SIDE per head bin; send step =
 +  SB's count (all signs, 8 scales). k = 1 burst = SB + EF bitwise (unit test). The basis is SB's (no caps / gains).
++
++Scheme ES (brief H5, 2026-12-31, analysis/2026-12-31-icml-debug-holes; separates the spectral basis from B's per-band
++allocation): B's shared basis (built and kept as for N / SB / X, no gains / caps / noise estimates), C = fwd(A), every
++coefficient quantized with ONE dithered uniform step Delta = alpha * rms(C) per part (rms(C) = sqrt(|C|^2 / numel) in
++float64, as E's step of A), A_hat = inv(C_hat). Bits as E (one entropy of the symbols + TABLE per used symbol + one SIDE).
++With the identity basis ES = E bitwise (unit test). Error feedback as every scheme. Not with the two clocks, the link,
++bins_every, rc_every, basis_every or lean.
 +
 +Shared state (what both instances can compute from data they already exchanged):
 +
@@ -1192,6 +1202,16 @@ index 0000000..c033983
 +    return Ah, q, step
 +
 +
++def encode_es(A: torch.Tensor, basis: Basis, alpha: float, gen: torch.Generator):
++    """Scheme ES (brief H5): one dithered uniform step for every coefficient of C = basis.fwd(A), step = alpha * rms(C)
++    (the arithmetic of encode_e on C), A_hat = basis.inv(C_hat). With the identity basis this is encode_e bitwise.
++    Returns (A_hat, symbols, step as a 1-element tensor)."""
++    C = basis.fwd(A)
++    step = (alpha * s64(C).div(C.numel()).sqrt()).float().reshape(1)
++    Ch, q = quantize(C, step, gen)
++    return basis.inv(Ch), q, step
++
++
 +def encode_b(A, basis: Basis, bmap, gains, gbar, cap, alpha: float, gen: torch.Generator):
 +    """Scheme B. Returns (A_hat, symbols, steps per bin)."""
 +    rms = s64(A).div(A.numel()).sqrt().float()
@@ -1798,7 +1818,7 @@ index 0000000..c033983
 +        if scheme == "N":  # band noise: group of rank bins and its number of coefficients
 +            self.g_lo, self.g_hi = NOISE_GROUPS[group]
 +            self.n_g = sum(self.nvals[self.g_lo : self.g_hi + 1])
-+        if scheme in ("B", "N", "SB", "X"):
++        if scheme in ("B", "N", "SB", "X", "ES"):
 +            self.basis = Basis(
 +                torch.zeros(self.m, self.m, device=device),
 +                torch.zeros(self.n, self.m, device=device),
@@ -1866,6 +1886,9 @@ index 0000000..c033983
 +        if scheme == "E":
 +            Ah, q, st = encode_e(A, alpha, gen)
 +            self.steps.copy_(st.expand(NB))
++        elif scheme == "ES":  # brief H5: E's one step in B's shared basis
++            Ah, q, st = encode_es(A, self.basis, alpha, gen)
++            self.steps.copy_(st.expand(NB))
 +        else:
 +            Ah, q, st = encode_b(A, self.basis, self.bmap(), self.gains, self.gbar, self.cap, alpha, gen)
 +            self.steps.copy_(st)
@@ -1885,7 +1908,7 @@ index 0000000..c033983
 +            return entropy_bits(self.q) + SIDE
 +        if scheme == "SB":  # as S, one side scalar per rank bin (the bins' scales)
 +            return entropy_bits(self.q) + SIDE * len(self.nvals)
-+        if scheme == "E":
++        if scheme in ("E", "ES"):  # ES (brief H5): one histogram, one side scalar, as E
 +            return entropy_bits(self.q) + SIDE
 +        return entropy_bits(self.q, self.bmap(), NB) + SIDE * NB
 +
@@ -1948,7 +1971,7 @@ index 0000000..c033983
 +            return 0.0
 +        if scheme == "R":
 +            return 16.0 * self.r * (self.m + self.n)
-+        if scheme in ("S", "K", "E"):
++        if scheme in ("S", "K", "E", "ES"):
 +            return entropy_bits_lowmem(self.q) + SIDE
 +        if scheme == "SB":
 +            return entropy_bits_lowmem(self.q) + SIDE * len(self.nvals)
@@ -2890,6 +2913,9 @@ index 0000000..c033983
 +        if self.scheme == "SB":
 +            msg += (f"; scaled sign per rank bin in B's shared basis: message s_b sign(C), s_b = mean |C_b|, {NB} scales "
 +                    "per part (side information), bits = sign entropy + tables + side as S")
++        if self.scheme == "ES":
++            msg += ("; ES: one dithered uniform step alpha x rms(C) for every coefficient of C in B's shared basis "
++                    "(no per-band gains / caps), bits as E")
 +        if self.scheme == "X":
 +            msg += ("; pass-through: the message is the exact gradient (no quantization, bits 0), B's shared basis built "
 +                    "as for N" + (" (the link's head / bulk pieces)" if self.link is not None else ""))
@@ -3150,7 +3176,7 @@ index 0000000..c033983
 +            if check:
 +                bases = [t for e in self.entries for p in e.parts for t in (p.basis.U, p.basis.hh)]
 +                self.basis_mismatch = self._mismatch(int_checksum(bases, dev) if bases else torch.zeros((), dtype=torch.int64, device=dev))
-+        elif self.scheme in ("N", "SB", "X"):  # band noise, scaled sign per bin, pass-through: the shared basis only
++        elif self.scheme in ("N", "SB", "X", "ES"):  # band noise, scaled sign per bin, pass-through, ES: the shared basis only
 +            for e in self.entries:
 +                Mn = e.momentum()
 +                if Mn is None:
@@ -4006,8 +4032,11 @@ index 0000000..c033983
 +    Brief G round 2: basis_every K >= 1 (schemes B, SB, N; not with a clock or a link): the shared basis rebuilt every
 +    K-th state update; lags (not lean): the lag terms of the exact sum (xdc_g CSV)."""
 +    global _cfg, _codec
-+    if scheme not in ("B", "E", "N", "S", "K", "R", "SB", "X"):
-+        raise ValueError(f"xdc_codec: scheme must be B, E, N, S, K, R, SB or X, got {scheme!r}")
++    if scheme not in ("B", "E", "N", "S", "K", "R", "SB", "X", "ES"):
++        raise ValueError(f"xdc_codec: scheme must be B, E, N, S, K, R, SB, X or ES, got {scheme!r}")
++    if scheme == "ES" and (clock not in (None, "") or link not in (None, "") or bins_every or rc_every or lean
++                           or basis_every != 1):  # brief H5: plain ES (+ EF) only
++        raise ValueError("xdc_codec: scheme ES takes no clock, link, bins_every, rc_every, lean or basis_every")
 +    if scheme in ("K", "R") and not 0 < alpha <= 1:
 +        raise ValueError(f"xdc_codec: scheme {scheme} needs a fraction in (0, 1], got {alpha}")
 +    if scheme == "N":

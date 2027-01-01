@@ -281,6 +281,16 @@ One node, two GPUs, one process per "datacenter":
    the head on every step = that step's own SB head; (c) e_clock = |msg_n + msg_s - Z| / |Z| (Z = the exact two-step
    input) = the reproduced arithmetic's error (SB), and against Z coded in one go in the send step's basis (ratio <= 1.5;
    numbers printed); (d) with EF the residual after the period = Z - applied messages.
+34. Scheme ES, E's single dithered step in B's shared basis (brief H5, 2026-12-31; pure part 1, glue part 2): (a) with the
+   identity basis ES = E bitwise (encode_es against encode_e: message, symbols, step; an ES _Part with the identity basis
+   against an E part: message, symbols, bits, |A_hat - A|^2, |A|^2); (b) in a real basis: step = alpha rms(C) for every
+   coefficient (one value, = alpha rms(A) to 1e-5: orthonormal basis), symbols = round(C / step + u) with the dither of
+   the same generator, message in the basis = (q - u) step, |A_hat - A|^2 = the coefficient error (orthonormal), bits =
+   an independent count + SIDE; ES and B at about the same bits differ (B's per-band steps); (c) configure accepts ES with
+   EF, refuses it with a clock, a link, bins_every, lean, basis_every 2, alpha 0; (d) glue with error feedback (and once
+   without): run_glue's checks (residual eps_t = A + eps_(t-1) - A_hat as sent, summed message errors = -(last residual),
+   decoded sums, momenta and bases bitwise identical on both datacenters at every step, warm-up exact, CSV bits = an
+   independent count every step, no mismatch flags).
 
 XDC_TEST_PART=1/2 or 2/2 (tests/run_xdc_adam_tests.sbatch with PARALLEL=1 and TESTS entries tests/test_xdc_codec.py:1/2,
 ...:2/2, 2026-12-26, brief L13): only the sections of that part run (part 2 = PART2 below, part 1 = the others), with
@@ -311,7 +321,7 @@ OUT = os.path.join(ROOT, "logs", f"xdc-codec-unit-{os.environ.get('SLURM_JOB_ID'
 # the sections of part 2 (the long glue sections of briefs L3, L4, L6, the bench and the newest), about 40% of the time
 PART2 = {"gap-pure", "gap-glue", "perlag-pure", "perlag-glue", "delay-pure", "delay-glue", "bench", "headdelay-pure",
          "headdelay-glue", "mextrap-pure", "mextrap-glue", "snap-pure", "snap-glue", "x-glue", "nbins-glue",
-         "basis-every", "lags-glue", "sbclock-glue", "clock-acc"}
+         "basis-every", "lags-glue", "sbclock-glue", "clock-acc", "es-glue"}
 # the module before the two clocks (patch sha256 39a76457...; snapshot of 5598743 / 5604116)
 OLD_MODULE = os.environ.get("XDC_OLD_MODULE", "/iopsstor/scratch/cscs/yqin/mbcscs/code/mb-c0e164ed2a_mlm-a0f793dfa4_p-f5a3e8fb582d/"
                             "3rdparty/Megatron-LM/megatron/core/optimizer/xdc_codec.py")
@@ -592,7 +602,7 @@ def run_glue(spec_s, alpha, steps, tag, ef=False, clock=None, mod=None, record=N
                         head = X.entropy_bits(p.q[H], bm[H], X.NB) + X.SIDE * (hb + 1)
                     exp_bits[(100 + t, p.kind)] += allb if t % ck[0] == 0 else head
                     full_bits[(100 + t, p.kind)] += allb
-        if spec_s in ("S", "K", "R", "SB") and t >= 1 and ck is None:  # SB (brief F2): one side scalar per rank bin
+        if spec_s in ("S", "K", "R", "SB", "ES") and t >= 1 and ck is None:  # SB (brief F2): one side scalar per rank bin
             for e in M._codec.entries:
                 for p in e.parts:
                     base_bits[(100 + t, p.kind)] += (16.0 * p.r * (p.m + p.n) if spec_s == "R"
@@ -601,7 +611,7 @@ def run_glue(spec_s, alpha, steps, tag, ef=False, clock=None, mod=None, record=N
         M.after_step(opt)
         ok_sum &= same_on_both(grad_data)
         ok_mom &= all(same_on_both(muon.state[p]["momentum_buffer"]) for p in mains)
-        if ck is not None or spec_s == "SB":
+        if ck is not None or spec_s in ("SB", "ES"):
             bases = [x for e in M._codec.entries for p in e.parts for x in (p.basis.U, p.basis.hh)]
             ok_basis &= same_on_both(X.int_checksum(bases, DEV))
         if record is not None:
@@ -660,9 +670,9 @@ def run_glue(spec_s, alpha, steps, tag, ef=False, clock=None, mod=None, record=N
             check(f"{tag}: CSV bits = own count (send steps: all bins; else head bins only)", berr < 1e-9, f"max rel diff {berr:.1e}")
             fewer = all(float(r["bits"]) < full_bits[(int(r["step"]), r["kind"])] for r, s in zip(rows, sends) if not s)
             check(f"{tag}: non-send steps count fewer bits than all bins", fewer)
-    if spec_s == "SB":
+    if spec_s in ("SB", "ES"):
         check(f"{tag}: bases bitwise identical on both datacenters (every step)", ok_basis)
-    if spec_s in ("S", "K", "R", "SB") and rows and ck is None:  # with a clock (SB, G2.5) the clock's own count
+    if spec_s in ("S", "K", "R", "SB", "ES") and rows and ck is None:  # with a clock (SB, G2.5) the clock's own count
         berr = max(abs(float(r["bits"]) - base_bits[(int(r["step"]), r["kind"])]) / base_bits[(int(r["step"]), r["kind"])]
                    for r in rows)
         check(f"{tag}: CSV bits = independent count every step", berr < 1e-9, f"max rel diff {berr:.1e}")
@@ -4870,6 +4880,91 @@ def test_sb_glue():
 
 
 # ------------------------------------------------------------------------------------------------
+# 34. Scheme ES: E's single dithered step in B's shared basis (brief H5, 2026-12-31)
+# ------------------------------------------------------------------------------------------------
+
+
+def test_es_pure():
+    g = torch.Generator(device=DEV).manual_seed(43)
+    m, n = 256, 1024
+    A = torch.randn(m, n, device=DEV, generator=g) * torch.logspace(0, -1, n, device=DEV)
+    gen = lambda: X.make_gen(DEV, "xdc", 1, "t", 0, RANK)  # noqa: E731
+    alpha = 1.5
+    # (a) identity basis: ES = E bitwise
+    eye = identity_basis(m, n)
+    Ah0, q0, s0 = X.encode_e(A, alpha, gen())
+    Ah1, q1, s1 = X.encode_es(A, eye, alpha, gen())
+    check("ES with the identity basis = E bitwise (message, symbols, step)",
+          torch.equal(Ah1, Ah0) and torch.equal(q1, q0) and torch.equal(s1, s0), f"step {float(s1[0]):.8f} vs {float(s0[0]):.8f}")
+    pE = X._Part(0, (m, n), "t", "E", DEV)
+    p1 = X._Part(0, (m, n), "t", "ES", DEV)
+    p1.basis = eye
+    hE = pE.encode(A, "E", alpha, gen())
+    h1 = p1.encode(A, "ES", alpha, gen())
+    check("ES part with the identity basis = E part bitwise (message, symbols, bits, |A_hat - A|^2, |A|^2)",
+          torch.equal(hE, h1) and torch.equal(pE.q, p1.q) and pE.bits("E") == p1.bits("ES") and torch.equal(pE.err, p1.err),
+          f"bits {p1.bits('ES'):.1f} vs {pE.bits('E'):.1f}")
+    # (b) a real basis
+    basis = X.Basis.build(spectral_matrix(m, n, 5))
+    p = X._Part(0, (m, n), "t", "ES", DEV)
+    p.basis.copy_(basis)
+    Ah = p.encode(A, "ES", alpha, gen())
+    C = basis.fwd(A)
+    want = alpha * math.sqrt(float(X.s64(C)) / C.numel())
+    st = p.steps.double()
+    check("ES: one step for every bin = alpha rms(C)", float((st - st[0]).abs().max()) == 0.0 and abs(float(st[0]) - want) < 1e-6 * want,
+          f"{float(st[0]):.6e} vs {want:.6e}")
+    wantA = alpha * math.sqrt(float(X.s64(A)) / A.numel())
+    check("ES: rms(C) = rms(A) (orthonormal basis)", abs(float(st[0]) - wantA) < 1e-5 * wantA, f"{float(st[0]):.6e} vs {wantA:.6e}")
+    g2 = gen()
+    u = torch.rand(C.shape, generator=g2, device=DEV, dtype=C.dtype) - 0.5
+    step = p.steps[:1]
+    q = torch.round(C / step + u)
+    check("ES: symbols = round(C / step + u) with the generator's dither", torch.equal(p.q, q.to(torch.int32)))
+    msg = (q - u) * step
+    check("ES: message in the basis = (q - u) step", rel(basis.fwd(Ah), msg) < 1e-5, f"rel {rel(basis.fwd(Ah), msg):.1e}")
+    e_coef = float(X.s64(C - msg))
+    check("ES: |A_hat - A|^2 = the coefficient error (orthonormal basis)", abs(float(p.err[0]) - e_coef) < 1e-4 * e_coef,
+          f"{float(p.err[0]):.4f} vs {e_coef:.4f}")
+    b = p.bits("ES")
+    bi = indep_bits(p.q) + X.SIDE
+    check("ES: bits = an independent count + one SIDE", abs(b - bi) < 1e-9 * bi, f"{b:.1f} vs {bi:.1f} ({b / (m * n):.4f} bits/value)")
+    # B in the same basis at its own steps: different per-band steps (gains set so that B is not a single step)
+    pB = X._Part(0, (m, n), "t", "B", DEV)
+    pB.basis.copy_(basis)
+    pB.gains.copy_(torch.logspace(0, 1, X.NB, device=DEV))
+    pB.encode(A, "B", alpha, gen())
+    check("ES differs from B in the same basis (B: one step per band)", float(pB.steps.max() / pB.steps.min()) > 2.0
+          and not torch.equal(pB.q, p.q), " ".join(f"{v:.3e}" for v in pB.steps.tolist()))
+    # (c) configure
+    try:
+        X.configure("ES", 1.5, ef=True)
+        check("configure accepts ES with error feedback", X._codec is not None and X._codec.scheme == "ES")
+    except ValueError as ex:
+        check("configure accepts ES with error feedback", False, repr(ex))
+    for kw, what in ((dict(ef=True, clock="2:5:hold"), "ES with a clock"),
+                     (dict(ef=True, link="5:acc:lag:1"), "ES with a link"),
+                     (dict(bins_every=5), "ES with bins_every"),
+                     (dict(lean=True), "ES with lean"),
+                     (dict(basis_every=2), "ES with basis_every 2"),
+                     (dict(alpha=0.0), "ES with alpha 0")):
+        try:
+            X.configure(**dict(dict(scheme="ES", alpha=1.5), **kw))
+            check(f"configure refuses {what}", False)
+        except ValueError:
+            check(f"configure refuses {what}", True)
+    X._codec = None
+
+
+def test_es_glue():
+    res = run_glue("ES", 1.5, 8, "ES1.5ef", ef=True)
+    check("ES + EF: plausible rate and residual", 0.5 < res["bits"] < 4.0 and 0 < res["eps"] < 3 and res["eO"] == res["eO"],
+          str(res))
+    res = run_glue("ES", 1.5, 5, "ES1.5")
+    check("ES without EF: plausible rate, no residual logged", 0.5 < res["bits"] < 4.0 and res["eps"] == 0, str(res))
+
+
+# ------------------------------------------------------------------------------------------------
 # 27. Scheme X: the exact-gradient frame for the delay runs (brief G1.1, 2026-12-28)
 # ------------------------------------------------------------------------------------------------
 
@@ -5532,7 +5627,7 @@ def main():
                      ("twoclock", test_twoclock_replay), ("bb-off", test_brief_b_off), ("noise-pure", test_noise_pure),
                      ("noise-glue", test_noise_glue), ("clock-heads", test_clock_heads),
                      ("baselines-pure", test_baselines_pure), ("baselines-glue", test_baselines_glue),
-                     ("sb-pure", test_sb_pure), ("sb-glue", test_sb_glue),
+                     ("sb-pure", test_sb_pure), ("sb-glue", test_sb_glue), ("es-pure", test_es_pure), ("es-glue", test_es_glue),
                      ("x-pure", test_x_pure), ("x-glue", test_x_glue), ("nbins-glue", test_nbins_glue),
                      ("r2off-glue", test_r2off_glue), ("basis-every", test_basis_every), ("lags-glue", test_lags_glue),
                      ("sbclock-pure", test_sbclock_pure), ("sbclock-glue", test_sbclock_glue), ("clock-acc", test_clock_accuracy),

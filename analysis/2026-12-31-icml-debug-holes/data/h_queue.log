@@ -1,0 +1,24 @@
+2026-12-31 19:00:04 start: pid 203761 on daint-ln003, list /iopsstor/scratch/cscs/yqin/Megatron-Bridge-CSCS/analysis/2026-12-31-icml-debug-holes/data/h_queue.list
+2026-12-31 19:00:05 line 1: submitted 5771225 after 0 refusals: analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H1
+2026-12-31 19:39:40 line 1: 5771225 left the queue:  COMPLETED 19:09:48 00:29:07 0:0 
+2026-12-31 19:39:41 line 2: submitted 5771346 after 0 refusals: analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H1r
+2026-12-31 20:47:16 line 2: 5771346 left the queue:  COMPLETED 20:21:37 00:24:49 0:0 
+2026-12-31 20:47:16 line 3: submitted 5771452 after 0 refusals: analysis/2026-12-31-icml-debug-holes/scripts/h5_unit.sh
+2026-12-31 21:18:57 line 3: 5771452 left the queue:  COMPLETED 21:13:53 00:03:47 0:0 
+2026-12-31 21:19:17 line 4: submitted 5771535 after 0 refusals: analysis/2026-12-30-nsdi-wan-systems/scripts/bin/sbatch --exclude=$(bash tools/flaky_nodes.sh) logs/packs/mbcscs-pack-h5-es-smoke-20261231-192548/pack.sbatch
+2026-12-31 22:02:01 old loop pid 203761 stopped by hand (switching to h_queue2.sh, depth 2; brief T over); 5771535 left running
+2026-12-31 22:02:01 [q2] start: pid 51662 on daint-ln003, depth 2, list /iopsstor/scratch/cscs/yqin/Megatron-Bridge-CSCS/analysis/2026-12-31-icml-debug-holes/data/h_queue2.list
+2026-12-31 22:02:21 [q2] line 1: submitted 5771666 after 0 refusals: analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H2
+2026-12-31 22:03:02 [q2] line 2: submitted 5771668 after 0 refusals: analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H3-K0.26
+2026-12-31 22:32:49 [q2] line 3: submitted 5771723 after 0 refusals: analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H3-E3.0
+2026-12-31 22:59:37 [q2] line 4: submitted 5771783 after 0 refusals: analysis/2026-12-31-icml-debug-holes/scripts/launch_h2.sh ES1.25-smoke
+2026-12-31 23:06:59 [q2] pid 51662 stopped by hand: stale-line bug (line read before the slot wait; list edited meanwhile, line 3 got H3-E3.0, ES1.0-smoke skipped); 2-node ES1.25-smoke 5771783 cancelled (pending), to be replaced by an 8-node pack
+2026-12-31 23:07:41 [q2] start: pid 146431 on daint-ln003, depth 2, list /iopsstor/scratch/cscs/yqin/Megatron-Bridge-CSCS/analysis/2026-12-31-icml-debug-holes/data/h_queue3.list
+2026-12-31 23:08:01 [q2] line 1: submitted 5771860 after 0 refusals: analysis/2026-12-30-nsdi-wan-systems/scripts/bin/sbatch --exclude=$(bash tools/flaky_nodes.sh) logs/packs/mbcscs-pack-h5-es-smoke2-20261231-230628/pack.sbatch
+2026-12-31 23:29:12 midnight timer (pid 236534) stopped by hand: staying on debug as planned
+2026-12-31 23:29:49 [q2] line 2: submitted 5771946 after 0 refusals: analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H3-E1.1
+2026-12-31 23:53:32 [q2] line 3: submitted 5772022 after 0 refusals: analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H3-E3.0r
+2027-01-01 00:01:16 [q2] line 4: submitted 5772059 after 0 refusals: analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H3-B0.4
+2027-01-01 00:03:28 queue loop pid 146431 stopped by hand (user: stop queueing for tonight); stop file touched
+2027-01-01 00:03:28 cancelled pending 5772022
+2027-01-01 00:03:28 cancelled pending 5772059

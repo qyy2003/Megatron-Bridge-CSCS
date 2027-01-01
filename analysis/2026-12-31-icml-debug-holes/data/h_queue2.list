@@ -1,0 +1,14 @@
+# Brief H remaining lines (from h_queue.list line 5), run by h_queue2.sh with depth 2 (both debug slots); 5771535 smoke pack already in the queue
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H2
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H3-K0.26
+# extra ES alpha smoke points (2 nodes, 501->515): the pack measured 1.19 bits at alpha 1.6, so 1.42 bits needs alpha < 1.6
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h2.sh ES1.0-smoke
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h2.sh ES1.25-smoke
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H3-E3.0
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H3-E1.1
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H3-B0.4
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H4-ctl
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H4-headlag
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H4-lag
+any analysis/2026-12-31-icml-debug-holes/scripts/h5_submit.sh 1.42
+any analysis/2026-12-31-icml-debug-holes/scripts/h5_submit.sh 1.0

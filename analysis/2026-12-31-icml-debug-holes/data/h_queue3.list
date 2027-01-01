@@ -1,0 +1,14 @@
+# Brief H remaining lines after the stale-line bug (23:10), run by h_queue2.sh (fixed: slot wait before reading a line), depth 2.
+# Done/in queue: H1 5771225, H1r 5771346, unit 5771452, smoke pack 5771535, H2 5771666, H3-K0.26 5771668, H3-E3.0 5771723 (running).
+# second ES alpha smoke pack (8 nodes x 0:20, four 2-node runs ES:1.0 / 1.15 / 1.3 / 1.45, 501->515): 1.42 bits lies below the first grid
+any analysis/2026-12-30-nsdi-wan-systems/scripts/bin/sbatch --exclude=$(bash tools/flaky_nodes.sh) logs/packs/mbcscs-pack-h5-es-smoke2-20261231-230628/pack.sbatch
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H3-E1.1
+# H3-E3.0 again (5771723 slowed to ~33 s/step after ~560, reached 633)
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H3-E3.0r
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H3-B0.4
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H4-ctl
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H4-headlag
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H4-lag
+# ES + EF full runs (8 nodes), alpha from both smoke packs (h5_choose.py)
+any analysis/2026-12-31-icml-debug-holes/scripts/h5_submit.sh 1.42
+any analysis/2026-12-31-icml-debug-holes/scripts/h5_submit.sh 1.0

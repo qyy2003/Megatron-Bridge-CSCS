@@ -227,6 +227,8 @@
 #                       singular basis of the shared Nesterov-like matrix with a step per rank bin from the
 #                       Newton-Schulz gain, capped at the bin's noise; E:<alpha> = dithered uniform
 #                       quantization, step alpha x rms (analysis/2026-12-09-xdc-gradient-codec);
+#                       ES:<alpha> (brief H5) = E's one dithered step alpha x rms(C) on the coefficients C of
+#                       B's shared basis (no per-band gains / caps; not with clock, link, bins, lean);
 #                       N:<group>:<lambda> = band noise, no quantization (analysis/2026-12-24-band-noise-
 #                       baselines): the exact gradient plus zero-mean uniform noise of energy lambda x |A|^2
 #                       per part on the coefficients of one group of rank bins of B's basis (T = top 1%,
@@ -698,8 +700,9 @@ if [ "$XDC_CODEC_LEAN" = 1 ] && [ -n "$XDC_CODEC_LINK" ]; then   # 2026-12-27: l
         || { echo "XDC_CODEC_LEAN=1 with XDC_CODEC_LINK takes no XDC_CODEC_LINK_GAP=head, CATCHUP, EXTRAP, MEXTRAP, HEXTRAP, DARK=hold, AVG, XDC_CODEC_SNAP or XDC_ADAM"; exit 1; }
 fi
 if [ -n "$XDC_CODEC" ]; then
-    [[ $XDC_CODEC =~ ^[BE]:[0-9]*\.?[0-9]+$ || $XDC_CODEC =~ ^N:[TUMLW]:[0-9]*\.?[0-9]+$ || $XDC_CODEC = S || $XDC_CODEC = SB || $XDC_CODEC = X || $XDC_CODEC =~ ^[KR]:[0-9]*\.?[0-9]+$ ]] \
-        || { echo "XDC_CODEC must be B:<alpha>, E:<alpha>, N:<group>:<lambda> (group T, U, M, L or W), S, SB, X, K:<frac> or R:<frac>, got '$XDC_CODEC'"; exit 1; }
+    [[ $XDC_CODEC =~ ^(B|E|ES):[0-9]*\.?[0-9]+$ || $XDC_CODEC =~ ^N:[TUMLW]:[0-9]*\.?[0-9]+$ || $XDC_CODEC = S || $XDC_CODEC = SB || $XDC_CODEC = X || $XDC_CODEC =~ ^[KR]:[0-9]*\.?[0-9]+$ ]] \
+        || { echo "XDC_CODEC must be B:<alpha>, E:<alpha>, ES:<alpha>, N:<group>:<lambda> (group T, U, M, L or W), S, SB, X, K:<frac> or R:<frac>, got '$XDC_CODEC'"; exit 1; }
+    [[ $XDC_CODEC != ES:* || $XDC_CODEC_LEAN = 0 ]] || { echo "XDC_CODEC=ES:<alpha> takes no XDC_CODEC_LEAN (brief H5)"; exit 1; }
     if [[ $XDC_CODEC == [KR]:* ]]; then
         awk -v f="${XDC_CODEC#?:}" 'BEGIN { exit !(f + 0 > 0 && f + 0 <= 1) }' || { echo "XDC_CODEC=$XDC_CODEC: the fraction must be in (0, 1]"; exit 1; }
     fi

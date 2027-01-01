@@ -1,0 +1,18 @@
+# Brief H (debug only), one job at a time (scripts/h_queue.sh). Line 1 was H1 (5771225).
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H1
+# H1 again (5771225 lost 15 min of its slot to an in-job code-snapshot build and stops near step 650)
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H1r
+# Wave 2 checks early (cheap): ES unit test (1 x 0:10), then the alpha smoke pack (8 x 0:20, four 2-node runs) if it passed
+any analysis/2026-12-31-icml-debug-holes/scripts/h5_unit.sh
+ok analysis/2026-12-30-nsdi-wan-systems/scripts/bin/sbatch --exclude=$(bash tools/flaky_nodes.sh) logs/packs/mbcscs-pack-h5-es-smoke-20261231-192548/pack.sbatch
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H2
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H3-K0.26
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H3-E3.0
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H3-E1.1
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H3-B0.4
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H4-ctl
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H4-headlag
+any analysis/2026-12-31-icml-debug-holes/scripts/launch_h.sh H4-lag
+# Wave 2 full runs: ES + EF at the alpha the smoke gives for 1.42 bits, then ~1.0 bit (h5_choose.py; refuses without smoke data)
+any analysis/2026-12-31-icml-debug-holes/scripts/h5_submit.sh 1.42
+any analysis/2026-12-31-icml-debug-holes/scripts/h5_submit.sh 1.0

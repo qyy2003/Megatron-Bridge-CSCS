@@ -3537,3 +3537,59 @@ worktree against fa10766: `data/t_worktree.diff` (not committed; the main tree's
   and for the delay, for three reasons that are properties of this prototype: one exchange per bucket group (4–5 per step),
   capacity split between rank pairs by coded values, fixed-width packing at 3.5–4.8 wire bits per value against 1.45
   entropy-counted.
+
+## 85. Brief H: ICML final hole-closing runs, debug partition only (2026-12-31, cluster session)
+
+Brief pasted by the user: debug 8 × 0:30 only, nothing to `normal`, brief T's jobs and the N / G worktrees untouched.
+Folder `analysis/2026-12-31-icml-debug-holes/` (worker record `H_runs.md`; README.md left to the lead). Wave 1: no code
+change, source snapshot `src-24fb4ec5fecd`, `scripts/launch_h.sh <id>`, 0.8B -fast8 frame (GLOBAL_DP 2, DP 32, MBS 2, GBS
+512, no save, no evaluation, requeue off, no resubmission, nid006554 excluded by brief N's sbatch shim). `SUBMIT=0` of all
+nine checked (W&B key 0, debug, 8 nodes, 0:30, run directories new). Submitted one at a time by `scripts/h_queue.sh`
+(holds at most one of the two debug submit slots; brief T's queue holds the other); ids in `data/h_jobs.tsv`.
+
+| id | what | job | size | state |
+|---|---|---|---|---|
+| H1 | control, no codec, 5566130 @ 500 → 1,000 | 5771225 | debug 8 × 0:30 | **COMPLETED** 29:07, **only 501–663** (skipped / nan 0, 2.21 s/step): the job built its code snapshot p-83f87eee7568 inside the job (15 min on a slow /iopsstor), start-up 21.5 min. My error: not pre-built on the login node. The other Wave 1 snapshots exist (checked) |
+| H1r | H1 again under its own run name (`hfast8r-from500`) | 5771346 | debug 8 × 0:30 | submitted 19:39 (h_queue) |
+| H2 | decay control (D2 schedule) from 5707219 @ 2,000, GRADSTAT=1, PERBIN=2440:48, stop 2,488 | queued (h_queue) | debug 8 × 0:30 | – |
+| H3 | K:0.26, E:3.0, E:1.1, B:0.4, each + EF, 5566130 @ 500 → ~990 (bits targets 1.42 / 1.0 / 2.0 / 2.0; choice in H_runs.md) | queued (h_queue) | 4 × debug 8 × 0:30 | – |
+| H4 | seed 4321 decay 1,001 → 1,500 from 5708350 @ 1,000: control, X + EF + 5:acc:headlag:1, X + EF + 5:acc:lag:1 | queued (h_queue) | 3 × debug 8 × 0:30 | – |
+
+**H0 (login node).** H0.2: 5566130 `weight_decay` 0.1 (constant), `init_method_std` 0.02 (Mcore default; not in the
+non-default list), `embedding_init_method_std` 0.02. H0.1 (`scripts/h0_persistence.py`, trace 1,000–1,047): normalized
+persistence X_k/√(S_0 S_k) over lags 9–12 is 0.79 in the bottom bin (published X_k/S_0 0.66), 0.02 in the top bin; S_k/S_0 at
+those lags is 0.66–0.74 < 1, so the caveat is **not** norm growth; the lag-1 −0.74 is the alternating component, which
+fades by lag ≈ 7.
+
+**Wave 2 (H5, scheme ES) built and queued (19:40).** Worktree `/iopsstor/scratch/cscs/yqin/mbcscs/tmp-work/h-worktree` (HEAD
+405134a: the pinned snapshot's xdc-codec plus brief G round 2's off-by-default options; the snapshot's own patch was never
+committed). `ES:<alpha>` = E's one dithered step alpha · rms(C) on B's shared-basis coefficients (module blob b3246c5, launch.sh
+regex, test section 34 `es-pure` / `es-glue`). Patch stack checked in a temp index; source snapshot src-6573c6283a43, code
+snapshot p-f7d9ef2db437 (module = edited file). Queue: unit test (`scripts/h5_unit.sh`, 1 × 0:10) → alpha smoke pack ES:1.6 /
+1.9 / 2.3 / 3.0 (one 8-node debug job, 501–515; only if the unit test COMPLETED) → Wave 1's H2 … H4 → ES at 1.42 and ~1.0
+bits, alpha from the smoke (`scripts/h5_submit.sh`, `data/h5_choice.log`). H6 (optional) not built. Details: `H_runs.md`.
+
+**Brief H update (22:10).** H1r 5771346 COMPLETED (24:49). ES unit test 5771452 COMPLETED, both parts ALL PASSED (incl.
+`es-pure`, `es-glue`). Alpha smoke pack 5771535 COMPLETED (12:42), all four runs to step 515: bits/value ES:1.6 1.192, 1.9
+1.109, 2.3 1.026, 3.0 0.917 (lower than the B-bins model). Brief T has ended, so the one-at-a-time loop (pid 203761) was
+stopped and `scripts/h_queue2.sh` (pid 51662, list `data/h_queue2.list`) keeps both debug slots filled. Submitted: H2 5771666,
+H3-K0.26 5771668. 1.42 bits lies below the pack's grid (extrapolation would give alpha 0.99), so two 2-node smoke points
+ES:1.0 / ES:1.25 go next in the list and `h5_choose.py` now reads them too; ~1.0 bit interpolates to alpha 2.45.
+
+**Brief H update (23:10).** H3-K0.26 5771668 COMPLETED (26:35). H2 5771666 reached step 2,486; PERBIN measured 47 of 48
+steps (2,440–2,486), then exit code 3 at walltime → Slurm FAILED; the 47 per-bin steps are on disk. H3-E3.0 5771723 running.
+Queue bug: h_queue2.sh read the next line before waiting for a slot, so the list edit (ES1.0/ES1.25 2-node smokes) was
+mis-read: ES1.0 skipped, 2-node ES1.25 5771783 cancelled while pending (never ran). Fixed (slot wait first), restarted as pid
+146431 on `data/h_queue3.list`: second 8-node smoke pack ES:1.0 / 1.15 / 1.3 / 1.45 5771860, then H3-E1.1, H3-B0.4, H4 ×3,
+ES at 1.42 and ~1.0 bits (alpha from both packs).
+
+**Brief H update (23:32).** Staying on debug (no normal). H3-E3.0 5771723 COMPLETED at walltime but reached only step 633
+(2.2 s/step until ~560, then ~33 s/step); rerun queued as `H3-E3.0r` (own run name, suffix hfast8r-from500) after H3-E1.1.
+A midnight stop/cancel timer was started and stopped again (no effect).
+
+**Brief H stopped for the night (00:03, 1.1.2027).** Queue loop (pid 146431) stopped, stop file touched; pending H3-E3.0r
+5772022 and H3-B0.4 5772059 cancelled (never ran). Smoke pack 2 5771860 COMPLETED, all four to 515: bits/value ES:1.0 1.470,
+1.15 1.379, 1.3 1.305, 1.45 1.243 → 1.42 bits at alpha ≈ 1.08, ~1.0 bit at alpha ≈ 2.45. H3-E1.1 5771946 FAILED at step 503
+(rank 23: "CUDA error: operation failed due to a previous error during capture", Triton; looks like a node/GPU fault, not
+the config). Not yet run: H3-E1.1 (again), H3-E3.0r, H3-B0.4, H4 ×3, ES at 1.42 / ~1.0 bits. Remaining list:
+`data/h_queue3.list` (minus the smoke pack line); restart with h_queue2.sh after removing `data/h_queue.stop`.
