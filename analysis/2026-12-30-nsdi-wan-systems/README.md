@@ -2,6 +2,9 @@
 
 Brief: `BRIEF_N.md`. Sections per part (worker A: Stage 0, N1, N4b; worker B: N2a).
 
+**Latest results: "Results of the finished jobs (analysis 2027-01-01)" at the end of this file.** The job tables in the
+sections below show the state at submission (2026-12-30); where they say "loop" or "pending", the last section has the job ids and results.
+
 ## N2a: 9B timing asymmetry, `lag:1` against `headlag:1` (worker B, 2026-12-30 09:31)
 
 Frame: brief C's 9B (4 nodes, TP 1, PP 2, MBS 1, two instances, GBS 512 on the ramp's first stage), 501 → 1,000 from 5567307's
@@ -959,3 +962,251 @@ Pending, worst case:
 - debug loop: D5-adam-fast8r, D3-fast8, D5-fast8 at 3.73 each.
 
 **Worst case 61.9 node-h (cap 66), expected ≈ 51.**
+
+## Results of the finished jobs (analysis 2027-01-01)
+
+Covers every brief N job that had left the queue by 2027-01-01 10:30 and had no result section yet: N1 (D3-adam, D5-adam,
+three fast-lane runs), N4b GBS 128 (failed), N3a (unit, smoke, FC / BH / BO), N4a (unit rerun, smoke, L10, L30, L30-fast8),
+N4c (check, two benches). Login-node log analysis only; no job submitted, cancelled or changed.
+
+Data: `data/trace_all_2027-01-01.txt` (per-step gaps of all runs, `screen_trace.py`, TO=1000), `data/gap_blocks_all_2027-01-01.txt`
+(100-step blocks and slopes, `scripts/gap_blocks.py`), `data/screen_lines_2027-01-01.md` (bits, flags, step time,
+`screen_line.py`). ± = Newey-West (lag 10) s.e. "Reference" = 2-node `B:1.4` + EF 5598743, "control" = 5566130.
+`sacct` was down (slurmdbd refused connections), so job states come from the job logs and the submit loops' logs.
+
+**Still pending (squeue 10:20, all Priority):** D3-adam-cont 5756986 (its `afterok` on 5756979 is met), G2048 pair
+5756982 / 5756983, 9B-G1 5756716, 9B-headlag1 5757184, L100 5758020, L30avg 5758021.
+
+### N1: zero-barrier system on the exact 2-node frame, D3-adam 5756979 and D5-adam 5756980 (501 → 1,000)
+
+Both COMPLETED (srun exit 0), 2 × 1:35:31 and 2 × 1:36:31 = 3.18 + 3.22 node-h. Loss at 501 = 2.941169 (gap 0.000000),
+skipped / nan 0, `mom_mismatch` / `basis_mismatch` / `adam_mismatch` 0, checkpoint `iter_0001000` saved in both run dirs
+(the continuation 5756986 can start).
+
+| run | Muon bits/value (early part) | Adam bits/value | s / step | head error / partial batch (× cap) | validation at 1,000 | − control 2.431111 | − reference 2.435022 | − F3 2.436521 |
+|---|---|---|---|---|---|---|---|---|
+| D3-adam (φ 0.75, k 24 of 32) | 1.489 (0.133) | 1.046 | 9.75 | 0.64 / 0.42 | 2.441112 | **+0.0100** | **+0.0061** | +0.0046 |
+| D5-adam (φ 0.5, k 16 of 32) | 1.465 (0.131) | 1.046 | 9.74 | 0.95 / 0.74 | 2.442531 | **+0.0114** | **+0.0075** | +0.0060 |
+
+Control 5566130 runs at 8.0 s per step, so the whole system costs +1.75 s per step on 2 nodes (G1 `lag:1` alone: 9.47 s).
+
+Paired train lm-loss gap, 100-step blocks:
+
+| gap | 501–600 | 601–700 | 701–800 | 801–900 | 901–1,000 | slope 801–1,000 (per 100) |
+|---|---|---|---|---|---|---|
+| D3-adam − reference | +0.0099 ± 0.0007 | +0.0080 ± 0.0002 | +0.0083 ± 0.0002 | +0.0078 ± 0.0001 | +0.0078 ± 0.0001 | −0.0001 ± 0.0002 |
+| D3-adam − F3 5725934 (`5:acc:lag:1`, 2 nodes) | +0.0053 ± 0.0004 | +0.0045 ± 0.0001 | +0.0042 ± 0.0002 | +0.0041 ± 0.0001 | +0.0042 ± 0.0001 | +0.0001 ± 0.0001 |
+| D3-adam − control | +0.0030 ± 0.0005 | +0.0041 ± 0.0004 | +0.0077 ± 0.0004 | +0.0089 ± 0.0002 | +0.0101 ± 0.0001 | +0.0010 ± 0.0002 |
+| D5-adam − reference | +0.0097 ± 0.0007 | +0.0082 ± 0.0002 | +0.0092 ± 0.0001 | +0.0092 ± 0.0002 | +0.0093 ± 0.0002 | +0.0001 ± 0.0002 |
+| D5-adam − F3 | +0.0052 ± 0.0003 | +0.0047 ± 0.0002 | +0.0050 ± 0.0001 | +0.0056 ± 0.0002 | +0.0057 ± 0.0001 | +0.0003 ± 0.0002 |
+| D5-adam − control | +0.0028 ± 0.0004 | +0.0044 ± 0.0006 | +0.0085 ± 0.0002 | +0.0104 ± 0.0003 | +0.0116 ± 0.0001 | +0.0012 ± 0.0002 |
+| D5-adam − D3-adam | −0.0002 | +0.0002 | +0.0008 | +0.0014 | +0.0015 ± 0.0001 | +0.0002 ± 0.0001 |
+| F3 − reference (for scale) | +0.0045 | +0.0034 | +0.0042 | +0.0037 | +0.0036 | −0.0002 ± 0.0002 |
+
+- **D3-adam is flat at +0.0078 against the reference over the last 200 steps** (slope −0.0001 ± 0.0002), and the 2-node
+  result equals the 8-node D3-adam-fast8 (+0.0083 / +0.0089 over 801–908). Validation agrees with the train gap: +0.0061
+  against the reference, +0.0100 against the control.
+- **The rise against the control is the reference's own** (5598743 − 5566130 goes from −0.0069 to +0.0023 per block); the
+  system adds a constant on top of it.
+- **D5-adam (half a step of head hidden) costs +0.0015 more than D3-adam** at the end, on train and on validation
+  (+0.0014). Its slope against F3 is +0.0003 ± 0.0002 per 100: no clear drift in 500 steps, but not as flat as D3.
+
+### N1 fast lane (8 nodes, debug): D5-adam-fast8r 5760345, D3-fast8 5761462, D5-fast8 5762388
+
+All COMPLETED, exit 0, 8 × 26:59 / 27:12 / 27:15 = 3.60 + 3.63 + 3.63 node-h. Loss at 501 = 2.941169, skipped / nan 0,
+mismatch flags 0. The rerun of D5-adam passed the CUDA-graph capture, so the failure of 5758981 was transient.
+
+| run | last step | Muon bits/value | Adam bits/value | s / step (510–881) | − REF-fast8 5715147, 801–881 | − G1-fast8 5718734, 801–900 | slope vs G1-fast8, last 200 (per 100) |
+|---|---|---|---|---|---|---|---|
+| D3-fast8 (snapshot 0.75:0.5, no Adam codec) | 928 | 1.488 | – | 2.858 | +0.0043 ± 0.0001 | +0.0005 ± 0.0001 | −0.0005 ± 0.0002 |
+| D5-fast8 (snapshot 0.5:0.5) | 937 | 1.464 | – | 2.838 | +0.0052 ± 0.0002 | +0.0015 ± 0.0001 | +0.0003 ± 0.0001 |
+| D3-adam-fast8 5756987 (earlier section) | 908 | 1.491 | 1.046 | 2.861 | +0.0080 ± 0.0002 | +0.0042 ± 0.0001 | −0.0002 ± 0.0001 |
+| D5-adam-fast8r | 925 | 1.465 | 1.046 | 2.862 | +0.0091 ± 0.0002 | +0.0054 ± 0.0002 | +0.0001 ± 0.0001 |
+
+Decomposition on the same 8-node frame (block means 501–600 / 601–700 / 701–800 / 801–900):
+
+| part | gap |
+|---|---|
+| head snapshot φ 0.75 alone (D3-fast8 − G1-fast8) | +0.0010 / +0.0004 / +0.0007 / +0.0005, then −0.0001 over 901–928 |
+| head snapshot φ 0.5 alone (D5-fast8 − G1-fast8) | +0.0010 / +0.0010 / +0.0012 / +0.0015, +0.0014 over 901–937 |
+| 1-bit late Adam part at φ 0.75 (D3-adam-fast8 − D3-fast8) | +0.0039 / +0.0038 / +0.0037 / +0.0037 |
+| 1-bit late Adam part at φ 0.5 (D5-adam-fast8r − D5-fast8) | +0.0036 / +0.0035 / +0.0040 / +0.0038 |
+| D5 − D3 without Adam codec | +0.0000 / +0.0006 / +0.0005 / +0.0010, +0.0016 over 901–928 (slope +0.0008 ± 0.0002) |
+
+- **The snapshot at φ 0.75 is free within noise** (≤ +0.0010, falling to 0); at φ 0.5 it costs +0.0010 to +0.0015.
+- **The 1-bit late Adam part costs +0.0037, flat, at both φ.** It is the largest single term of the zero-barrier system
+  above `lag:1` (`lag:1` itself: +0.0036 to +0.0045 against the reference).
+- D5 − D3 grows slowly (+0.0008 per 100 over the last 200 steps), on both the fast lane and the 2-node pair. 500 steps do
+  not say where it settles; the continuation to 2,000 runs D3 only.
+- Step time on 8 nodes: the snapshot adds 0.11–0.13 s to G1-fast8's 2.729 s; the Adam part adds nothing measurable.
+
+### N4b GBS 128 pair 5756984 / 5756985: FAILED at data-loader setup, no step run
+
+Both started 2027-01-01 01:09:31 and ended at 01:15 with srun 143 (2 × 6:19 + 2 × 5:31 = 0.39 node-h). No resubmission
+happened (`MAX_RESUBMITS=0`; nothing with `gbs128` is in the queue).
+
+- **Error:** `AssertionError: no samples left to consume: 256000, 128485` in `MegatronPretrainingSampler.__init__`
+  (`megatron/bridge/data/samplers.py` 160), raised on every rank while building the train data loader.
+- **Cause:** the train dataset is sized from `train_iters × GBS` = 1,000 × 128 = 128,000 samples (128,485 built), but the
+  checkpoint of 5566130 carries 256,000 consumed samples (500 steps at GBS 512). The sampler refuses to resume past the
+  end of its dataset. GBS 2048 does not hit this (1,000 × 2,048 > 256,000), which is why its smoke passed; GBS 128 never
+  had a smoke that got past the LR-key failure of pack 5756761, and it was resubmitted without one.
+- **Fix, not applied and not submitted:** run G128 with `MAX_STEPS=2500` (dataset 320,000 samples ≥ 256,000 + 500 × 128)
+  and stop at 1,000 with `train.exit_interval=1000`, as the continuations do. `lr_decay_iters` is set separately
+  (1,907,349), so the LR schedule does not change. Both arms need the same change (same dataset index for the pair), and
+  a 15-step smoke must load the checkpoint before the pair is queued again.
+- **N4b state:** no GBS 128 result. The ρ-coupling table has GBS 512 (existing) and will get GBS 2048 when 5756982 /
+  5756983 run. The only N4b numbers so far are the 14-step smoke's (29.9 / 31.6 s per step, 1.61 bits/value at GBS 2048).
+
+### N3a: live mode switching and blackouts (unit 5757539, FC-smoke 5757938, FC 5759080, BH 5761115, BO 5761931)
+
+All five COMPLETED 0:0. Node-h: 0.03 + 0.30 + 3.62 + 3.60 + 3.58 = **11.13** (cap 20).
+
+**Checks.**
+- Unit 5757539: `ALL PASSED`, rc 0 (1:33).
+- FC-smoke: loss at 501 = 2.941169; switch line at 505 ("bulk ring of d 1: 26 piece(s) in flight applied at their steps;
+  bulk noise x 1/2") and at 510 ("held bulk: 1 share(s) of 1/2 applied at their steps; bulk noise x 0.5/1"); skipped / nan 0.
+- FC / BH / BO: loss at 501 = 2.941169, skipped / nan 0, `mom_mismatch` / `basis_mismatch` 0. Switch lines at 651 and 851
+  (FC) and at 547 / 552, 647 / 652, 747 / 752, 847 / 852 (BH, BO); BH has 20 held steps (4 windows × 5).
+- **Last step: FC 948, BH 920, BO 938; all ≥ 900.** The fifth blackout (947–951) did not run in BH or BO, so there are
+  four blackouts, not five.
+- **"FC = G1-fast8 over 501–650" does not hold bitwise.** Step 501 is equal; from 502 on the runs differ in the 6th digit
+  and the per-step difference reaches 0.0026 by 650 (block means within ±0.0008). This is the 8-node frame's run-to-run
+  noise, not the schedule: BH and BO, which run identical arithmetic up to 546, differ from each other by up to 0.0004
+  there, and the four N3a runs print four different losses at 502 (2.911177–2.911208). Read block differences below
+  ±0.001 as noise.
+
+**Run 1, fibre cut (FC):** `5:acc:lag:1` → `clock:2:5:hold` at 651 → `5:acc:lag:1` at 851. 1.148 bits/value over the run
+(mean send 0.731), 2.739 s per step.
+
+| FC − G1-fast8 (lag:1 throughout), 10-step blocks | value |
+|---|---|
+| 501–650 (same setting) | −0.0008 to +0.0004 |
+| 651–660 / 661–670 / 671–680 (after the switch to on-time hold) | +0.0011 / +0.0034 / +0.0033 |
+| 681–850 | +0.0021 to +0.0051 (mean 701–800 +0.0039 ± 0.0002) |
+| 851–860 / 861–870 / 871–880 (after the switch back) | +0.0026 / −0.0002 / −0.0015 |
+| 881–946 | −0.0026 to −0.0046 (mean 901–946 −0.0042 ± 0.0001) |
+
+- **No spike at either switch.** The largest single-step gap is +0.0077 at step 725, inside the segment; at 651–655 and
+  851–855 the per-step gap stays within −0.0024 to +0.0065. Each transition takes about 20 steps.
+- `clock:2:5:hold` sits +0.004 above `lag:1` while it is on, at half the bulk rate.
+- **After the switch back, FC ends 0.004 below G1-fast8**, at the level of the link-free reference (FC − reference +0.0002
+  ± 0.0002 over 901–948). I have no explanation: the log shows the accumulator holding a remainder in all 5 matrices of
+  rank 0 at 851, which is delivered afterwards, but the gap stays negative for 90 steps. One run; it needs a repeat
+  before it is read as a gain.
+
+**Run 2, 5-step blackouts every 100 steps on top of `lag:1`:** (a) BH = hold, (b) BO = own gradient with the swap 5 steps
+later. Gap against G1-fast8 (no blackout), 10-step blocks:
+
+| window | BH: block with the blackout / next / +20 / +30 / +40 | BH: last block before the next blackout | BO: block with the blackout / next |
+|---|---|---|---|
+| 547–551 | +0.0011 / **+0.0411** / +0.0301 / +0.0202 / +0.0138 | +0.0061 (631–640) | +0.0028 / +0.0004 |
+| 647–651 | +0.0075 / **+0.0368** / +0.0271 / +0.0183 / +0.0144 | +0.0073 (741–750) | +0.0032 / +0.0029 |
+| 747–751 | +0.0073 / **+0.0236** / +0.0192 / +0.0145 / +0.0115 | +0.0084 (841–850) | +0.0027 / +0.0040 |
+| 847–851 | +0.0084 / **+0.0240** / +0.0185 / +0.0147 / +0.0124 | +0.0085 (911–920) | +0.0031 / +0.0029 |
+
+| | BH (hold) | BO (own:5) |
+|---|---|---|
+| bits/value, mean send | 1.389, 0.946 | 1.450, 1.000 |
+| largest single-step gap vs G1-fast8 | **+0.0786** at step 654 (+0.0741 at 554) | +0.0147 at step 549 |
+| mean gap vs G1-fast8, 801–900 | +0.0124 ± 0.0015 | +0.0023 ± 0.0002 |
+| mean gap vs reference, 801–900 | +0.0164 ± 0.0015 | +0.0063 ± 0.0003 |
+| slope, last 200 steps (per 100) | −0.0002 ± 0.0018 | −0.0001 ± 0.0004 |
+
+- **OWN-ALL (BO) rides through the blackouts.** One step of +0.015 at the start of a window, back at G1-fast8's level
+  within 5 steps, and a standing cost of about +0.002 against the run without blackouts.
+- **HOLD (BH) is stable but pays twice.** The gap grows slowly during the five held steps (the weights do not move), then
+  jumps to +0.07 two to three steps after the link returns and decays over about 40 steps. It does not return to zero: the
+  level before the next blackout is +0.006 to +0.0085, and it does not grow from window to window.
+- **Against the existing screens on the first window (501–600, 2-node frame, gap against the reference per 10-step
+  block 541 / 551 / 561 / 571 / 581 / 591):** naive stepping O3 5711759 +0.046 / **+0.156** / +0.039 / +0.025 / +0.020 /
+  +0.053; hold without lag H1 5713078 +0.002 / +0.021 / +0.012 / +0.013 / +0.012 / +0.011; BH +0.006 / +0.047 / +0.034 /
+  +0.024 / +0.018 / +0.015; BO +0.008 / +0.006 / +0.005 / +0.005 / +0.005 / +0.006 (G1-fast8 +0.005 / +0.005 / +0.004 / +0.004 /
+  +0.004 / +0.004). So BH is 3× better than naive stepping at the peak, but **hold with `lag:1` around it has a larger
+  post-blackout bump than hold alone** (+0.047 against +0.021). BO is the only variant without a bump.
+- Not run: an exact naive twin of BH (`DARK=step` with `lag:1`), and run 3 (bursty loss; not built).
+
+### N4a: Local-Muon (unit rerun 5759399, L5-smoke 5759952, L10 5758018, L30 5758019, L30-fast8 5760807)
+
+All COMPLETED, exit 0. Node-h: 0.02 + 0.27 + 2.66 + 2.65 + 3.42 = 9.02 (+ 0.02 for 5757457). **L100 5758020 and L30avg
+5758021 are still pending.**
+
+**Checks.** Unit rerun: 55 CHECK PASS on rank 0, 0 FAIL, ALL PASSED. Every run: "local steps from step 501 … no
+inter-instance gradient exchange"; start weights equal on both instances for every part; every outer step reports "equal
+on both instances: yes" (smoke 48 lines, L10 800, L30 272, L30-fast8 1,088; no "no"); loss at 501 = 2.941169 and different
+from the control from 502 (2.9086 against 2.9112); skipped / nan 0.
+
+| run | outer steps | bits/value/step (bf16-delta convention) | s / step | validation at 1,000 (synchronised model) | − control 2.431111 | train gap vs control 501–600 / 601–700 / 701–800 / 801–900 / 901–1,000 |
+|---|---|---|---|---|---|---|
+| L10 (H 10, η 0.7, β 0.9) | 50 | 1.6 | 7.97 | 2.462435 | **+0.0313** | +0.0539 / +0.0469 / +0.0285 / +0.0220 / +0.0198 |
+| L30 (H 30, η 0.7, β 0.9) | 17 | 0.544 | 7.94 | 2.412629 | **−0.0185** | +0.0286 / +0.0084 / −0.0132 / −0.0241 / −0.0286 |
+| L30-fast8 (8 nodes, other datacenter split) | 17 | 0.544 | 2.236 | 2.410132 | −0.0210 | +0.0289 / +0.0087 / −0.0137 / −0.0242 / −0.0284 |
+
+- **Step time:** local steps are no slower than the control on 2 nodes (7.94–7.97 s against 8.0 s). On 8 nodes the step is
+  2.24 s against REF-fast8's 2.71 s, so L30-fast8 reached step 1,000 and its validation inside the 28 minutes.
+- **L30 = L30-fast8 within ±0.0005 per block** although the two split the global batch differently over the datacenters.
+  The result does not depend on which samples go to which datacenter.
+- The logged train loss inside a round is the mean of the two datacenters' losses at their own weights. On the
+  synchronised steps only (first step after each outer step), the gap against the control is L10 +0.071 / +0.064 / +0.042 /
+  +0.035 / +0.032 and L30 +0.019 / +0.004 / −0.011 / −0.023 / −0.025: same picture.
+
+**Reading, with a warning.** L30 ends **below the synchronous control** (validation −0.0185) at 0.54 bits/value/step,
+while L10 with three times as many outer steps ends +0.031 above it. That ordering is the opposite of "more
+communication is better", so these two runs are not yet a Pareto baseline. What the diagnostics show
+(`<run>/logs/xdc_local/xdc_local_r0.csv`):
+
+| | L10 | L30 |
+|---|---|---|
+| |Δ| / |W_g| of the Muon part, first outer step | 0.074 | 0.176 |
+| |W^A − W^B| / |W_g| before the first outer step | 0.084 | 0.241 |
+| |v|² / |Δ|² of the Muon part at the end (momentum gain²) | 15.3 (step 1,000) | 7.8 (step 860) |
+| |W_g|² of the Muon part: first outer step → step 1,000 | 382,140 (checkpoint) → **14.09 M (× 36.9)** | 382,140 → **6.55 M (× 17.1)** |
+| |W_g|² of the Adam part at the end | 419,720 | 398,861 |
+
+- **The two datacenters move almost independently inside a round.** After 30 local steps the distance between them
+  (0.24) is larger than the distance their mean moved (0.18): the cosine between the two displacements is about 0.36.
+- **The outer Nesterov step multiplies the Muon weights.** With β 0.9 the steady-state gain on a persistent direction is
+  η / (1 − β) = 7. The Muon matrices' norm grew 4.1× (L30) and 6.1× (L10) over 500 steps; the Adam part's stayed. The
+  control's weight norm at 1,000 is not logged in the same form, so the factor against the control is not measured here.
+- **My hypothesis, not tested:** the gain of L30 is an effective learning-rate increase from the outer momentum on a
+  phase where the loss still falls fast, and L10 applies the same amplification three times as often and overshoots. The
+  test is already queued: **L30avg 5758021 (η 1, β 0, plain averaging)** has no amplification. If it ends above the
+  control, the Pareto figure must use the plain-averaging points or state the outer step as a tuned optimiser. Until
+  then, do not quote "Local-Muon H = 30 beats per-step exchange".
+
+### N4c: `SB` codec GPU overhead (check 5758749, bench 0.8B + 9B 5759837, bench 35B-A3B 5759855)
+
+All three COMPLETED (0:52 + 1:41 + 3:09 on 1 node = 0.10 node-h). `N4C CHECK PASSED` (`data/n4c_check.txt`); `cpus` 288
+in every per-GPU file; no phase was cut by the time budget (notes column empty). Full tables: `data/n4c_sb_overhead.md`.
+
+| model | T_step | encode ms | decode ms | basis rebuild ms | total ms at K = 1 / 10 / 50 | % of T_step at K = 1 / 10 / 50 | speed-up over the reference loop |
+|---|---|---|---|---|---|---|---|
+| 0.8B (4 ranks per DC, max rank 137 M values) | 8.0 s | 22.1 | 21.3 | 651 | 716 / 130 / 78 | 8.95 / **1.62** / 0.97 | 3.0× |
+| 9B (8 ranks, 973 M) | 36.8 s | 563 | 558 | 4,936 | 6,394 / 2,071 / 1,757 | 17.4 / **5.63** / 4.78 | 1.1× |
+| 35B-A3B (16 ranks, 2,239 M) | 94.7 s | 343 | 328 | 12,372 | 13,357 / 2,230 / 1,245 | 14.1 / **2.36** / 1.31 | 4.3× |
+
+Total = encode + 2 × decode + basis / K, maximum over the datacenter's ranks.
+
+- **With the basis rebuilt every 10 steps the codec costs 1.6 % (0.8B) and 2.4 % (35B-A3B) of the compute step.** Rebuilding
+  every step costs 9–17 %: the basis build (fp64 Gram eigh and QR) is 77–93 % of the per-step cost, so amortising it is
+  what makes the claim.
+- **9B is the outlier at 5.6 % (K = 10) and 4.8 % (K = 50)**: its encode and decode (0.56 s each) are larger than
+  35B-A3B's (0.34 s) on fewer values per rank, and the batched path is only 1.1× faster than the reference loop there.
+  9B has few, very large matrices (up to 4,096 × 12,288), so batching over equal shapes gains little and the cost is the
+  dense projections themselves. "Not a bottleneck" holds for 0.8B and 35B-A3B; for 9B it is a 5 % cost that does not
+  amortise away.
+- Against the codec time measured inside runs (0.8B 1.23 s per step at K = 1, 0.35 s at K = 10): the benchmark's 0.72 /
+  0.13 s is 1.7–2.7× lower. The in-run figure includes statistics, error feedback and entropy counting, which the
+  benchmark leaves out.
+
+### Node-hours, brief N, 2027-01-01 10:30
+
+| part | used | pending, worst case |
+|---|---|---|
+| worker A (N1, N4b) | 24.64 (6.99 to 12-30 13:45, fast lane 10.86, D3-adam 3.18, D5-adam 3.22, G128 failed 0.39) | 29.0 (continuation 8.0, G2048 pair 21.0) |
+| N2a (workers B, C) | 1.36 | 48.0 (9B-G1 24.0, 9B-headlag1 24.0) |
+| N2b | 4.79 | – |
+| N3a | 11.13 | – |
+| N4a | 9.04 | 7.67 (L100, L30avg) |
+| N4c | 0.10 | – |
+| **total** | **51.1** | **84.7** (worst case 135.8; brief: stop before 180) |

@@ -3837,3 +3837,35 @@ the budget does not cover it. Used 20.6 node-h, worst case of what was submitted
 - Not as expected: unlimited blocks are a fragile baseline (stalls of about ten steps in three of them, cause not
   found); the wire run is 9–12% slower than the emulator on an unlimited link; 5772373 ended in the time limit
   (exit inside a limited block); one smoke hung on a bug of option group and was cancelled by me (fixed).
+
+## 89. Brief N: analysis of the jobs finished by 2027-01-01 10:30 (cluster session, no job submitted)
+
+Record: `analysis/2026-12-30-nsdi-wan-systems/README.md`, section "Results of the finished jobs (analysis 2027-01-01)".
+Data: `data/trace_all_2027-01-01.txt`, `data/gap_blocks_all_2027-01-01.txt`, `data/screen_lines_2027-01-01.md`. Job
+states from the job logs and the submit loops' logs (`sacct` down). Gaps: paired train lm loss, ± Newey-West s.e.;
+reference = 5598743, control = 5566130.
+
+| What | Job | Nodes × time | Node-h | Result |
+|---|---|---|---|---|
+| N1 D3-adam (zero-barrier system, φ 0.75, 2 nodes, 501 → 1,000) | 5756979 | 2 × 1:35:31 | 3.18 | COMPLETED. Flags 0, checkpoint 1,000 saved. 1.489 + 1.046 (Adam) bits/value, 9.75 s per step (control 8.0). Gap vs reference +0.0099 / +0.0080 / +0.0083 / +0.0078 / **+0.0078** per 100-step block, slope −0.0001 ± 0.0002; vs F3 5725934 +0.0042 flat; vs control +0.0101 at 901–1,000. Validation 2.441112: **+0.0061** vs reference, +0.0100 vs control |
+| N1 D5-adam (φ 0.5) | 5756980 | 2 × 1:36:31 | 3.22 | COMPLETED. Flags 0, checkpoint saved. 1.465 + 1.046 bits/value, 9.74 s. Gap vs reference **+0.0093** at 901–1,000 (slope +0.0001 ± 0.0002), +0.0015 above D3-adam. Validation 2.442531: +0.0075 vs reference, +0.0114 vs control |
+| N1 D5-adam-fast8r | 5760345 | 8 × 26:59 | 3.60 | COMPLETED to 925 (the rerun passed the CUDA-graph capture: 5758981's failure was transient). vs REF-fast8 +0.0091 (801–881), vs G1-fast8 +0.0054 |
+| N1 D3-fast8 (snapshot only) | 5761462 | 8 × 27:12 | 3.63 | COMPLETED to 928. vs G1-fast8 +0.0010 → −0.0001: the φ 0.75 snapshot is free within noise |
+| N1 D5-fast8 | 5762388 | 8 × 27:15 | 3.63 | COMPLETED to 937. vs G1-fast8 +0.0010 → +0.0015. Adam part alone (adam − non-adam): **+0.0037 flat** at both φ |
+| N4b G128-ctl / G128-B | 5756984 / 5756985 | 2 × 6:19 / 2 × 5:31 | 0.39 | **FAILED** before any step: `no samples left to consume: 256000, 128485`. The dataset is sized `train_iters × GBS` = 128,000 samples, below the checkpoint's 256,000 consumed. Fix (not applied, not submitted): `MAX_STEPS=2500` + `train.exit_interval=1000`, with a 15-step smoke first |
+| N3a unit / FC-smoke | 5757539 / 5757938 | 1 × 1:33 / 2 × 8:52 | 0.33 | ALL PASSED; smoke switch lines at 505 and 510, loss at 501 = control's |
+| N3a FC (lag:1 → clock:2:5:hold at 651 → lag:1 at 851) | 5759080 | 8 × 27:07 | 3.62 | COMPLETED to 948. **No spike at either switch** (largest single-step gap +0.0077, inside a segment); +0.004 above G1-fast8 during hold; −0.004 below it after the switch back (unexplained, one run). 501–650 equals G1-fast8 only within the 8-node run-to-run noise (±0.001 per block), not bitwise |
+| N3a BH (5-step blackouts, hold) | 5761115 | 8 × 27:00 | 3.60 | COMPLETED to 920, four blackouts. Stable; post-blackout bump **+0.07** per step (+0.024 to +0.041 per 10-step block), decays in ~40 steps to +0.006–0.0085. Naive stepping O3 5711759: +0.156 per block |
+| N3a BO (blackouts, own gradient, swap after 5) | 5761931 | 8 × 26:51 | 3.58 | COMPLETED to 938. One step of +0.015, back within 5 steps; **+0.002** standing cost vs G1-fast8 |
+| N4a unit rerun / L5-smoke | 5759399 / 5759952 | 1 × 1:17 / 2 × 8:08 | 0.29 | 55 PASS, 0 FAIL; smoke: all outer steps equal on both instances |
+| N4a L10 (H 10, η 0.7, β 0.9) | 5758018 | 2 × 1:19:41 | 2.66 | COMPLETED. Validation 2.462435 = **+0.0313** vs control; 1.6 bits/value/step; 7.97 s |
+| N4a L30 | 5758019 | 2 × 1:19:23 | 2.65 | COMPLETED. Validation 2.412629 = **−0.0185** vs control (below it); 0.544 bits/value/step; 7.94 s |
+| N4a L30-fast8 | 5760807 | 8 × 25:40 | 3.42 | COMPLETED to 1,000 (2.24 s per step). Validation 2.410132; = L30 within ±0.0005 per block |
+| N4c check / bench 0.8B + 9B / bench 35B-A3B | 5758749 / 5759837 / 5759855 | 1 × 0:52 / 1:41 / 3:09 | 0.10 | CHECK PASSED. Codec total at basis every 10 steps: **1.62 % (0.8B), 5.63 % (9B), 2.36 % (35B-A3B)** of the compute step; every step 8.95 / 17.4 / 14.1 % |
+
+- **N4a warning.** L30 beating the control while L10 loses is not a usable Pareto baseline yet. The Muon weights' norm²
+  grew × 17 (L30) and × 37 (L10) under the outer Nesterov step (steady-state gain η / (1 − β) = 7). Hypothesis, untested:
+  the outer momentum acts as a learning-rate increase. L30avg 5758021 (plain averaging, pending) is the test.
+- **Pending:** D3-adam-cont 5756986, G2048 pair 5756982 / 5756983, 9B-G1 5756716, 9B-headlag1 5757184, L100 5758020,
+  L30avg 5758021.
+- **Node-h, brief N:** used 51.1; pending worst case 84.7; total worst case 135.8.
