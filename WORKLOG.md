@@ -3476,6 +3476,116 @@ paper and goes to the SIGCOMM paper only; the ICML text is left as it is. (2) Bo
 by the main repository: `ICML_Paper/` and `SIGCOMM_Paper/` added to `.gitignore` (the old entry
 `6b29b19310fb7863c4cc2a4a/` is kept).
 
+### 82.1 ICML paper: an outside review of the rewritten draft, checked and handled (2026-12-31, local machine, no job)
+
+The user pasted a review of `ICML_Paper/build/main.pdf` (it rated the draft 5.5–6/10 and listed five problems)
+and asked whether its claims hold and to handle them. Checked against `main.tex`, the PDF, the brief G
+records (`analysis/2026-12-28-review-holes/`) and the ICML 2027 call for papers. Section numbers 84 and up stay
+the cluster session's (§83), so this entry is a subsection of §82.
+
+| Review point | Verdict | Done |
+|---|---|---|
+| 1. Section 6 rests on band-wise sign (`SB`, Algorithm 1), which fails with two clocks, loses its lead from step 2,000, spikes from step 1 and beats B with a larger error in every band; B confirms every prediction | true | Algorithm 1 is now the noise-level codec B with its real step rule (the noise cap and the gain term of App. F, dither, side information). `SB` / `S` moved into one paragraph, "At one bit, the first steps decide"; Table 1 has a separate one-bit group; the sign codecs are open symbols in the codec figure |
+| 1b. Run B and E from step 2,000 (~6 node-h) | the gap is real | not run (no submission from this machine; SIGCOMM has priority on node-hours); the limitations now say "the noise-level pair was not started late" |
+| 2. "We cannot explain" seven times in the main text, six puzzles in one paragraph | count true | main text now has two open questions, each stated once (head under decay; early dip) plus one line in the limitations; the conclusion ends on the allocation rule |
+| 2a. Head urgency under decay explained by Eq. (6) plus curvature | not testable here (no per-band lags under decay in the committed data). The simple form ("a larger error in the head") is contradicted by the shadow update error: late head 0.25, late bulk 0.69 of the update norm (rows below) | added as a labelled, untested reading, after the measured fact that error size does not price lateness |
+| 2b. `SB` beats B because one-bit sign removes the oscillation | partly: the differences form while `SB` removes the oscillation, but B dips with the oscillation intact | written as "the first steps decide" with the per-window differences below |
+| 3. Figure 7 far from its first use; 25 tables; Table 25's caption mentions an outside review and an experiment outside the paper | true (24 of the 25 tables are in the appendix) | new main-text Figure 3 (energy share, Newton–Schulz gain, persistence per rank bin, from `data/bins.dat`); Table 25 kept with a neutral caption (deleting it: the user's decision) |
+| 4. Floats on pages 2, 3, 6; three pending marks; AI disclosure and the page limit; bib `todo`s; AUTHORS note on hyperparameters | all true; the AI disclosure does not count toward the 8 pages (ICML 2027 call for papers) | page-2 gap closed (Scope shortened; "2. Setup" starts in the left column), Figure 2 and Algorithm 1 now follow their section headings, Table 1 sits under the codec figure; pending marks stay (runs not in the records); bib checked (below); betas, eps and clipping filled in |
+| 5. arXiv / anonymity across the two papers | ICML 2027 allows arXiv preprints, never advertised as an ICML submission, and the submitted version must not refer to the preprint; parallel submissions that are "substantially similar" are not allowed | the user's decision; already open in `analysis/2026-12-31-two-paper-split/README.md` |
+
+**Numbers behind 2a and 2b** (seed 0 unless stated; `data/codec_gap100.dat`, `g1r_rt_*.md`, G4 table):
+- `SB` − `S` per 100 steps from 501: −0.0088, −0.0094, −0.0086, −0.0074, −0.0074. `SB` − B: −0.0009, −0.0024,
+  −0.0022, −0.0024, −0.0023. Both differences form in the first 100–200 coded steps, while `SB` has lag-1 −0.04
+  (503–600) and −0.25 (601–700) and |G|² at 0.34 and 0.44 of the control's.
+- Shadow e_O (update against an exact on-time shadow momentum) and gap: from step 500, head late 0.248 (+0.0502),
+  bulk late 0.690 (+0.0024), noise top 1% 0.291 (+0.0077), bottom half 0.720 (+0.0351). From 2,000 at constant
+  rate 0.237 / 0.689 / 0.312 / 0.776 (+0.0291 / +0.0022 / +0.0023 / +0.0103); under decay 0.216 / 0.674 / 0.267 /
+  0.673 (+0.0075 / +0.0009 / +0.0016 / +0.0068). At a similar update error a late bulk costs 5–15 times less
+  than bottom-half noise, and a late head costs 5–13 times more than top-1% noise at a smaller one.
+
+**Changes in `ICML_Paper/main.tex`** (backup of the previous text in the session scratchpad only): intro test
+paragraph (noise-level pair, two clocks, one sentence on the sign pair); Scope shortened; §3.1 learning-rate
+paragraph and §4.3 removal paragraph shortened (the unmeasured "weights drifting" reading removed); new Figure 3
+in §4.1; §5 new paragraph "the size of the error does not explain the rest" with the e_O numbers (also in the
+caption of the exact-delay table) and the untested Eq. (6) reading; §6 algorithm, codec descriptions, Table 1
+groups, results reordered; limitations "Open questions" instead of "Unexplained results"; conclusion ends on the
+allocation rule; Table 25 caption; experimental details (AdamW β = (0.9, 0.95), ε = 1e-8 from the FusedAdam
+registration in §41's bench smoke, gradient clipping 1.0 from the 5553596 log in §19). Three citation phrasings corrected
+(Gated DeltaNet for `yang2025gdn`; ATOMO and PowerSGD "favour" rather than "keep" the leading components; Itin
+studies physics-inspired optimizers). Build: 24 pages, main text ends on page 8, 0 undefined references, 0
+overfull boxes.
+
+**`ICML_Paper/references.bib`** (a subagent checked all 32 cited keys against arXiv, PMLR, the conference sites
+and Crossref; report only in the session scratchpad): `ahn2025dion` has eight authors (arXiv v3);
+`chen2026sublates` has two authors since v4 of 2026-12-29 (Chen, Liu); `therien2025muloco` is ICML 2026, PMLR
+306, five authors; `gruntkowska2025ef21muon` is ICLR 2026. The `todo` marks of the eight confirmed entries are
+removed; the three left are on uncited entries. Chen & Liu v4 also report positive consecutive-update cosines
+for Muon with momentum 0.95 (130M); our sentence is about their momentum-free runs, but a reviewer may ask.
+
+**Open after this entry:** the three red pending marks (interventions on the 1.5e-4 / 6e-4 / plain-Transformer
+controls; `SB` to step 3,000, which now decides whether the one-bit lead lasts; the sign pair at 9B), pending in
+the committed records; weight decay and the initialization std still to be read from a training log on the
+cluster (`grep -m3 -E "weight_decay|init_method_std"`); B and E from step 2,000 not run; whether to delete
+Table 25. ICML 2027 dates: abstract 2027-01-14, paper 2027-01-22 (AoE), $20 fee per paper, a reciprocal
+reviewer per submission; the call suggests creating OpenReview accounts by 2026-12-31 AoE.
+Nothing committed in either repository.
+
+### 82.2 ICML paper: second review round (mechanism, framing, structure), applied (2026-12-31, local machine, no job)
+
+The user pasted a list of fixes ("Step 1: Fix the real mechanism & factual errors"). Checked first, then applied.
+
+| Instruction | Check | Done |
+|---|---|---|
+| "Same relative error in every band" is not what the codec does | true: the noise-level codec's per-band relative error of N runs from 0.12 (rank 1) to 0.76 (bottom half), `tab:perband` | framing is now "error matched to each band's sampling noise" (uncapped step ∝ 1/Newton–Schulz gain, capped at √12·ν_b): abstract, intro, §5, Table 1 header, figure caption, conclusion, App. F |
+| Drop the 16× / 4.6× double count | 16× (equal cost) and 4.6× (equal energy) are two cuts of one sweep | 4.6× kept; the 16× arrow and paragraph removed; Fig. 4a caption gives 4.5–6× at every energy (`noise_sweep.dat`) |
+| Drop the AdamW SVD-basis claim | it was a one-step gain in AdamW's own spectral basis | removed from §3.1, the limitations and App. D (with its table); the AdamW validation losses in the learning-rate table stay (different claim) |
+| Bulk slack vs. its lag-1 of −0.74 to −0.93 (Table 16 = `tab:perbin`) | true: "small only where consecutive gradients agree" contradicted Table 16 | §4 now uses momentum filtering: Eq. (6) reverses the alternating part of N (−2(1−μ)A_t against the (1−μ)A_t/(1+μ) that momentum keeps), persistent parts cancel; momentum passes persistent components 39× more strongly, so the bulk's N is dominated by its persistent part (persistence 0.26–0.66), while at rank 1 (persistence 0.01, lag-1 −0.99) the two parts are comparable and the late input turns away. Figure caption and App. A now define persistence exactly (Σ c(G_t)c(G_{t+k}) / signal energy at t, mean over k = 9–12, basis of step t) |
+| Rank-r vs. Dion | – | two sentences in §5 (a reading, not measured) |
+| Delete Table 25 and the "we had expected / 6 of 27" language | – | table, its caption, the limitations sentence, the App. G paragraph, the AI-disclosure mention and both "we had expected" sentences removed |
+| Shrink §3 into §2 | – | new §2.1 "Background: the spectral profile and a period-2 oscillation" (about half a page with its two figures); §3 is now Precision |
+| Cut the slang | – | loud/quiet/hop/bounce/flip/front/dip removed from text, captions and tables (onset, oscillation, initial transient, leading directions/tail). **Kept:** the title, with the metaphor defined once in the introduction |
+| 3-bullet contributions; one-thesis abstract | – | done; the abstract states the thesis (energy says where to be fresh, not where to be precise) with four numbers |
+| Appendix from "27" tables to 8–10 | 24 appendix tables + Table 1 existed | 10 kept: band noise, exact delays, both rules from 2,000 (now with the decay lag-1 row in its caption), slow clock, horizon, 9B, per-band codec error, initial transient, per-bin lags/persistence, peak learning rate. Removed: band removal, seeds, codec seeds, from step 1, AdamW, whole gradient, per kind, polar, through training, scales, decay, bench, replay, predictions; their key numbers that the text still uses are now stated in the text |
+
+Build: 18 pages (was 24), main text ends on page 8 with about 20 lines to spare, 0 undefined references, 0
+overfull boxes; floats follow their section headings (Algorithm 1 placed inline after §5's first paragraph).
+Backups of the intermediate texts in the session scratchpad only.
+
+**Caveat found while writing §4 (not resolved):** in `tab:perbin` the bottom bin has signal lag-1 −0.74 and
+persistence 0.66 at 1,000–1,047. Under a stationary split of the signal into persistent, alternating and
+decorrelating parts, persistence ≤ persistent share and lag-1 ≥ 2·(persistent share) − 1, so persistence 0.66
+would force lag-1 ≥ +0.32. The persistence estimator divides by the signal energy at step t along the basis of
+step t; if that energy grows over the next steps (directions selected because N_{t−1} is small along them),
+persistence overstates the persistent share. The §4 conclusion (the bulk's N is dominated by its persistent
+part) holds under either number (from lag-1 alone, alternating/persistent energy in N is 0.04), but a reviewer
+may compute the same inconsistency. Checking it needs the trace data on the cluster
+(`analysis/2026-12-14-signal-consistency/scripts/trace_consistency.py`, S_k/S_0 "retention").
+Nothing committed in either repository.
+
+### 82.3 ICML paper: brief G's queued runs analysed into the draft (2026-12-31, local machine, no job)
+
+Pulled `405134a` (the cluster session's analysis of tasks 1–4 of `analysis/2026-12-28-review-holes/HANDOFF.md`;
+WORKLOG §68 hand-backs). The three red pending marks of the draft are replaced by results; every number below
+is from the committed run tables (`data/g22sb_*`, `g2_9b_tables.md`, `g5a_from500_run_table.md`,
+`g5a_lr1.2e-3.md`, `g5b_run_table.md`, README sections G2.2, G2.4, G5a, G5b).
+
+| Result | Against the draft | Into the draft |
+|---|---|---|
+| `SB` to step 3,000 (5734165): +0.0019 at 2,501–3,000, slope −0.0003; validation +0.0015 | the lead over B (+0.0035) lasts to 3,000 at 0.8B and shrinks slowly (−0.0022 → −0.0016); `SB` − `S` narrows 0.0098 → 0.0060 by 2,000 as `S` recovers | one-bit paragraph; horizon table row |
+| `SB` / `S` at 9B (5735471/2): `SB` − `S` −0.0083; `SB` − B +0.0023, shrinking from +0.0072 | `SB` < `S` carries over; `SB` < B does not (opposite sign to 0.8B) | one-bit paragraph ("depends on when coding starts and on the model"); 9B table rows |
+| Band noise and delays at 1.5e-4 / 6e-4 (5744063–73) | L/T 4.97 / 4.29 (3e-4: 4.55); head/bulk 22.8 at 6e-4; at 1.5e-4 the late bulk is within ±0.0008 of 0 (head +0.0536) | §3.2, §4, contributions, abstract (one clause), limitations; table rows |
+| Plain Transformer (5743869–72, control 5736051) | L/T 5.2; head late +0.0686; bulk late −0.0032 (below the control, single run); onset at step 38, summed rate 4.45e-4 (not ~1e-3) | §2.1, §3.2, §4, limitations, App. E; rows and a column of the rate table |
+| Muon control at 1.2e-3 (5748784) | better than 6e-4 at every window (validation −0.022 at 1,000); onset step 29 at summed rate 1.04e-3; gradient-norm spikes 450–624 | §2.1, limitations ("optimum not bracketed"), rate table, App. E |
+| Shadow e_O of the new delay and noise runs | late bulk ≈ 0.69–0.70 and late head 0.24–0.26 everywhere; noise 0.29–0.35 / 0.72–0.79 | "the size of the error does not price lateness" now holds at all rates and on the plain Transformer |
+
+Still pending in the records: AdamW at 1.2e-3 (5748776), marked in the rate table's caption. Build: 19 pages,
+main text ends on page 8, 0 undefined references, 0 overfull boxes, floats after their headings.
+
+Open decisions from the hand-off, for the user: porting band noise to AdamW (no longer needed for the ICML
+draft, which dropped the AdamW basis claim in §82.2); rates above 1.2e-3 (the optimum is not bracketed; the
+draft says so). Nothing committed in either repository.
+
 ## 83. Brief T written: real byte streams and measured step time, debug queue only (2026-12-31, local machine, no job)
 
 The user confirmed SIGCOMM as the target, keeps brief N's plan in the queue, and allowed the transport
@@ -3537,3 +3647,37 @@ worktree against fa10766: `data/t_worktree.diff` (not committed; the main tree's
   and for the delay, for three reasons that are properties of this prototype: one exchange per bucket group (4–5 per step),
   capacity split between rank pairs by coded values, fixed-width packing at 3.5–4.8 wire bits per value against 1.45
   entropy-counted.
+
+## 85. Brief T results read on the local machine (2027-01-01, no job)
+
+Pulled `33095d1` (the other session's uncommitted §82.1–82.3 kept through the pull; copy of the file before
+the pull in the session scratchpad). Read `analysis/2026-12-31-wan-transport/README.md`; nothing rerun.
+
+- Recomputed from the committed traffic recordings: 1.862e9 bits per step and direction and a head share of
+  0.083 for head first (README: 1.87e9, 8.3%); 2.495e9 for everything before the step (README: 2.49e9). The
+  bulk is ready 2.48 s into the step and needed 4.69 s after the step's start: 2.17 s of slack in a 2.87 s
+  step, so near ρ = 1 the bulk waits even without the unequal capacity split.
+- The expectations of the brief that failed (slowdown ≈ 1 / ρ; head share / ρ near ρ = 1; about two delays
+  per step) fail for reasons of the prototype's structure (one exchange per bucket group, capacity split by
+  coded values, bulk deadline at the next step's first exchange call). The loss checks all pass.
+- Added to `analysis/2026-12-31-two-paper-split/README.md` as section 3.5. Proposed next: one exchange per
+  step, a link shared by demand, the bulk's deadline at the next optimizer step, then both policies again
+  (two 8-node debug jobs), and the Adam part through the transport. Not briefed yet; waits for the user.
+
+## 86. Brief T2 written: second round of the wire transport, debug queue only (2027-01-01, local machine, no job)
+
+`analysis/2026-12-31-wan-transport/BRIEF_T2.md`. Nothing submitted from here; not yet committed or pushed.
+
+- The user asked whether the short debug jobs are enough or the normal queue would fit better. Answer given:
+  for 0.8B step times it does not matter (step time is per step; the loss does not depend on the link when
+  the receiver waits), and debug starts within minutes. What the short jobs lack is resolution (two unlimited
+  blocks of one job differed by 0.07 s, about 2.5%), which interleaved blocks and repeated jobs fix. The
+  normal queue is needed for 9B (about 40 steps per debug job) and 35B (does not fit in 0:30); those need the
+  user's permission.
+- Stages: R1 capacity shared by each pair's wire bytes; R2 a bulk frame awaited only when its own matrices
+  are coded again; R3 one blocking wait for the head per step; R4 the Adam part on the wire; R5 tighter
+  packing (required before R6 since the user's question of 2027-01-01, time box one day, target at most 2.5
+  wire bits per value); R6 measurement with unlimited blocks between the limited ones, head first and
+  everything before the step twice each, one delay job.
+- Budget 25 node-h worst case for the round (above the 15 I first named, because each schedule runs twice).
+  Expectations are in the brief. The cluster session's WORKLOG sections start at 87.
