@@ -366,3 +366,333 @@ Budget 30 node-h worst case. Nothing is queued. Logs: `logs/` of the worktree, w
    counts the Muon matrices only.
 10. **Nothing is committed.** The code is in the worktree and as `data/t_worktree.diff` (1,352 lines against
     fa10766); build scripts in `scripts/build/`. The main tree's patches are unchanged.
+
+---
+
+# Round two (brief T2, 2027-01-01)
+
+Brief: `BRIEF_T2.md`. Sections 1–9 above are round one and are unchanged. WORKLOG §88.
+
+## 10. State of round two
+
+| Stage | Check | Result |
+|---|---|---|
+| R1 link shared by demand | slowest pair within 3% of the mean pair; busy = bytes / capacity within 5% | **passed** with the final options: slowest / mean 1.001 (median), 1.006 (max); busy 1.018–1.021 (section 12) |
+| R2 bulk frame awaited when its own matrices are coded again | arithmetic; bulk slack within 5% of the step | **passed**: 0 differing elements; slack 0.985 of a step (median) |
+| R3 one wait for the head per step | arithmetic; one blocking wait per step and rank | **passed**: 0 differing elements; 1 wait (12–13 frames per step and rank at 2 nodes) |
+| R4 Adam part on the wire | unit test; smoke with the comparison | **passed**: bitwise in the unit test, 0 differing elements in the smokes |
+| R5 tighter packing | unit test; at most 2.5 wire bits per value in the bulk class | **passed**: 2.05 in the bulk class, 2.23 in the head class (entropy-counted 1.45) |
+| R6 measurement | jobs 1–3 of the brief's table | **done**: head first ×2, everything before the step ×2, delay ×1 (section 13); against the expectations in section 14 |
+| R6 job 4 (head first without R3) | only if budget is left | **left out**: the budget does not cover it (section 16) |
+
+## 11. What was built in round two
+
+All of it is in round one's worktree (`/iopsstor/scratch/cscs/yqin/mbcscs/tmp-work/t-worktree`, still at
+fa10766; brief H's ES scheme, which main got after that commit, is not in it). Nothing is merged into the main
+tree's patches. `data/t_worktree.diff` is refreshed; build scripts are in `scripts/build/`.
+
+| What | Where |
+|---|---|
+| Options `XDC_CODEC_WIRE_OPTS=demand,group,once,esc` (`configure(..., wire_opts=...)`) | `patches/optional/xdc-codec/megatron-lm/0001-xdc-codec.patch` (module `xdc_codec.py`) |
+| Shares per class, escape packing, sign packing, frame log | `0004-xdc-wire.patch` (module `xdc_wire.py`) |
+| `XDC_ADAM_WIRE=1 \| 2` (`xdc_adam.configure(..., wire=...)`) | new `0005-xdc-wire-adam.patch` (a diff of `xdc_adam.py`) |
+| Pass-through and run-name tags (`-wo<letters>`, `-xaw[2]`) | `launch.sh`, `train/pretrain.py` |
+| Tests | `tests/test_xdc_wire.py` (CPU, 6 new checks), `tests/test_xdc_codec.py` section wire2-glue (three bucket groups), `tests/test_xdc_adam.py` section wire-glue |
+| Launcher, queue loop, analysis | `scripts/launch_t2.sh`, `scripts/t2_queue.sh`, `scripts/t2_summary.py` |
+
+With every new option off the codec module gives round one's numbers and round one's wire bytes, bitwise
+(unit test against round one's module file, sha256 87ffe314…). With `XDC_ADAM_WIRE` off the Adam module is the
+one before this round, bitwise.
+
+**R1, `demand`.** Each rank pair's share of the capacity is its share of the datacenter's queued wire bytes,
+per class, over the last 4 coded steps. This needs one all-reduce of two numbers inside the datacenter at the
+step's first exchange call (not between the datacenters). The first coded step uses the share of coded
+values. I first used the previous step only; with one width per bin a pair's byte count changes by a few
+percent from step to step and the slowest pair was 3.0% (median) to 5.8% (max) above the mean (job 5772352).
+With 4 steps and escape packing it is 0.1% to 0.6% (job 5772367). What is not coordinated: the two classes of
+different pairs. While one pair still sends bulk and another already sends head, the sum of their rates can
+be above the capacity for that time.
+
+**R2, `group`.** The late bulk of bucket group g of step n is awaited at group g's exchange call of step n + 1,
+and the state update of step n runs there for that group's matrices only. State shared across groups: three
+vectors that do not depend on the bulk (the dither variances per part of this and of the previous send step,
+and the count of held steps). They are set at the step's first call; the per-matrix update reads them by part
+index. So nothing forces an earlier wait. One thing had to move further: the basis comparison of a diagnostic
+step is a collective over all ranks, and the ranks' last coded groups differ, so it now runs at the start of
+the next step's `after_step`. The first smoke hung on exactly this (job 5772346, cancelled by me); the unit
+test has one rank per datacenter and could not show it.
+
+**R3, `once`.** Each group's frames are queued when they are coded and the call returns. The group's coded
+matrices hold zeros during Megatron's all-reduce of the group (the own contribution is kept aside), so the
+all-reduce moves nothing for them. At the rank's last coded group, before that group's all-reduce, the rank
+blocks once until the partner's head frames of all groups have arrived, decodes them, and writes the reduced
+value into every group's matrices: directly for the groups whose all-reduce has run, and as the value both
+sides put for the last group. Nothing reads a gradient buffer in between: the groups' `start_grad_sync` calls
+follow each other, and gradient clipping and the optimizers run after `finish_grad_sync`. Megatron's copy-back
+for parameters with a separate `main_grad` is repeated after the write. Cost: one more copy of the coded
+shard values per rank while the step's exchange is open.
+
+**R4, Adam part.** `XDC_ADAM=S`, `XDC_ADAM_EF=1` over the codec's connections. Per piece the frame carries the
+row scales (fp32), one sign bit per value and the positions of exact zeros in rows that have a scale; the
+receiver rebuilds the partner's message bitwise. With `XDC_ADAM_LINK=lag:1` the frame goes in the bulk class
+and is awaited at the same group's call of the next step (R2's rule). For the policy "everything before the
+step" I added the on-time case (no `XDC_ADAM_LINK`): head class, awaited in the call; the brief did not ask
+for it, but without it the Adam part of that policy would not be on the wire.
+
+**R5, `esc`.** Per (part, bin) a window of 2^w − 1 consecutive symbols is sent at w bits; the code 2^w − 1
+marks a symbol outside the window, and its value follows in a second list at the bin's full width. w (1 to 8)
+and the window are chosen from the bin's histogram to minimize the bits; if one width for all symbols is not
+longer, that is used. Packing and unpacking are vectorized GPU calls; widths 1, 2, 4, 8 pack whole bytes. No
+entropy coder.
+
+**What still crosses on the fabric in every step of this round:** Megatron's all-reduce of each bucket group
+(the values that are not coded: norms, biases, Adam tensors under 65,536 values; zeros or equal values for
+the coded ones), the exact-sum diagnostic all-reduces of the codec and of the Adam module, the checksum
+comparisons on diagnostic steps, the gradient-norm reduction for clipping, and the all-reduce of two numbers
+per datacenter for the shares. ρ counts the frames on the TCP connections: Muon matrices and the coded Adam
+pieces, with frame headers.
+
+## 12. Stage checks (2 nodes, 15 steps, from the control's step-500 checkpoint)
+
+| job | run | options | link | differing elements | what it shows |
+|---|---|---|---|---|---|
+| 5772346 | head first, comparison | demand, group | 386 Mbit/s from 504 | – | hung at step 503 (basis comparison, see R2); cancelled by me |
+| 5772352 | head first, comparison | demand, group | 386 Mbit/s from 504 | 0 in 14 steps | R1: busy 1.021–1.025 × bytes / capacity; slowest / mean pair 1.030 median, 1.058 max (shares from one step). R2: slack 0.985 of a step (min 0.911, max 1.122 over 1,300 frames), no frame waited for |
+| 5772357 | head first, comparison | + once | unlimited | 0 | R3: 1 blocking wait per step and rank |
+| 5772361 | head first, comparison | + Adam part | unlimited | 0 (Muon and Adam) | R4: Adam part 1.04 wire bits per value (1.02 entropy-counted), slack 1.00 of a step |
+| 5772362 | head first, comparison | + esc | unlimited | 0 | R5: see below |
+| 5772365 | everything before the step, comparison | demand, once, esc, Adam part on time | unlimited | 0 | 1 wait for the Muon frames per step and rank, plus the Adam frame's exchange (0.01 s) |
+| 5772367 | head first, no comparison | all | 386 Mbit/s from 504 | not compared | R1 final: slowest / mean pair 1.001 median, 1.006 max; busy 1.018–1.021 |
+
+Losses: 5772352 and 5772357 are within 1.4e-4 and 1.8e-4 of round one's emulator smoke 5770991 at every step
+(repeat difference of two emulator jobs: 6.0e-4). There is no emulator smoke with the coded Adam part; the
+three smokes with it agree with each other within 1.4e-4 per step, and the 8-node runs are paired with
+H3-fast8 in section 13. Momentum and basis comparison flags are 0 at every diagnostic step.
+
+Wire bits per value (frames with headers) and time per rank and step:
+
+| | round one | this round, one width per bin | this round, escape packing |
+|---|---|---|---|
+| Muon head class | not separated | 5.13 | **2.23** |
+| Muon bulk class | not separated | 3.66 | **2.05** |
+| all Muon, head first (entropy-counted 1.45) | 3.55–3.72 | 3.75 | **2.06** |
+| Adam part (entropy-counted 1.02) | not on the wire | 1.04 | 1.04 |
+| packing, s (max over ranks, median over steps) | 0.6–0.7 | 0.49 | 0.54 (no comparison), 0.56 |
+| decoding, s | 0.13 | 0.10 | 0.11 |
+| wire bytes per step and direction | 240 MB (Muon only) | 271 MB | **166.5 MB** = 1.332e9 bits |
+| head share of the bytes | 8.3% | 7.3% | **5.2%** |
+
+The head class gains most because its bins have the widest symbol ranges. The packing time is below round
+one's and a little above this round's one-width packing, because escape values go through the general
+bit-field path.
+
+## 13. R6: step time against link capacity (8 nodes, 32 ranks, 4 to 5 coded bucket groups per rank)
+
+All runs: 0.8B, from the control's step-500 checkpoint, B:1.4 + EF, Adam part S + EF, every option of this round
+on, no comparison (`XDC_CODEC_WIRE=1`). The link is changed inside the job by the schedule file. Per block the
+first step is left out, and the first 10 steps of the job. ρ = capacity × T0 / wire bits per step and
+direction, with the wire bits as logged (frames with headers, Muon matrices and Adam part).
+
+Two baselines T0 are given, because the first one turned out to be fragile:
+
+- **blocks around** (the brief's definition): the mean of the medians of the two unlimited blocks around the
+  limited block;
+- **pooled**: the median over all unlimited steps of the job.
+
+In three of the fourteen unlimited blocks of the head-first jobs a stall of about ten steps falls into the
+block (steps 571–579 and 770–782 of job 5772370, the start of 5772373), with single steps of 5 to 15 s. A
+block of 21 steps then has a median of 3.4–3.6 s instead of 3.0–3.1 s, and the limited blocks next to it
+come out 6–8% "faster" than unlimited. The stalls are on the unlimited link, on one rank at a time (its
+packing call takes seconds); I did not find their cause. The limited blocks have none.
+
+### 13.1 Head first (`5:acc:lag:1`; Adam part `lag:1` in the bulk class)
+
+Jobs 5772370 (run 1, steps 501–790) and 5772373 (run 2, 501–759: it started training 1.6 min later and lost
+the last 10 steps of the last limited block and the last unlimited block). Schedule `data/schedules/r6_p2.json`.
+Wire bits per step and direction 1.327–1.334e9; head share of the bytes 5.2%; wire bits per value Muon head
+2.18–2.25, Muon bulk 2.05–2.06, Adam part 1.03–1.04; entropy-counted 1.45–1.47 (Muon) and 1.02 (Adam part).
+One blocking wait for the head per step and rank in every block.
+
+Unlimited blocks, median step: run 1: 3.016, 3.555, 3.033, 3.052, 3.423 s (pooled 3.069); run 2: 3.429, 3.017,
+3.098, 3.063 s (pooled 3.054).
+
+| steps | Mbit/s | ρ (pooled T0) | step s, run 1 | run 2 | difference | slowdown, blocks around (run 1 / run 2) | slowdown, pooled T0 (run 1 / run 2) | simple model | head wait s | bulk wait s | Adam wait s | busy s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 523–567 | 4593 | 10.60 / 10.55 | 3.012 | 3.017 | +0.2% | -8.3% / -6.4% | -1.9% / -1.2% | +0.5% | 0.005 / 0.005 | 0.000 / 0.000 | 0.000 / 0.000 | 0.308 / 0.308 |
+| 590–634 | 1148 | 2.65 / 2.64 | 3.066 | 3.078 | +0.4% | -6.9% / +0.7% | -0.1% / +0.8% | +2.0% | 0.022 / 0.022 | 0.000 / 0.000 | 0.000 / 0.000 | 1.179 / 1.179 |
+| 657–701 | 505 | 1.17 / 1.16 | 3.119 | 3.118 | -0.0% | +2.5% / +1.2% | +1.6% / +2.1% | +4.4% | 0.044 / 0.044 | 0.000 / 0.000 | 0.000 / 0.000 | 2.700 / 2.715 |
+| 724–768 | 294 | 0.68 / 0.68 | 4.597 | 4.598 (34 steps) | +0.0% | +42.0% / +50.1% | +49.8% / +50.5% | +47.1% | 0.073 / 0.073 | 0.539 / 0.950 | 0.603 / 0.599 | 4.692 / 4.604 |
+
+- **The two runs agree within 0.4% of the step time in every limited block** (3.012 / 3.017, 3.066 / 3.078,
+  3.119 / 3.118, 4.597 / 4.598 s). The unlimited blocks do not (3.555 against 3.017 s in 568–589), because of
+  the stalls.
+- **ρ ≈ 10.6 and 2.65:** the step is 3.01–3.08 s, inside the spread of the undisturbed unlimited blocks
+  (3.02–3.10 s). The slowdown is between −2% and +1% with the pooled baseline; the model gives +0.5% and
+  +2.0%. The measurement does not resolve the difference.
+- **ρ ≈ 1.16:** +1.2% to +2.5% (model +4.4%); the late bulk is never waited for.
+- **ρ ≈ 0.68:** 4.597 / 4.598 s, +50% with the pooled baseline (+42% / +50% with the blocks around;
+  1 / ρ − 1 = +47%). The step time equals the link's busy time (4.60–4.69 s) and 1.02 × wire bits / capacity
+  (4.51 s × 1.02 = 4.60 s): the link is in use all the time and nothing else waits. Blocked per step: head
+  0.07 s, late bulk 0.54–0.95 s, Adam frame 0.60 s.
+- **Bulk slack** (needed by the receiver − queued by the sender) / step time: median 0.943–0.961 per block at
+  8 nodes (2 nodes: 0.985). A group's bulk frame is queued when the group is coded and needed when the same
+  group's call starts in the next step, so the slack is the step minus the group's own coding time.
+- **Loss against the emulator H3-fast8 (5721888), mean difference per 100 steps** (limit ±0.0004): run 1
+  +0.00003, +0.00022, +0.00026 (701–790); run 2 +0.00003, +0.00014, +0.00026 (701–759). Momentum, basis and
+  Adam-state comparison flags 0 at every diagnostic step.
+
+### 13.2 Everything before the step (no link option; Adam part on time in the head class)
+
+Jobs 5772377 (run 1, steps 501–713) and 5772384 (run 2, 501–725). Schedule `data/schedules/r6_p1.json`,
+blocks of 15 unlimited / 30 limited steps (shortened after job 5772370 showed 8 min of start-up). Wire bits
+per step and direction 1.330–1.339e9, all in the head class; Muon 2.06–2.08 wire bits per value (1.42–1.44
+entropy-counted), Adam part 1.03–1.04. One blocking wait for the Muon frames per step and rank, plus the
+exchange of the Adam frame.
+
+Unlimited blocks, median step: run 1: 2.898, 2.919, 2.941, 2.950, 2.957 s (pooled 2.951); run 2: 2.903, 2.993,
+2.936, 2.944, 2.963 s (pooled 2.962). No stall in these two jobs.
+
+| steps | Mbit/s | ρ (pooled T0) | step s, run 1 | run 2 | difference | slowdown, blocks around (run 1 / run 2) | slowdown, pooled T0 (run 1 / run 2) | simple model | head wait s | bulk wait s | Adam wait s | busy s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 516–545 | 4300 | 9.50 / 9.54 | 3.091 | 3.086 | -0.1% | +6.3% / +4.7% | +4.7% / +4.2% | +10.5% | 0.080 / 0.080 | 0.000 / 0.000 | 0.069 / 0.069 | 0.328 / 0.328 |
+| 561–590 | 1075 | 2.38 / 2.39 | 4.185 | 4.190 | +0.1% | +42.9% / +41.3% | +41.8% / +41.5% | +42.0% | 0.811 / 0.811 | 0.000 / 0.000 | 0.269 / 0.269 | 1.262 / 1.261 |
+| 606–635 | 473 | 1.05 / 1.05 | 6.075 | 6.081 | +0.1% | +106.3% / +106.9% | +105.8% / +105.3% | +95.4% | 2.092 / 2.093 | 0.000 / 0.000 | 0.611 / 0.611 | 2.859 / 2.863 |
+| 651–680 | 275 | 0.61 / 0.61 | 8.521 | 8.524 | +0.0% | +188.5% / +188.6% | +188.7% / +187.8% | +163.8% | 3.738 / 3.741 | 0.000 / 0.000 | 1.049 / 1.050 | 4.910 / 4.905 |
+
+- **The two runs agree within 0.1% in every limited block.**
+- **ρ ≈ 9.5:** +4% to +6%, below 1 / ρ (+10.5%). **ρ ≈ 2.4:** +41% to +43%, at 1 / ρ (+42%).
+- **ρ ≈ 1.05 and 0.61:** +105% to +107% and +188% to +189%, above 1 / ρ (+95%, +164%) by a factor 1.11 and
+  1.15 (round one: 1.25–1.34).
+- **What is on the critical path at low ρ** (per-rank times of block 651–680, run 1): the link's busy time is
+  4.90 s per step on every rank, equal to 1.02 × wire bits / capacity. The step is 8.52 s = T0 + 5.57 s. The
+  0.67 s above the busy time come from the order of the waits. The ranks have 4 or 5 coded bucket groups. A
+  rank with 4 blocks at its 4th group for 3.7 s. The ranks with 5 cannot code their 5th group before that,
+  because the reduce-scatter of the 5th group inside the datacenter needs the blocked rank. Their 5th frame
+  is queued only when the first wait is over, and it then travels at their own share of the capacity (0.2 to
+  0.8 s) while the other pairs' shares are idle. Then the Adam frame (20% of the bytes) is exchanged, 0.8 to
+  1.0 s. With the wait placed at the last group that is coded on any rank of the datacenter, all frames would
+  be queued before anyone blocks. Not built.
+- **Loss, mean difference per 100 steps.** Against REF-fast8 (5715147), as the brief names it: run 1 +0.00009,
+  −0.00154, −0.00202 (701–713); run 2 −0.00026, −0.00168, −0.00182 (701–725). REF-fast8 does not code the Adam
+  part, so this difference is the effect of S + EF on the Adam part, not of the transport. Against the 2-node
+  emulator run with the same settings (5713394, B:1.4 + EF, Adam part S + EF, no link): run 1 +0.00059,
+  +0.00029, 0.00000; run 2 +0.00025, +0.00015, +0.00028. Run 1's first block is outside ±0.0004; the two wire
+  runs differ from each other by 0.00034 in that block. There is no 8-node emulator run with these settings,
+  and the Adam part's pieces are cut at other rows with 32 ranks than with 8, so the 2-node run is not the
+  same arithmetic. The transport itself is checked by the smoke 5772365 (0 differing elements).
+
+### 13.3 Head first with a one-way delay (job 5772388, steps 501–797)
+
+Schedule `data/schedules/r6_delay.json`: ρ ≈ 2.5 (1,089 Mbit/s) with 0, 5, 20, 50 ms, blocks of 18 unlimited /
+40 limited steps. Unlimited blocks: 3.006, 3.007, 3.030, 3.039, 3.067 s (pooled 3.057); no stall.
+
+| steps | Mbit/s | delay ms | ρ (pooled T0) | step s | slowdown, blocks around | slowdown, pooled T0 | simple model | head wait s | bulk wait s | Adam wait s | busy s |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 519–558 | 1089 | 0 | 2.50 | 3.079 | +2.4% | +0.7% | +2.1% | 0.023 | 0.000 | 0.000 | 1.245 |
+| 577–616 | 1089 | 5 | 2.51 | 3.066 | +1.6% | +0.3% | +2.1% | 0.027 | 0.000 | 0.000 | 1.243 |
+| 635–674 | 1089 | 20 | 2.51 | 3.115 | +2.7% | +1.9% | +2.1% | 0.042 | 0.000 | 0.000 | 1.241 |
+| 693–732 | 1089 | 50 | 2.51 | 3.186 | +4.3% | +4.2% | +2.1% | 0.072 | 0.000 | 0.000 | 1.241 |
+
+- Against the 0 ms block: 5 ms −0.01 s, 20 ms +0.04 s, **50 ms +0.11 s per step** (round one: +0.28 s). That
+  is about two one-way delays. The wait for the head grows by one delay (0.023 → 0.072 s). The second one has
+  the cause of section 13.2: ranks whose last coded group is the 5th queue that group's head frame only after
+  the ranks with 4 groups have finished their wait.
+- Loss against H3-fast8: +0.00005, +0.00012, +0.00033 per 100 steps (701–797).
+
+### 13.4 Unlimited link against the emulator
+
+| | wire run, this round | emulator |
+|---|---|---|
+| head first, Adam part coded | 3.01–3.10 s in undisturbed blocks (pooled 3.05–3.07) | H3-fast8 5721888: 2.745 s |
+| everything before the step, Adam part coded | 2.90–2.99 s (pooled 2.95–2.96) | REF-fast8 5715147 (Adam part not coded): 2.707 s |
+
+The wire run is 10–12% slower than the emulator for head first and about 9% for everything before the step
+(round one: 5–8%, Muon matrices only). I did not separate where the added time is (escape packing, the copy
+of the own contribution for the single wait, the Adam frames).
+
+### 13.5 Traffic recordings
+
+`data/traffic_r2_head_first.jsonl` (job 5772370, unlimited block, steps 703–722) and
+`data/traffic_r2_everything_before.jsonl` (job 5772377, steps 683–711), written by
+`scripts/t2_summary.py traffic`. One line per step, datacenter and class, fields as in round one, with these
+differences: classes are `head`, `bulk`, `adam_head`, `adam_bulk`; `frames` is new; `deadline_s` is when the
+other side asked for the frames (byte-weighted mean; `deadline_min_s` the earliest), taken from the frame
+log and no longer set equal to `ready_s` or to the next step's first call; `next_first_call_s` is kept as
+its own field.
+
+## 14. Against the brief's expectations
+
+| Item | Expectation | Measured | Verdict |
+|---|---|---|---|
+| R1 | slowest and mean pair within 3% | 1.001 median, 1.006 max (final options); 1.030 / 1.058 with shares from one step and one width per bin | met |
+| R2 | bulk slack within 5% of the step | 0.985 at 2 nodes; 0.943–0.961 at 8 nodes. No state forces an earlier wait; the missing part is the group's own coding time | met at 2 nodes; at 8 nodes at the limit (0.95), below it in some blocks |
+| R3 | one blocking wait per step | 1 per step and rank in every run | met |
+| R3 | 50 ms of one-way delay adds 0.05–0.10 s | +0.11 s, two delays | just above; the second delay comes from ranks with different last coded groups |
+| R6 head first, ρ ≈ 10 and 2.5 | within 1 point of head share / ρ (+0.5%, +2.0%) | −2% to +1% (pooled baseline); step times inside the spread of the unlimited blocks | not resolved: the baseline's spread is ±1.5%, larger with a stall |
+| R6 head first, ρ ≈ 1.1 | at most +10%; bulk wait 0 | +1.2% to +2.5% at ρ 1.16; bulk wait 0 | met |
+| R6 head first, ρ ≈ 0.64 | +50% to +65% | +50% at ρ 0.68 (1 / ρ − 1 = +47%); step = 1.02 × bits / capacity | met (ρ came out at 0.68, not 0.64) |
+| R6 everything before the step | at or below 1 / ρ at every ρ | below at ρ 9.5, at it at 2.4, 1.11 × at 1.05, 1.15 × at 0.61 | not met at ρ ≈ 1 and below; cause in section 13.2 |
+| R6 repeats | within 2% in every block | limited blocks within 0.4% (head first) and 0.1% (everything before); unlimited blocks of the head-first runs up to 18% apart | met in the limited blocks, not in the unlimited ones |
+| R4 | loss within ±0.0004 per 100 steps of H3-fast8 | +0.00003 to +0.00033 in three jobs | met |
+| R5 | at most 2.5 wire bits per value in the bulk class; packing no slower | 2.05; 0.54 s against 0.6–0.7 s at 2 nodes | met |
+| unlimited link | wire 5–8% slower than the emulator | 10–12% (head first), 9% (everything before) | slower than expected |
+
+## 15. Jobs and node-hours of round two
+
+All on the debug partition; nothing was submitted to `normal`. The accounting database did not answer from
+about 03:26 on, so elapsed times are from the START and END lines of the job logs.
+
+| job | what | size | state | node-h |
+|---|---|---|---|---:|
+| 5772343 | unit tests, three sections | 1 × 0:10 | COMPLETED, all passed | 0.03 |
+| 5772345 | unit tests, Adam part on time | 1 × 0:05 | COMPLETED, all passed | 0.02 |
+| 5772346 | R1 + R2 smoke | 2 × 0:20 | CANCELLED by me at 13:59 (hung at step 503) | 0.47 |
+| 5772350 | unit tests, fixed module | 1 × 0:05 | COMPLETED, all passed | 0.03 |
+| 5772352 | R1 + R2 smoke | 2 × 0:20 | COMPLETED 10:28 | 0.35 |
+| 5772357 | R3 smoke | 2 × 0:15 | COMPLETED 10:21 | 0.35 |
+| 5772360 | unit tests, final module | 1 × 0:05 | COMPLETED, all passed | 0.03 |
+| 5772361 | R4 smoke | 2 × 0:15 | COMPLETED 10:43 | 0.36 |
+| 5772362 | R5 smoke | 2 × 0:15 | COMPLETED 10:50 | 0.36 |
+| 5772365 | smoke, everything before the step | 2 × 0:15 | COMPLETED 11:34 | 0.39 |
+| 5772367 | smoke, limited link, final options | 2 × 0:20 | COMPLETED 11:38 | 0.39 |
+| 5772370 | R6 head first, run 1 | 8 × 0:28 | COMPLETED 26:17 | 3.50 |
+| 5772373 | R6 head first, run 2 | 8 × 0:28 | TIME LIMIT at 27:44 (data complete to step 758; see open problem 3) | 3.70 |
+| 5772377 | R6 everything before the step, run 1 | 8 × 0:28 | COMPLETED 26:26 | 3.52 |
+| 5772384 | R6 everything before the step, run 2 | 8 × 0:28 | COMPLETED 26:43 | 3.56 |
+| 5772388 | R6 delay | 8 × 0:28 | COMPLETED 26:46 | 3.57 |
+| | **total used** | | | **20.6** |
+
+Worst case of what was submitted: 23.1 node-h of the 25. Job 4 of the brief's table (head first without R3,
+3.73 node-h worst case) does not fit and was not submitted. Nothing is queued; the queue loop has ended.
+Source snapshot of the R6 runs src-6b98a38d066e, code snapshot p-d4c0af4cd8cb (modules: codec sha256
+da40fd69…, wire 5144d52f…, Adam 5c3db60c…). Run directories under
+`/capstor/scratch/cscs/yqin/mbcscs/runs/`, names with `-wo…` and ending in `-t2smoke-from500`,
+`-t2fast8-from500` or `-t2fast8b-from500`.
+
+## 16. Open problems after round two
+
+1. **The single wait is at each rank's own last coded group, and these differ (4th or 5th group).** This puts
+   everything before the step 11–15% above 1 / ρ at ρ ≈ 1 and below, and makes a one-way delay count twice.
+   The wait belongs at the last group coded on any rank of the datacenter. Not built; the two tables would
+   need a rerun (7.5 node-h), and the budget has 1.9 left.
+2. **Unlimited blocks are a fragile baseline.** Stalls of about ten steps fall into some of them; the cause is
+   not found. Slowdowns of a few percent (head first at ρ ≥ 2.5) are below what this design resolves. The
+   limited blocks repeat within 0.4%.
+3. **A job that ends inside a limited block does not shut down in time.** 5772373 received its exit signal in
+   the ρ ≈ 0.68 block and was still running at the time limit 87 s later (the connection is drained for up to
+   30 s per rank at the end; I did not look further). Its rows up to step 758 are on disk. Schedules should
+   end with an unlimited block that the job reaches.
+4. **The wire run is 9–12% slower than the emulator on an unlimited link**, more than in round one. Not
+   analysed.
+5. **No 8-node emulator run exists for everything before the step with the coded Adam part**, so that policy's
+   loss is paired with a 2-node run (within ±0.0006) and with REF-fast8, which differs by the Adam coding.
+6. **The classes of different rank pairs are not coordinated** (section 11, R1): the sum of the pairs' rates can
+   exceed the capacity while some pairs send bulk and others head.
+7. **Job 4 (head first without R3) was not run**, so what the single wait buys is measured only against round
+   one: a one-way delay of 50 ms adds 0.11 s instead of 0.28 s, and everything before the step is at
+   1.0–1.15 × 1 / ρ instead of 1.25–1.34 ×; both comparisons also include R1 and R5.
+8. **AVG is still not in a unit test**, and the unit tests have one rank per datacenter. The hang of 5772346
+   was of exactly that kind. AVG and several ranks rest on the smokes' in-job comparison.
+9. **Nothing is merged into the main tree's patches** (as the brief asks). The code is in the worktree and as
+   `data/t_worktree.diff` (2,552 lines against fa10766; brief H's changes to `0001-xdc-codec.patch` on main
+   are not in the worktree and will conflict when the two are joined).

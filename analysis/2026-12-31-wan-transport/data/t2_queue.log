@@ -1,0 +1,33 @@
+2027-01-01 02:28:29 start: pid 171908 on daint-ln003, list /iopsstor/scratch/cscs/yqin/Megatron-Bridge-CSCS/analysis/2026-12-31-wan-transport/data/t2_queue1.list
+2027-01-01 02:28:51 P2c.dg-smoke: submitted 5772346 after 0 refusals
+2027-01-01 02:43:26 P2c.dg-smoke: 5772346 left the queue: CANCELLED+ 02:28:52 00:13:59 0:0 
+2027-01-01 02:43:26 stop file: ending before P2c.dgo-smoke
+2027-01-01 02:43:26 list done
+2027-01-01 02:47:45 start: pid 276157 on daint-ln003, list /iopsstor/scratch/cscs/yqin/Megatron-Bridge-CSCS/analysis/2026-12-31-wan-transport/data/t2_queue1.list
+2027-01-01 02:48:08 P2c.dg-smoke: submitted 5772352 after 0 refusals
+2027-01-01 02:59:12 P2c.dg-smoke: 5772352 left the queue:  COMPLETED 02:48:10 00:10:28 0:0 
+2027-01-01 02:59:32 P2c.dgo-smoke: submitted 5772357 after 0 refusals
+2027-01-01 03:10:09 P2c.dgo-smoke: 5772357 left the queue:  COMPLETED 02:59:33 00:10:21 0:0 
+2027-01-01 03:10:09 list done
+2027-01-01 03:14:35 start: pid 123409 on daint-ln003, list /iopsstor/scratch/cscs/yqin/Megatron-Bridge-CSCS/analysis/2026-12-31-wan-transport/data/t2_queue2.list
+2027-01-01 03:14:57 P2c.dgo+a-smoke: submitted 5772361 after 0 refusals
+2027-01-01 03:26:31 P2c.dgo+a-smoke: 5772361 left the queue: 
+2027-01-01 03:26:51 P2c.dgoe+a-smoke: submitted 5772362 after 0 refusals
+2027-01-01 03:38:27 P2c.dgoe+a-smoke: 5772362 left the queue: 
+2027-01-01 03:38:47 P1c.doe+a-smoke: submitted 5772365 after 0 refusals
+2027-01-01 03:51:19 P1c.doe+a-smoke: 5772365 left the queue: 
+2027-01-01 03:51:40 P2w.dgoe+a-smoke: submitted 5772367 after 0 refusals
+2027-01-01 04:04:15 P2w.dgoe+a-smoke: 5772367 left the queue: 
+2027-01-01 04:04:15 list done
+2027-01-01 04:05:29 start: pid 100322 on daint-ln003, list /iopsstor/scratch/cscs/yqin/Megatron-Bridge-CSCS/analysis/2026-12-31-wan-transport/data/t2_queue3.list
+2027-01-01 04:05:50 P2w.dgoe+a-fast8: submitted 5772370 after 0 refusals
+2027-01-01 04:33:25 P2w.dgoe+a-fast8: 5772370 left the queue: 
+2027-01-01 04:33:49 P2w.dgoe+a-fast8b: submitted 5772373 after 0 refusals
+2027-01-01 05:05:01 P2w.dgoe+a-fast8b: 5772373 left the queue: 
+2027-01-01 05:05:22 P1w.doe+a-fast8: submitted 5772377 after 0 refusals
+2027-01-01 05:32:56 P1w.doe+a-fast8: 5772377 left the queue: 
+2027-01-01 05:33:17 P1w.doe+a-fast8b: submitted 5772384 after 0 refusals
+2027-01-01 06:01:02 P1w.doe+a-fast8b: 5772384 left the queue: 
+2027-01-01 06:01:24 P2w.dgoe+a-fast8: submitted 5772388 after 0 refusals
+2027-01-01 06:29:05 P2w.dgoe+a-fast8: 5772388 left the queue: 
+2027-01-01 06:29:05 list done

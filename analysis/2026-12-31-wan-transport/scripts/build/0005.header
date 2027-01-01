@@ -1,0 +1,10 @@
+# Patch: xdc_adam wire, the Adam part's coded exchange as bytes over xdc_codec's TCP connections (brief T2, 2027-01-01)
+#
+# Problem:   brief T put only the Muon matrices on the wire; the Adam part's coded pieces still crossed in the
+#            inter-instance all-reduce (analysis/2026-12-31-wan-transport/BRIEF_T2.md, R4).
+# What:      option wire of megatron/core/optimizer/xdc_adam.py (configure(..., wire=1 | 2)): scheme S with the link
+#            lag:1, next to xdc_codec's wire option, whose connection per rank pair carries the frames in its bulk
+#            class (xdc_wire.pack_signs). Off by default: without it no line of this path runs.
+# Porting:   a diff of xdc_adam.py as 0002 + 0003 leave it; drop it together with 0004 and the wire option of 0001.
+#
+# Applied to: Megatron-LM a0f793d (after 0002, 0003, 0004)
