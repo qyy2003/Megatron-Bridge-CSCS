@@ -1,0 +1,667 @@
+# Patch: xdc_wire, byte streams for the coded cross-datacenter exchange (brief T, 2026-12-31)
+#
+# Problem:   the codec in the training loop is an emulation: no coded bytes cross between the datacenters, so no step
+#            time on a limited link can be measured (analysis/2026-12-31-two-paper-split/BRIEF_T_transport.md).
+# What:      new module megatron/core/optimizer/xdc_wire.py: fixed-width packing of the quantizer symbols per rank bin,
+#            frames in two classes over one TCP connection per rank pair (sender and receiver thread), and a limited
+#            link in user space (capacity, delay, outages by training step). Used by xdc_codec only with
+#            configure(..., wire=1) (0001-xdc-codec.patch, section "Wire" of its docstring); never imported otherwise.
+# Porting:   a new file; nothing upstream is touched. Drop it together with the wire option of xdc_codec.
+#
+# Applied to: Megatron-LM a0f793d
+diff --git a/megatron/core/optimizer/xdc_wire.py b/megatron/core/optimizer/xdc_wire.py
+new file mode 100644
+index 0000000..1616401
+--- /dev/null
++++ b/megatron/core/optimizer/xdc_wire.py
+@@ -0,0 +1,650 @@
++# Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
++
++"""Byte streams for the coded cross-datacenter exchange (brief T, analysis/2026-12-31-wan-transport).
++
++Used by ``xdc_codec`` when ``configure(..., wire=1)``; nothing here runs otherwise. Three layers:
++
++1. Packing (tensor functions, GPU or CPU): the quantizer symbols of one part, split by rank bin, each bin at a fixed
++   width. Per (part, bin) the frame carries qmin (int32) and the width w (uint8, bits of max - min); the symbols
++   q - qmin follow as w-bit little-endian fields in row-major order of the bin's coefficients, each bin padded to a
++   byte. No entropy coder.
++2. Frames and one TCP connection per rank pair (``Link``). A frame = 20-byte header (magic, step, class, instance,
++   sequence number in the step, payload length) + payload. Two classes, HEAD and BULK, are multiplexed in chunks
++   (5-byte chunk header: class, length); a waiting HEAD chunk always goes before the next BULK chunk. One sender thread
++   and one receiver thread per process handle CPU byte buffers only.
++3. A limited link in user space (``Shaper``, in the sender): capacity as a token bucket of one chunk, a one-way delay
++   line and outage windows, each a function of the training step (schedule file). A chunk of n bytes at capacity C
++   occupies the link for n / C seconds and is written to the socket when its last byte has left (plus the delay).
++   What this does not emulate: the delay is added in the sender, so TCP's own round-trip time stays the cluster's.
++
++Schedule file (JSON): {"segments": [{"step": s, "mbit": C, "delay_ms": d, "outage_s": [t0, dur]}, ...]}; a segment
++holds from training step ``step`` until the next segment's; ``mbit`` = capacity per direction between the two
++datacenters in Mbit/s (null or 0: unlimited), split between the rank pairs in proportion ``share`` (the rank's share
++of the datacenter's coded values); ``outage_s``: no chunk leaves between t0 and t0 + dur seconds after the step's
++start (the first exchange call of the step).
++
++Brief T2 (2027-01-01, second round; each piece is used only when its option is set in xdc_codec / xdc_adam):
++
++- The link shared by demand: ``Shaper.set_shares`` gives a share per class (the rank's share of the datacenter's wire
++  bytes of that class); a chunk of class c occupies the link for n / (C x share[c]) seconds. With the same total
++  capacity every rank pair of a datacenter then needs the same time for a step's bytes of a class. The two classes
++  of different pairs are not coordinated: while one pair still sends bulk and another already sends head, the sum of
++  the pairs' rates can be above C for that time (pairs run in step, so this is short).
++- Escape packing (``bin_hists``, ``choose_widths``, ``pack_part_esc``): per (part, bin) a window [lo, lo + 2^w - 2]
++  of symbols is sent at w bits; the code 2^w - 1 marks a symbol outside, whose value q - qmin follows in a second
++  field list at the full width W0 (bits of max - min) in the order of the marks. w and lo minimize
++  n w + n_esc W0 over w = 1..8 from the bin's histogram of the symbols in [-255, 254]; w = 255: every symbol at W0
++  (round one's packing), taken when that is not longer. Meta per (part, bin): qmin (int32), W0 (uint8), lo (int32),
++  w (uint8), n_esc (uint32). Widths 1, 2, 4, 8 pack and unpack whole bytes (the same bit stream as the general path).
++- Scheme S of the Adam part (``pack_signs``): per piece the row scales (fp32), one sign bit per value and the
++  positions (int32) of exact zeros in rows whose scale is not 0; ``unpack_signs`` returns x_hat bitwise.
++- ``FrameLog``: one CSV row per frame sent (queued, last byte written) and per frame taken (needed, arrived, waited).
++"""
++
++import collections
++import json
++import socket
++import struct
++import threading
++import time
++from typing import List, Optional
++
++import torch
++
++HEAD, BULK = 0, 1
++MAGIC = 0x58444331  # "XDC1"
++FRAME_HDR = struct.Struct("<IIBBHQ")  # magic, step, class, instance, seq, payload bytes
++CHUNK_HDR = struct.Struct("<BI")  # class, chunk bytes
++CHUNK = 65536
++PACK_ROWS = 1 << 22  # values per packing call (memory: 4 w bytes per value)
++TIMEOUT = 900.0  # seconds a blocking wait may take before the run is stopped
++
++
++# ---------------------------------------------------------------------------------------------
++# Packing
++# ---------------------------------------------------------------------------------------------
++
++
++def bin_ranges(q: torch.Tensor, bmap: torch.Tensor, nb: int) -> torch.Tensor:
++    """(2, nb) int64: min and max of the symbols per rank bin (an empty bin: min > max)."""
++    qq = q.reshape(-1).long()
++    bm = bmap.reshape(-1).long()
++    mn = torch.full((nb,), 2**31 - 1, dtype=torch.int64, device=q.device).scatter_reduce(0, bm, qq, "amin")
++    mx = torch.full((nb,), -(2**31), dtype=torch.int64, device=q.device).scatter_reduce(0, bm, qq, "amax")
++    return torch.stack([mn, mx])
++
++
++def width_of(lo: int, hi: int) -> int:
++    return 0 if hi <= lo else int(hi - lo).bit_length()
++
++
++FAST = False  # brief T2: whole-byte paths for w = 1, 2, 4, 8 (same bytes as the general path); set by the callers
++
++
++def pack_values(v: torch.Tensor, w: int) -> torch.Tensor:
++    """v: (N,) int64 with 0 <= v < 2^w -> uint8 tensor of ceil(N w / 8) bytes."""
++    n = v.numel()
++    if w == 0 or n == 0:
++        return torch.empty(0, dtype=torch.uint8, device=v.device)
++    if FAST and w in (1, 2, 4, 8):
++        b = v.to(torch.uint8)
++        if w == 8:
++            return b
++        per = 8 // w
++        pad = (-n) % per
++        if pad:
++            b = torch.cat([b, torch.zeros(pad, dtype=torch.uint8, device=v.device)])
++        sh = torch.arange(0, 8, w, device=v.device, dtype=torch.uint8)
++        return (b.view(-1, per) << sh).sum(1, dtype=torch.uint8)
++    sh = torch.arange(w, device=v.device)
++    pw = torch.tensor([1, 2, 4, 8, 16, 32, 64, 128], dtype=torch.uint8, device=v.device)
++    out = []
++    for i in range(0, n, PACK_ROWS):
++        bits = ((v[i : i + PACK_ROWS].unsqueeze(1) >> sh) & 1).to(torch.uint8).reshape(-1)
++        pad = (-bits.numel()) % 8
++        if pad:
++            bits = torch.cat([bits, torch.zeros(pad, dtype=torch.uint8, device=v.device)])
++        out.append((bits.view(-1, 8) * pw).sum(1, dtype=torch.uint8))
++    return out[0] if len(out) == 1 else torch.cat(out)
++
++
++def packed_bytes(n: int, w: int) -> int:
++    if w == 0 or n == 0:
++        return 0
++    full, rest = divmod(n, PACK_ROWS)
++    return full * (PACK_ROWS * w // 8) + (rest * w + 7) // 8
++
++
++def unpack_values(b: torch.Tensor, n: int, w: int) -> torch.Tensor:
++    """Inverse of pack_values: (n,) int64."""
++    if w == 0 or n == 0:
++        return torch.zeros(n, dtype=torch.int64, device=b.device)
++    if FAST and w in (1, 2, 4, 8):
++        if w == 8:
++            return b[:n].long()
++        sh = torch.arange(0, 8, w, device=b.device, dtype=torch.uint8)
++        return ((b[: (n * w + 7) // 8].unsqueeze(1) >> sh) & ((1 << w) - 1)).reshape(-1)[:n].long()
++    sh8 = torch.arange(8, device=b.device)
++    shw = torch.arange(w, device=b.device)
++    out, off = [], 0
++    for i in range(0, n, PACK_ROWS):
++        k = min(PACK_ROWS, n - i)
++        nb = (k * w + 7) // 8
++        bits = ((b[off : off + nb].long().unsqueeze(1) >> sh8) & 1).reshape(-1)[: k * w].view(k, w)
++        out.append((bits << shw).sum(1))
++        off += nb
++    return out[0] if len(out) == 1 else torch.cat(out)
++
++
++def pack_part(q: torch.Tensor, bmap: torch.Tensor, bins: range, rng: List[List[int]]):
++    """Symbols of the bins ``bins`` of one part. rng = bin_ranges(...).tolist(). Returns (meta bytes, [uint8 tensors])."""
++    meta, data = bytearray(), []
++    for b in bins:
++        lo, hi = rng[0][b], rng[1][b]
++        if hi < lo:
++            lo = hi = 0
++        w = width_of(lo, hi)
++        meta += struct.pack("<iB", lo, w)
++        if w:
++            data.append(pack_values(q[bmap == b].long() - lo, w))
++    return bytes(meta), data
++
++
++def unpack_part(buf: torch.Tensor, off: int, meta: bytes, moff: int, q: torch.Tensor, bmap: torch.Tensor, bins: range,
++                nvals: List[int]):
++    """Inverse of pack_part into q (int32, m x n; other bins untouched). Returns (new data offset, new meta offset)."""
++    for b in bins:
++        lo, w = struct.unpack_from("<iB", meta, moff)
++        moff += 5
++        n = int(nvals[b])
++        if n == 0:
++            continue
++        if w == 0:
++            q[bmap == b] = lo
++            continue
++        nb = packed_bytes(n, w)
++        q[bmap == b] = (unpack_values(buf[off : off + nb], n, w) + lo).to(q.dtype)
++        off += nb
++    return off, moff
++
++
++# ---- brief T2: escape packing ----
++
++HMAX = 512  # histogram buckets: symbols -255..254 in buckets 1..510, everything below / above in 0 / 511
++ESC_META = struct.Struct("<iBiBI")  # qmin, W0, lo, w (255: no escape code), escapes
++PLAIN = 255
++
++
++def bin_hists(q: torch.Tensor, bmap: torch.Tensor, nb: int) -> torch.Tensor:
++    """(nb, HMAX) int64: per rank bin the counts of the symbols, clamped to the buckets."""
++    idx = bmap.reshape(-1).long() * HMAX + (q.reshape(-1).long() + HMAX // 2).clamp_(0, HMAX - 1)
++    return torch.bincount(idx, minlength=nb * HMAX).view(nb, HMAX)
++
++
++def choose_widths(hist: torch.Tensor, rng: torch.Tensor) -> list:
++    """hist: (P, nb, HMAX), rng: (P, 2, nb) (bin_ranges), both on the CPU. Per (part, bin) the list [qmin, W0, lo, w,
++    escapes] with the fewest bits n w + escapes W0 (w = PLAIN: n W0)."""
++    hist, rng = hist.long(), rng.long()
++    mn, mx = rng[:, 0], rng[:, 1]
++    empty = mx < mn
++    mn = torch.where(empty, torch.zeros_like(mn), mn)
++    d = torch.where(empty, torch.zeros_like(mx), mx - mn)
++    W0 = sum(((d >> k) > 0).long() for k in range(33))
++    n = hist.sum(-1)
++    best = n * W0
++    bw = torch.full_like(W0, PLAIN)
++    blo = torch.zeros_like(W0)
++    besc = torch.zeros_like(W0)
++    cs = torch.nn.functional.pad(hist[..., 1 : HMAX - 1].cumsum(-1), (1, 0))  # (P, nb, HMAX - 1)
++    for w in range(1, 9):
++        s = (1 << w) - 1
++        cover, a = (cs[..., s:] - cs[..., :-s]).max(-1)
++        cost = n * w + (n - cover) * W0
++        take = cost < best
++        best = torch.where(take, cost, best)
++        bw = torch.where(take, torch.full_like(bw, w), bw)
++        blo = torch.where(take, a + 1 - HMAX // 2, blo)
++        besc = torch.where(take, n - cover, besc)
++    return torch.stack([mn, W0, blo, bw, besc], -1).tolist()
++
++
++def pack_part_esc(q: torch.Tensor, bmap: torch.Tensor, bins: range, sel: list):
++    """Symbols of the bins ``bins`` of one part, sel = choose_widths(...)[part]. Returns (meta bytes, [uint8 tensors])."""
++    meta, data = bytearray(), []
++    for b in bins:
++        qmin, W0, lo, w, nesc = sel[b]
++        meta += ESC_META.pack(qmin, W0, lo, w, nesc)
++        if W0 == 0:
++            continue
++        v = q[bmap == b].long()
++        if w == PLAIN:
++            data.append(pack_values(v - qmin, W0))
++            continue
++        s = (1 << w) - 1
++        c = v - lo
++        esc = (c < 0) | (c >= s)
++        data.append(pack_values(torch.where(esc, torch.full_like(c, s), c), w))
++        if nesc:
++            data.append(pack_values((v - qmin)[esc], W0))
++    return bytes(meta), data
++
++
++def unpack_part_esc(buf: torch.Tensor, off: int, meta: bytes, moff: int, q: torch.Tensor, bmap: torch.Tensor, bins: range,
++                    nvals: List[int]):
++    """Inverse of pack_part_esc into q (int32, m x n; other bins untouched). Returns (new data offset, new meta offset)."""
++    for b in bins:
++        qmin, W0, lo, w, nesc = ESC_META.unpack_from(meta, moff)
++        moff += ESC_META.size
++        n = int(nvals[b])
++        if n == 0:
++            continue
++        if W0 == 0:
++            q[bmap == b] = qmin
++            continue
++        if w == PLAIN:
++            nb = packed_bytes(n, W0)
++            q[bmap == b] = (unpack_values(buf[off : off + nb], n, W0) + qmin).to(q.dtype)
++            off += nb
++            continue
++        nb = packed_bytes(n, w)
++        c = unpack_values(buf[off : off + nb], n, w)
++        off += nb
++        vals = c + lo
++        if nesc:
++            nb = packed_bytes(nesc, W0)
++            vals[c == (1 << w) - 1] = unpack_values(buf[off : off + nb], nesc, W0) + qmin
++            off += nb
++        q[bmap == b] = vals.to(q.dtype)
++    return off, moff
++
++
++# ---- brief T2: scheme S of the Adam part ----
++
++
++def _rows(x: torch.Tensor, f: int, rows: int, ncol: int) -> torch.Tensor:
++    back = rows * ncol - f - x.numel()
++    if f or back:
++        x = torch.nn.functional.pad(x, (f, back))
++    return x.reshape(rows, ncol)
++
++
++def pack_signs(xh: torch.Tensor, lay: tuple):
++    """xh: the flat fp32 message of scheme S (sign x row scale) of a piece with row layout lay = (front pad, rows,
++    columns). Returns (row scales fp32, packed sign bits uint8, int32 positions of zeros in rows with a scale)."""
++    f, rows, ncol = lay
++    X = _rows(xh, f, rows, ncol)
++    scale = X.abs().amax(1)
++    zero = ((X == 0) & (scale[:, None] > 0)).reshape(-1)[f : f + xh.numel()]
++    return scale, pack_values(torch.signbit(xh).long(), 1), zero.nonzero().reshape(-1).to(torch.int32)
++
++
++def unpack_signs(scale: torch.Tensor, bits: torch.Tensor, esc: torch.Tensor, lay: tuple, n: int) -> torch.Tensor:
++    f, rows, ncol = lay
++    mag = scale[:, None].expand(rows, ncol).reshape(-1)[f : f + n].clone()
++    if esc.numel():
++        mag[esc.long()] = 0
++    return torch.where(unpack_values(bits, n, 1).bool(), -mag, mag)
++
++
++# ---- brief T2: one row per frame ----
++
++FRAME_FIELDS = ("dir", "step", "seq", "cls", "bytes", "t_a", "t_b", "waited")  # tx: queued, written; rx: needed, arrived
++
++
++def wall(t_mono: float) -> float:
++    return time.time() - (time.monotonic() - t_mono)
++
++
++class FrameLog:
++    def __init__(self) -> None:
++        self.rows = []
++
++    def tx(self, step: int, seq: int, cls: int, nbytes: int, ev) -> None:
++        self.rows.append(["tx", step, seq, cls, nbytes, time.time(), ev, ""])
++
++    def rx(self, step: int, seq: int, cls: int, nbytes: int, t_need: float, t_arr: float, waited: float) -> None:
++        self.rows.append(["rx", step, seq, cls, nbytes, t_need, wall(t_arr), waited])
++
++    def flush(self, path: str, before_step: Optional[int] = None) -> None:
++        """Appends the rows of steps < before_step (all: None) to ``path``."""
++        import csv
++        import os
++
++        out = [r for r in self.rows if before_step is None or r[1] < before_step]
++        if not out:
++            return
++        self.rows = [r for r in self.rows if not (before_step is None or r[1] < before_step)]
++        for r in out:
++            if r[0] == "tx":
++                t = getattr(r[6], "t_done", None)
++                r[6] = wall(t) if t is not None else float("nan")
++        new = not os.path.exists(path)
++        with open(path, "a", newline="") as fh:
++            w = csv.writer(fh)
++            if new:
++                w.writerow(FRAME_FIELDS)
++            w.writerows(out)
++
++
++# ---------------------------------------------------------------------------------------------
++# Limited link
++# ---------------------------------------------------------------------------------------------
++
++
++def load_schedule(path: Optional[str]) -> list:
++    """Segments sorted by step: dicts step, rate (bytes / s per direction between the datacenters; 0 = unlimited),
++    delay (s), outage (t0, dur) or None."""
++    if not path:
++        return []
++    raw = json.load(open(path))
++    segs = []
++    for s in raw["segments"]:
++        mbit = s.get("mbit") or 0.0
++        out = s.get("outage_s")
++        segs.append(dict(step=int(s["step"]), rate=float(mbit) * 1e6 / 8.0, delay=float(s.get("delay_ms") or 0.0) / 1e3,
++                         outage=(float(out[0]), float(out[1])) if out else None))
++    segs.sort(key=lambda s: s["step"])
++    return segs
++
++
++class Shaper:
++    """Token bucket of one chunk + delay + outage for one rank pair's sender. Times from ``clock`` (monotonic s)."""
++
++    def __init__(self, segments: list, share: float = 1.0, clock=time.monotonic, sleep=time.sleep) -> None:
++        self.segments, self.share = segments, float(share)
++        self.shares = [float(share), float(share)]  # brief T2: per class (set_shares)
++        self.rates = [0.0, 0.0]
++        self.clock, self.sleep = clock, sleep
++        self.seg = None
++        self.rate, self.delay, self.outage = 0.0, 0.0, None
++        self.step0 = 0.0  # start time of the current step
++        self.free = 0.0  # when the link is free again
++        self.busy = 0.0  # seconds the link was occupied (limited link: chunks in service)
++        self.uses_delay = any(s["delay"] > 0 for s in segments)
++
++    def set_step(self, step: int, t0: float) -> None:
++        seg = None
++        for s in self.segments:
++            if s["step"] <= step:
++                seg = s
++        self.seg = seg
++        self.rate = seg["rate"] * self.share if seg else 0.0
++        self.rates = [seg["rate"] * x if seg else 0.0 for x in self.shares]
++        self.rate = self.rates[0]
++        self.delay = seg["delay"] if seg else 0.0
++        self.outage = seg["outage"] if seg else None
++        self.step0 = t0
++
++    def set_shares(self, shares) -> None:
++        """Brief T2: this rank pair's share of the capacity per class, from the next set_step on."""
++        self.shares = [float(shares[0]), float(shares[1])]
++
++    def chunk(self, cls: int = 0) -> int:
++        """Chunk size: at most CHUNK, about 5 ms of the link, at least 1024 bytes."""
++        rate = self.rates[cls]
++        if rate <= 0:
++            return CHUNK
++        return int(max(1024, min(CHUNK, rate * 0.005)))
++
++    def serve(self, nbytes: int, cls: int = 0) -> float:
++        """Occupies the link for one chunk (sleeps); returns the time at which the chunk may be written to the socket."""
++        now = self.clock()
++        if self.outage is not None:
++            a = self.step0 + self.outage[0]
++            if a <= max(now, self.free) < a + self.outage[1]:
++                self.sleep(a + self.outage[1] - now)
++                now = self.clock()
++                self.free = max(self.free, now)
++        rate = self.rates[cls]
++        if rate <= 0:
++            return now + self.delay
++        start = max(now, self.free)
++        done = start + nbytes / rate
++        self.free = done
++        if done > now:
++            self.sleep(done - now)
++        self.busy += self.clock() - start
++        return done + self.delay
++
++
++# ---------------------------------------------------------------------------------------------
++# Connection
++# ---------------------------------------------------------------------------------------------
++
++
++def if_addr(name: str) -> Optional[str]:
++    import fcntl
++
++    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
++    try:
++        return socket.inet_ntoa(fcntl.ioctl(s.fileno(), 0x8915, struct.pack("256s", name[:15].encode()))[20:24])
++    except OSError:
++        return None
++    finally:
++        s.close()
++
++
++def _recv_into(sock, view) -> None:
++    n = 0
++    while n < len(view):
++        k = sock.recv_into(view[n:])
++        if k == 0:
++            raise EOFError("xdc_wire: the partner closed the connection")
++        n += k
++
++
++class Link:
++    """One TCP connection to the partner rank: prioritized, shaped sender and a receiver thread."""
++
++    def __init__(self, sock: socket.socket, shaper: Optional[Shaper] = None, name: str = "") -> None:
++        self.sock, self.name = sock, name
++        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
++        self.shaper = shaper or Shaper([])
++        self.cv = threading.Condition()
++        self.q = (collections.deque(), collections.deque())  # per class: [views, index, offset, done event, t_done]
++        self.delayq = collections.deque()  # (release time, class, bytes-like, last, item)
++        self.inbox = ({}, {})  # per class: (step, seq) -> (payload bytearray, arrival time)
++        self.error: Optional[BaseException] = None
++        self.closed = False
++        self.tx = [0, 0]  # bytes written per class (frames + headers)
++        self.queued = [0, 0]  # brief T2: frame bytes handed to send() per class
++        self.rx = [0, 0]
++        self.busy_unlimited = 0.0  # seconds the sender spent in socket writes
++        self.t_arr = {}
++        self.threads = [threading.Thread(target=self._guard, args=(f,), daemon=True, name=f"xdc-wire-{n}")
++                        for f, n in ((self._send_loop, "tx"), (self._recv_loop, "rx"))]
++        if self.shaper.uses_delay:
++            self.threads.append(threading.Thread(target=self._guard, args=(self._delay_loop,), daemon=True, name="xdc-wire-dl"))
++        for t in self.threads:
++            t.start()
++
++    def _guard(self, fn) -> None:
++        try:
++            fn()
++        except BaseException as exc:  # noqa: BLE001 - reported to the main thread
++            with self.cv:
++                if not self.closed:
++                    self.error = exc
++                self.cv.notify_all()
++
++    # ---- sender ----
++
++    def send(self, cls: int, step: int, instance: int, seq: int, parts: List[bytes]) -> threading.Event:
++        """Queue one frame (payload = the concatenation of ``parts``). Returns the event set when its last byte was
++        written to the socket."""
++        n = sum(len(p) for p in parts)
++        views = [memoryview(FRAME_HDR.pack(MAGIC, step, cls, instance, seq, n))] + [memoryview(p).cast("B") for p in parts if len(p)]
++        item = [views, 0, 0, threading.Event(), 0.0]
++        with self.cv:
++            self.queued[cls] += n + FRAME_HDR.size
++            self.q[cls].append(item)
++            self.cv.notify_all()
++        return item[3]
++
++    def _next(self):
++        with self.cv:
++            while not self.q[HEAD] and not self.q[BULK]:
++                if self.closed:
++                    return None
++                self.cv.wait(0.5)
++            cls = HEAD if self.q[HEAD] else BULK
++            return cls, self.q[cls][0]
++
++    def _send_loop(self) -> None:
++        sh = self.shaper
++        while True:
++            nx = self._next()
++            if nx is None:
++                return
++            cls, item = nx
++            views, i, off = item[0], item[1], item[2]
++            v = views[i]
++            n = min(sh.chunk(cls), len(v) - off)
++            piece = v[off : off + n]
++            off += n
++            if off == len(v):
++                i, off = i + 1, 0
++            item[1], item[2] = i, off
++            last = i == len(views)
++            if last:
++                with self.cv:
++                    self.q[cls].popleft()
++            release = sh.serve(n + CHUNK_HDR.size, cls)
++            if sh.uses_delay:
++                with self.cv:
++                    self.delayq.append((release, cls, piece, last, item))
++                    self.cv.notify_all()
++            else:
++                self._write(cls, piece, last, item)
++
++    def _delay_loop(self) -> None:
++        while True:
++            with self.cv:
++                while not self.delayq:
++                    if self.closed:
++                        return
++                    self.cv.wait(0.5)
++                release, cls, piece, last, item = self.delayq.popleft()
++            dt = release - self.shaper.clock()
++            if dt > 0:
++                time.sleep(dt)
++            self._write(cls, piece, last, item)
++
++    def _write(self, cls: int, piece, last: bool, item) -> None:
++        t0 = time.monotonic()
++        self.sock.send(CHUNK_HDR.pack(cls, len(piece)), socket.MSG_MORE)
++        self.sock.sendall(piece)
++        t1 = time.monotonic()
++        self.busy_unlimited += t1 - t0
++        self.tx[cls] += len(piece) + CHUNK_HDR.size
++        if last:
++            item[4] = t1
++            item[3].t_done = t1
++            item[3].set()
++
++    # ---- receiver ----
++
++    def _recv_loop(self) -> None:
++        cur = [None, None]  # per class: [header bytearray | None, payload bytearray, filled, key]
++        hdr = bytearray(CHUNK_HDR.size)
++        while True:
++            try:
++                _recv_into(self.sock, memoryview(hdr))
++            except EOFError:
++                with self.cv:
++                    self.closed_by_peer = True
++                    if any(c is not None for c in cur):
++                        self.error = EOFError("xdc_wire: connection closed inside a frame")
++                    self.cv.notify_all()
++                return
++            cls, n = CHUNK_HDR.unpack(hdr)
++            self.rx[cls] += n + CHUNK_HDR.size
++            if cur[cls] is None:  # the first chunk of a frame is exactly its header
++                if n != FRAME_HDR.size:
++                    raise RuntimeError(f"xdc_wire: frame header chunk of {n} bytes")
++                fh = bytearray(n)
++                _recv_into(self.sock, memoryview(fh))
++                magic, step, c2, inst, seq, plen = FRAME_HDR.unpack(fh)
++                if magic != MAGIC or c2 != cls:
++                    raise RuntimeError("xdc_wire: bad frame header")
++                cur[cls] = [bytearray(plen), 0, (step, seq), inst]
++            else:
++                buf, fill = cur[cls][0], cur[cls][1]
++                if fill + n > len(buf):
++                    raise RuntimeError("xdc_wire: chunk past the end of its frame")
++                _recv_into(self.sock, memoryview(buf)[fill : fill + n])
++                cur[cls][1] = fill + n
++            if cur[cls][1] == len(cur[cls][0]):
++                with self.cv:
++                    self.inbox[cls][cur[cls][2]] = (cur[cls][0], time.monotonic(), cur[cls][3])
++                    self.cv.notify_all()
++                cur[cls] = None
++
++    closed_by_peer = False
++
++    def recv(self, cls: int, step: int, seq: int, timeout: float = TIMEOUT):
++        """Blocks until frame (step, seq) of the class has fully arrived. Returns (payload, arrival time, waited s)."""
++        t0 = time.monotonic()
++        with self.cv:
++            while (step, seq) not in self.inbox[cls]:
++                if self.error is not None:
++                    raise RuntimeError(f"xdc_wire {self.name}: transport thread failed: {self.error!r}")
++                if self.closed_by_peer:
++                    raise RuntimeError(f"xdc_wire {self.name}: partner closed before frame class {cls} step {step} seq {seq}")
++                if time.monotonic() - t0 > timeout:
++                    raise RuntimeError(f"xdc_wire {self.name}: no frame class {cls} step {step} seq {seq} after {timeout:.0f} s")
++                self.cv.wait(1.0)
++            buf, t_arr, inst = self.inbox[cls].pop((step, seq))
++        return buf, t_arr, time.monotonic() - t0
++
++    def wait_sent(self, ev: threading.Event, timeout: float = TIMEOUT) -> float:
++        t0 = time.monotonic()
++        while not ev.wait(1.0):
++            if self.error is not None:
++                raise RuntimeError(f"xdc_wire {self.name}: transport thread failed: {self.error!r}")
++            if time.monotonic() - t0 > timeout:
++                raise RuntimeError(f"xdc_wire {self.name}: frame not sent after {timeout:.0f} s")
++        return time.monotonic() - t0
++
++    def busy(self) -> float:
++        """Seconds the link was occupied so far: the shaper's service time on a limited link, else socket write time."""
++        return self.shaper.busy + self.busy_unlimited
++
++    def close(self, drain: float = 30.0) -> None:
++        t0 = time.monotonic()
++        with self.cv:
++            while (self.q[HEAD] or self.q[BULK] or self.delayq) and self.error is None and time.monotonic() - t0 < drain:
++                self.cv.wait(0.2)
++            self.closed = True
++            self.cv.notify_all()
++        time.sleep(0.05)
++        try:
++            self.sock.shutdown(socket.SHUT_WR)
++        except OSError:
++            pass
++
++
++def connect_pair(group, interface: str = "hsn0", shaper: Optional[Shaper] = None, name: str = "") -> Link:
++    """One connection between the two members of the process group ``group`` (this rank and its partner rank in the
++    other datacenter). Addresses are exchanged through the group; the first member connects, the second accepts."""
++    ip = if_addr(interface) or socket.gethostbyname(socket.gethostname())
++    ls = socket.socket()
++    ls.bind((ip, 0))
++    ls.listen(1)
++    port = ls.getsockname()[1]
++    dev = torch.device("cuda", torch.cuda.current_device()) if torch.cuda.is_available() else torch.device("cpu")
++    mine = torch.tensor([struct.unpack("!I", socket.inet_aton(ip))[0], port], dtype=torch.int64, device=dev)
++    both = [torch.zeros_like(mine) for _ in range(2)]
++    torch.distributed.all_gather(both, mine, group=group)
++    first = torch.distributed.get_rank(group) == 0
++    other = both[1 if first else 0].tolist()
++    if first:
++        ls.close()
++        sock = socket.create_connection((socket.inet_ntoa(struct.pack("!I", other[0])), other[1]), timeout=120)
++        sock.settimeout(None)
++    else:
++        ls.settimeout(120)
++        sock, _ = ls.accept()
++        sock.settimeout(None)
++        ls.close()
++    return Link(sock, shaper, name or f"{ip}:{port}")

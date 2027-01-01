@@ -146,6 +146,17 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
                         help="Scheme B: arithmetic coder on the rank's smallest part every N coded steps (0: off).")
     parser.add_argument("--xdc-codec-basis-every", type=int, default=1,
                         help="Brief G4: rebuild the codec's shared basis every K-th state update (B, SB, N; 1 = every step).")
+    parser.add_argument("--xdc-codec-wire", type=int, default=0, choices=(0, 1, 2),
+                        help="Brief T: 1 = the coded matrices cross as packed bytes over TCP between partner ranks "
+                             "(module xdc_wire) instead of the all-reduce; 2 = also compared bitwise with the "
+                             "emulator's all-reduces every step.")
+    parser.add_argument("--xdc-codec-wire-schedule", default="",
+                        help="Brief T: schedule file of the limited link (capacity, delay, outages by step).")
+    parser.add_argument("--xdc-codec-wire-opts", default="",
+                        help="Brief T2: comma list of demand, group, once, esc (xdc_codec.configure wire_opts).")
+    parser.add_argument("--xdc-adam-wire", type=int, default=0, choices=(0, 1, 2),
+                        help="Brief T2: the Adam part's coded pieces (scheme S, lag:1) as packed bytes over the codec's "
+                             "connections; 2 = also compared with the all-reduce every step.")
     parser.add_argument("--xdc-codec-lags", action="store_true",
                         help="Brief G0: lag terms <G_t, G_t-1>, <G_t, G_t-2> of the exact sum (xdc_g_r<rank>.csv).")
     parser.add_argument("--xdc-codec-lean", action="store_true",
@@ -949,7 +960,8 @@ class XdcCodecCallback:
                  clock: str = "", bins_every: int = 0, rc_every: int = 0, lean: bool = False, link: str = "",
                  link_dark: str = "", link_gap: str = "", link_catchup: str = "", link_avg: int = 0,
                  link_extrap: float = 0.0, link_hextrap: float = 0.0, link_extrap_gap: int = 1,
-                 link_mextrap: float = 0.0, link_snap: str = "", basis_every: int = 1, lags: bool = False) -> None:
+                 link_mextrap: float = 0.0, link_snap: str = "", basis_every: int = 1, lags: bool = False,
+                 wire: int = 0, wire_schedule: str = "", wire_opts: str = "") -> None:
         from megatron.core.optimizer import xdc_codec
 
         scheme, _, alpha = spec.partition(":")
@@ -995,6 +1007,12 @@ class XdcCodecCallback:
             extra["basis_every"] = basis_every
         if lags:  # brief G0, only when set
             extra["lags"] = True
+        if wire:  # brief T, only when set
+            extra["wire"] = wire
+            if wire_schedule:
+                extra["wire_schedule"] = wire_schedule
+            if wire_opts:  # brief T2, only when set
+                extra["wire_opts"] = wire_opts
         xdc_codec.configure(scheme, alpha_f, out_dir or None, diag_every, gain_every, ef=ef, **extra)
         self.mod = xdc_codec
         # Planned stops (exit timer, exit signal, batch-size step) leave train() through sys.exit
@@ -1034,10 +1052,12 @@ class XdcAdamCallback:
     """
 
     def __init__(self, spec: str, out_dir: str, diag_every: int, ef: bool = False, bench: bool = False,
-                 link: str = "") -> None:
+                 link: str = "", wire: int = 0) -> None:
         from megatron.core.optimizer import xdc_adam
 
         extra = {"link": link} if link else {}  # brief L11, only when set (older snapshots have no such argument)
+        if wire:  # brief T2, only when set
+            extra["wire"] = wire
         try:
             xdc_adam.configure(spec or None, out_dir or None, diag_every=diag_every, ef=ef, bench=bench, **extra)
         except ValueError as e:
@@ -1465,7 +1485,8 @@ def main(argv: list[str] | None = None) -> None:
                                  args.xdc_codec_link_catchup, args.xdc_codec_link_avg, args.xdc_codec_link_extrap,
                                  args.xdc_codec_link_hextrap, args.xdc_codec_link_extrap_gap, args.xdc_codec_link_mextrap,
                                  link_snap=args.xdc_codec_snap, basis_every=args.xdc_codec_basis_every,
-                                 lags=args.xdc_codec_lags)
+                                 lags=args.xdc_codec_lags, wire=args.xdc_codec_wire,
+                                 wire_schedule=args.xdc_codec_wire_schedule, wire_opts=args.xdc_codec_wire_opts)
         callbacks.register("on_train_step_start", codec.on_train_step_start)
         if args.xdc_codec_snap:  # brief S5: the codec counts the training microbatches and takes the head snapshot
             forward_step = codec.wrap_snap(forward_step)
@@ -1477,7 +1498,7 @@ def main(argv: list[str] | None = None) -> None:
         callbacks.register("on_train_end", codec.on_train_end)
     if args.xdc_adam or args.xdc_adam_bench:  # the Adam-trained part (with or without --xdc-codec)
         acodec = XdcAdamCallback(args.xdc_adam, args.xdc_adam_dir, args.xdc_adam_diag_every, args.xdc_adam_ef,
-                                 args.xdc_adam_bench, args.xdc_adam_link)
+                                 args.xdc_adam_bench, args.xdc_adam_link, args.xdc_adam_wire)
         callbacks.register("on_train_step_start", acodec.on_train_step_start)
         callbacks.register("on_train_end", acodec.on_train_end)
     if args.batch_step_marker and cfg.train.step_batch_size_schedule:

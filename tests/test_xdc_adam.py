@@ -820,14 +820,20 @@ def load_prev_adam():
     return mod, sha[:16]
 
 
-def run_alink(mod, spec, steps, tag, ef=False, link=None):
+def run_alink(mod, spec, steps, tag, ef=False, link=None, wire=0):
     """The glue with module mod (XA or the previous one) and scheme spec: per step the shard before the hook (own), after
     it (views), after the all-reduce (sum), the exact sum, the messages as sent (XA with a link: the module's debug
     record, gathered here as independent copies), Adam's state and weights."""
     out = os.path.join(OUT, tag)
     kw = {"link": link} if link else {}
+    if wire:  # brief T2
+        kw["wire"] = wire
     mod.configure(spec, out, diag_every=2, ef=ef, **kw)
     cdc = mod._codec
+    if wire:  # the connection xdc_codec's wire option would give
+        from megatron.core.optimizer import xdc_wire
+
+        cdc.wx = xdc_wire.connect_pair(dist.group.WORLD, "lo")
     if link:
         cdc.debug = {}
     names, models, mains, ranges, adam, opt, group, grad_data, owned = fake_adam_model()
@@ -860,6 +866,8 @@ def run_alink(mod, spec, steps, tag, ef=False, link=None):
         R["state"].append([(adam.state[p]["exp_avg"].clone(), adam.state[p]["exp_avg_sq"].clone(), p.detach().clone())
                            for p in mains])
     mod.finish()
+    if wire:
+        cdc.wx.close()
     R["rows"] = read_csv(tag, "xdc_adam")
     R["cdc"], R["adam"], R["mains"] = cdc, adam, mains
     mod._codec = None
@@ -999,6 +1007,65 @@ def test_link_glue():
                   f"every step; every CSV column but timings)", same, f"{len(a['rows'])} rows")
 
 
+ORIG_ADAM = os.environ.get("XDC_ORIG_ADAM", "/iopsstor/scratch/cscs/yqin/mbcscs/tmp-work/t-build/xdc_adam.orig.py")
+ORIG_ADAM_SHA256 = "1d7d544b25cbcc5df4cf074be1a4059f1580d3a3eae343ad92d4c9b0716cbfff"  # the module before brief T2
+
+
+def test_wire_glue():
+    """Brief T2 (R4): scheme S with lag:1 as packed bytes over a TCP connection between the two processes. Option off =
+    the module before brief T2, bitwise. Wire on: the sum after the all-reduce, Adam's m, v and weights bitwise equal to
+    the emulator's run at every step, every CSV column but the timings, and with wire=2 zero elements differing from the
+    emulator's all-reduce of the two late messages."""
+    import importlib.util
+
+    steps = LINK_STEPS
+    orig, info = None, "missing"
+    if os.path.exists(ORIG_ADAM):
+        info = hashlib.sha256(open(ORIG_ADAM, "rb").read()).hexdigest()
+        if info == ORIG_ADAM_SHA256:
+            spec_o = importlib.util.spec_from_file_location("megatron.core.optimizer.xdc_adam_t1", ORIG_ADAM)
+            orig = importlib.util.module_from_spec(spec_o)
+            spec_o.loader.exec_module(orig)
+    check("xdc_adam module before brief T2 loaded (wire off comparison)", orig is not None, f"{ORIG_ADAM}: {info[:16]}")
+    for ef, link in ((True, "lag:1"), (False, "lag:1"), (True, None)):
+        nm = f"S{' + EF' if ef else ''} {link or 'on time'}"
+        tg = f"t2-S{'ef' if ef else ''}-{'lag1' if link else 'now'}"
+        E = run_alink(XA, "S", steps, tg, ef=ef, link=link)
+        if orig is not None:
+            O = run_alink(orig, "S", steps, tg + "-orig", ef=ef, link=link)
+            same = same_states(E, O) and all(torch.equal(x, y) for x, y in zip(E["sum"], O["sum"]))
+            same &= len(E["rows"]) == len(O["rows"]) and all(r[k] == q[k] for r, q in zip(E["rows"], O["rows"]) for k in CSV_KEEP)
+            check(f"wire off, {nm}: = the module before brief T2 bitwise (sums, Adam's m, v, weights; CSV but timings)", same)
+        coded = sum(numel(s) if n not in PIECE else PIECE[n][1] - PIECE[n][0] for n, s in ASHAPES.items() if numel(s) >= XA.MIN_VALUES)
+        for w in (2, 1):
+            R = run_alink(XA, "S", steps, f"{tg}-wire{w}", ef=ef, link=link, wire=w)
+            check(f"wire {w}, {nm}: the sum after the all-reduce bitwise = the emulator's every step",
+                  len(R["sum"]) == steps and all(torch.equal(x, y) for x, y in zip(R["sum"], E["sum"])))
+            check(f"wire {w}, {nm}: Adam's m, v and weights bitwise = the emulator's every step", same_states(R, E))
+            check(f"wire {w}, {nm}: every CSV column but timings = the emulator's",
+                  len(R["rows"]) == len(E["rows"]) and all(r[k] == q[k] for r, q in zip(R["rows"], E["rows"]) for k in CSV_KEEP),
+                  f"{len(R['rows'])} rows")
+            wr = read_csv(f"{tg}-wire{w}", "xdc_adam_wire")
+            ok = len(wr) == steps - 1 and all(int(r["frames"]) == 1 and int(r["values"]) == coded and int(r["bytes"]) > coded // 8
+                                              and int(r["mism"]) == (0 if w == 2 else -1) for r in wr)
+            check(f"wire {w}, {nm}: wire CSV: a frame per coded step, {coded} values, mism "
+                  f"{'0 in every step' if w == 2 else '-1 (not compared)'}", ok,
+                  f"{8 * sum(int(r['bytes']) for r in wr) / max(coded * len(wr), 1):.3f} wire bits per value; mism {[r['mism'] for r in wr]}")
+            fr = read_csv(f"{tg}-wire{w}", "xdc_adam_frames")
+            check(f"wire {w}, {nm}: frame log: {steps - 1} sent, {steps - 2 if link else steps - 1} taken (lag: one step after)",
+                  sum(r["dir"] == "tx" for r in fr) == steps - 1 and sum(r["dir"] == "rx" for r in fr) == (steps - 2 if link else steps - 1)
+                  and all(int(r["seq"]) == XA.WIRE_SEQ for r in fr))
+    for bad in (dict(scheme="S", link="lag:2", wire=1), dict(scheme="Q:4", link="lag:1", wire=1),
+                dict(scheme="S", link="lag:1", wire=3), dict(scheme="S", link="own:1", wire=1)):
+        try:
+            XA.configure(**bad)
+            ok = False
+        except ValueError:
+            ok = True
+        check(f"configure refuses {bad}", ok)
+    XA._codec = None
+
+
 def main():
     global INTRA
     groups = [dist.new_group([r]) for r in range(WORLD)]
@@ -1015,7 +1082,9 @@ def main():
 
     for name, fn in (("untouched", test_untouched), ("parse", test_parse), ("layout", test_layout), ("schemes", test_schemes),
                      ("adam-update", test_adam_update), ("glue", glue), ("bench", bench), ("together", test_together),
-                     ("link-parse", test_link_parse), ("link-glue", test_link_glue)):
+                     ("link-parse", test_link_parse), ("link-glue", test_link_glue), ("wire-glue", test_wire_glue)):
+        if os.environ.get("XDC_TEST_ONLY") and name not in os.environ["XDC_TEST_ONLY"].split(","):  # brief T2: named sections
+            continue
         t1 = time.time()
         try:
             fn()

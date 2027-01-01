@@ -471,8 +471,9 @@ QKV = [32, 32, 8, 8]
 INTRA = None
 
 
-def fake_model():
+def fake_model(ngroups=1):
     names = list(SHAPES)
+    offs = []
     total = sum(r * c for r, c in SHAPES.values()) + 40  # padding at the end of the shard
     grad_data = torch.zeros(total, dtype=torch.bfloat16, device=DEV)
     models, mains, off = [], [], 8  # first 8 values: not a Muon parameter
@@ -480,6 +481,7 @@ def fake_model():
         r, c = SHAPES[name]
         mp = torch.nn.Parameter(torch.zeros(r, c, dtype=torch.bfloat16, device=DEV))
         mp.main_grad = grad_data[off : off + r * c].view(r, c)
+        offs.append(off)
         off += r * c
         models.append(mp)
         torch.manual_seed(7)
@@ -500,6 +502,20 @@ def fake_model():
         inter_distributed_optimizer_instance_group=dist.group.WORLD,
         intra_distributed_optimizer_instance_group=INTRA,
     )
+    if ngroups > 1:  # brief T2: the parameters in ngroups bucket groups, each a slice of the same buffer
+        per = -(-len(names) // ngroups)
+        group = []
+        for i in range(0, len(names), per):
+            a = 0 if i == 0 else offs[i]
+            b = total if i + per >= len(names) else offs[i + per]
+            group.append(SimpleNamespace(
+                buckets=[SimpleNamespace(grad_data=grad_data[a:b], params_list=models[i : i + per])],
+                cached_grad_buffer_shard_list=[None],
+                intra_distributed_optimizer_instance_size=1,
+                intra_distributed_optimizer_instance_rank=0,
+                inter_distributed_optimizer_instance_group=dist.group.WORLD,
+                intra_distributed_optimizer_instance_group=INTRA,
+            ))
     return names, models, mains, muon, opt, group, grad_data
 
 
@@ -1536,7 +1552,8 @@ def test_link_pure():
 
 
 def run_link(tag, steps, link=None, clock=None, packet=LINK_PK, extra=None, mod=None, adam=False, spy=False, adam_avg=False,
-             applied=False, micro=None, state=False, poison=False, scheme=("B", 1.4), probe=None, zero_eps=False):
+             applied=False, micro=None, state=False, poison=False, scheme=("B", 1.4), probe=None, zero_eps=False,
+             ngroups=1):
     """B1.4 + EF in the glue with link impairments (or a clock, or neither). Per coded step and matrix (float64 copies):
     message as sent (own view before the all-reduce, units of A), A, eps and acc after the exchange, what was dropped;
     fp32 copies for bitwise checks (A32, eps32, the full message msg32, the view in fp32 view32 and as sent view16, lag's
@@ -1578,7 +1595,7 @@ def run_link(tag, steps, link=None, clock=None, packet=LINK_PK, extra=None, mod=
     cdc.debug = {}
     lk = cdc.link
     hold_step = getattr(M, "hold_step", lambda: False)
-    names, models, mains, muon, opt, group, grad_data = fake_model()
+    names, models, mains, muon, opt, group, grad_data = fake_model(ngroups)
     sp, sp_t = None, [0]
     if spy:  # inner spy: Muon's own update O (the codec wraps it at registration)
         sp = dict(O=defaultdict(dict), U=defaultdict(dict), B=defaultdict(dict), G={})
@@ -1633,7 +1650,13 @@ def run_link(tag, steps, link=None, clock=None, packet=LINK_PK, extra=None, mod=
         if state and t >= 1:  # brief S5: the part state the exchange encodes with
             st_rec = {e.name: [(p.basis.U.clone(), p.basis.hh.clone(), p.basis.tau.clone(), p.basis.d.clone(), p.gains.clone(),
                                 p.gbar.clone(), p.cap.clone()) for p in e.parts] for e in cdc.entries}
-        M.on_grad_sync(group, dist.ReduceOp.SUM)
+        if isinstance(group, list):  # brief T2: every group's hook and all-reduce in turn; the last all-reduce below
+            for gq in group[:-1]:
+                M.on_grad_sync(gq, dist.ReduceOp.SUM)
+                dist.all_reduce(gq.buckets[0].grad_data)
+            M.on_grad_sync(group[-1], dist.ReduceOp.SUM)
+        else:
+            M.on_grad_sync(group, dist.ReduceOp.SUM)
         if t >= 1:  # section 25: acc after the exchange
             R["acc0"] &= all(e.acc is None or int(torch.count_nonzero(e.acc)) == 0 for e in cdc.entries)
         info = {}
@@ -1660,7 +1683,7 @@ def run_link(tag, steps, link=None, clock=None, packet=LINK_PK, extra=None, mod=
                 if kind == "lost":
                     R["n_lost"] += 1
                     R["zero_lost"] &= all(int(torch.count_nonzero(v["msg"])) == 0 for v in info.values())
-        dist.all_reduce(grad_data)
+        dist.all_reduce(group[-1].buckets[0].grad_data if isinstance(group, list) else grad_data)
         if lk is not None and t >= 1 and cdc._link_now() == "lost":
             R["zero_lost"] &= all(int(torch.count_nonzero(mp.main_grad)) == 0 for mp in models)
         clip = 0.8 if t == 4 else 1.0
@@ -5522,6 +5545,181 @@ def test_clock_accuracy():
                                 R, steps, ef)
 
 
+MAIN_MODULE = os.environ.get("XDC_MAIN_MODULE", "/iopsstor/scratch/cscs/yqin/mbcscs/tmp-work/t-build/xdc_codec.orig.py")
+MAIN_SHA256 = "b0d4a42f39e7847f78fdf86aaf62bd8642bbe9290af62011495a60afc136ceca"  # the module of main fa10766 (before brief T)
+
+
+def load_main_module():
+    import hashlib
+
+    if not os.path.exists(MAIN_MODULE):
+        return None, "missing"
+    sha = hashlib.sha256(open(MAIN_MODULE, "rb").read()).hexdigest()
+    if sha != MAIN_SHA256:
+        return None, f"sha256 {sha[:16]}"
+    spec_o = importlib.util.spec_from_file_location("xdc_codec_main", MAIN_MODULE)
+    mod = importlib.util.module_from_spec(spec_o)
+    spec_o.loader.exec_module(mod)
+    return mod, sha[:16]
+
+
+def test_wire_glue():
+    """Brief T (analysis/2026-12-31-wan-transport): the exchange as packed bytes over TCP between the two processes.
+    Option off = the module before brief T, bitwise. Wire on (B1.4 + EF; and 5:acc:lag:1): decoded sums, momenta, weights
+    bitwise equal to the emulator's run at every step, every CSV column but the timings equal (the basis comparison of a
+    lag run's last diagnostic step is not made: its state update waits for a bulk that the next step would fetch), and,
+    with wire=2, zero elements differing from the emulator's all-reduces (view sum, pure messages' sum, steps)."""
+    steps = 9
+    keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+    keep_lag = [f for f in keep if f != "basis_mismatch"]
+    old, info = load_main_module()
+    check("module of main fa10766 loaded (wire off comparison)", old is not None, f"{MAIN_MODULE}: {info}")
+    for name, link in (("B1.4 + EF", None), ("5:acc:lag:1", "5:acc:lag:1")):
+        tg = "lag1" if link else "plain"
+        ref = run_link(f"t-{tg}-off", steps, link=link)
+        if old is not None:
+            P = run_link(f"t-{tg}-main", steps, link=link, mod=old)
+            check(f"wire off, {name}: decoded sums, momenta, weights bitwise = main's module", same_run(ref["rec"], P["rec"]))
+            check(f"wire off, {name}: every CSV column but timings = main's module", same_rows(ref["rows"], P["rows"], keep),
+                  f"{len(ref['rows'])} rows")
+            ok = all(torch.equal(a[n]["view16"], b[n]["view16"]) and torch.equal(a[n]["eps32"], b[n]["eps32"])
+                     for a, b in zip(ref["info"], P["info"]) for n in a)
+            check(f"wire off, {name}: buffer values as sent and eps bitwise = main's module", ok)
+        for w in (2, 1):
+            R = run_link(f"t-{tg}-wire{w}", steps, link=link, extra={"wire": w})
+            check(f"wire {w}, {name}: decoded sums, momenta, weights bitwise = the emulator every step", same_run(R["rec"], ref["rec"]),
+                  f"{len(R['rec'])} steps")
+            check(f"wire {w}, {name}: every CSV column but timings = the emulator" + (" (basis comparison apart)" if link else ""),
+                  same_rows(R["rows"], ref["rows"], keep_lag if link else keep), f"{len(R['rows'])} rows")
+            ok = all(torch.equal(a[n]["A32"], b[n]["A32"]) and torch.equal(a[n]["eps32"], b[n]["eps32"])
+                     for a, b in zip(R["info"], ref["info"]) for n in a)
+            check(f"wire {w}, {name}: own gradients and eps (= input - own message as sent) bitwise = the emulator", ok)
+            check(f"wire {w}, {name}: momentum / basis comparison flags all 0, sums / momenta / bases the same on both",
+                  R["flags_ok"] and R["ok_sum"] and R["ok_mom"] and R["ok_basis"] and R["ok_w"])
+            wr = read_csv(f"t-{tg}-wire{w}", "xdc_wire")
+            vals = sum(r * c for r, c in SHAPES.values())
+            ok = len(wr) == steps - 1 and all(int(r["bad"]) == 0 and int(r["values"]) == vals and int(r["tx_head"]) > 0
+                                              and int(r["rx_head"]) > 0 for r in wr)
+            if link:
+                ok = ok and all(int(r["tx_bulk"]) > 0 for r in wr) and sum(int(r["rx_bulk"]) for r in wr) > 0 \
+                    and all(0 < int(r["head_values"]) < vals for r in wr)
+            else:
+                ok = ok and all(int(r["tx_bulk"]) == 0 and int(r["rx_bulk"]) == 0 for r in wr)
+            nb = sum(int(r["tx_head"]) + int(r["tx_bulk"]) for r in wr)
+            check(f"wire {w}, {name}: wire CSV: one row per coded step, bytes in both classes as expected, no non-finite decode", ok,
+                  f"{len(wr)} rows, {8 * nb / max(vals * len(wr), 1):.2f} wire bits/value against {R['bits']:.2f} entropy-counted")
+            if w == 2:
+                check(f"wire 2, {name}: 0 elements differ from the emulator's all-reduces (view sum"
+                      + (", pure messages' sum" if link else "") + ", steps) in every step",
+                      len(wr) > 0 and all(int(r["mism"]) == 0 for r in wr), f"mism {[int(r['mism']) for r in wr]}")
+            else:
+                check(f"wire 1, {name}: no comparison all-reduce (mism -1)", all(int(r["mism"]) == -1 for r in wr))
+    for bad in (dict(wire=1, clock="2:5:burst"), dict(wire=1, link="5:acc:lag:2"), dict(wire=1, link="5:acc:per:2"),
+                dict(wire=1, lean=True), dict(wire=3), dict(wire_schedule="/x")):
+        try:
+            X.configure("B", 1.4, None, ef=True, **bad)
+            ok = False
+        except ValueError:
+            ok = True
+        check(f"configure refuses {bad}", ok)
+    X._codec = None
+
+
+R1_MODULE = os.environ.get("XDC_R1_MODULE", "/iopsstor/scratch/cscs/yqin/mbcscs/tmp-work/t-build/xdc_codec.r1.py")
+R1_SHA256 = "87ffe3143eac11abb32725e56d5670ca970950953217c84e042754fc32e9428d"  # the module of brief T's round one
+
+
+def test_wire2_glue():
+    """Brief T2: the wire options demand, group, once, esc, in a harness of three bucket groups. No option = round one's
+    module, bitwise (same harness, wire 1). Every option alone and all together (B1.4 + EF; and 5:acc:lag:1): decoded
+    sums, momenta, weights bitwise equal to the emulator's run at every step, every CSV column but the timings, and with
+    wire=2 zero elements differing from the emulator's all-reduces; once: one blocking wait for the head per step."""
+    import hashlib
+
+    steps, ng = 9, 3
+    keep = [f for f in X.LOG_FIELDS if f not in ("sec_hook", "sec_opt")]
+    keep_lag = [f for f in keep if f != "basis_mismatch"]
+    wkeep = ("step", "instance", "frames", "values", "head_values", "tx_head", "tx_bulk", "rx_head", "rx_bulk", "mism", "bad")
+    r1, info = None, "missing"
+    if os.path.exists(R1_MODULE):
+        info = hashlib.sha256(open(R1_MODULE, "rb").read()).hexdigest()
+        if info == R1_SHA256:
+            spec_o = importlib.util.spec_from_file_location("xdc_codec_r1", R1_MODULE)
+            r1 = importlib.util.module_from_spec(spec_o)
+            spec_o.loader.exec_module(r1)
+    check("module of brief T round one loaded (no-option comparison)", r1 is not None, f"{R1_MODULE}: {info[:16]}")
+    vals = sum(r * c for r, c in SHAPES.values())
+    for name, link in (("B1.4 + EF", None), ("5:acc:lag:1", "5:acc:lag:1")):
+        tg = "lag1" if link else "plain"
+        ref = run_link(f"t2-{tg}-off", steps, link=link, ngroups=ng)
+        one = run_link(f"t2-{tg}-off1", steps, link=link)
+        check(f"emulator, {name}: three bucket groups = one group (decoded sums, momenta, weights, CSV)",
+              same_run(ref["rec"], one["rec"]) and same_rows(ref["rows"], one["rows"], keep))
+        N = run_link(f"t2-{tg}-w1", steps, link=link, extra={"wire": 1}, ngroups=ng)
+        if r1 is not None:
+            P = run_link(f"t2-{tg}-r1", steps, link=link, extra={"wire": 1}, mod=r1, ngroups=ng)
+            check(f"no option, {name}: decoded sums, momenta, weights bitwise = round one's module", same_run(N["rec"], P["rec"]))
+            check(f"no option, {name}: every CSV column but timings = round one's module", same_rows(N["rows"], P["rows"], keep),
+                  f"{len(N['rows'])} rows")
+            wa, wb = read_csv(f"t2-{tg}-w1", "xdc_wire"), read_csv(f"t2-{tg}-r1", "xdc_wire")
+            check(f"no option, {name}: wire CSV (fields, bytes per class, frames) = round one's module",
+                  len(wa) == len(wb) == steps - 1 and list(wa[0]) == list(X.WIRE_FIELDS) and same_rows(wa, wb, wkeep)
+                  and not os.path.exists(os.path.join(OUT, f"t2-{tg}-w1", f"xdc_wire_frames_r{RANK:03d}.csv")),
+                  f"{len(wa)} rows, frames per step {wa[0]['frames'] if wa else '-'}")
+        check(f"no option, {name}: decoded sums, momenta, weights bitwise = the emulator", same_run(N["rec"], ref["rec"]))
+        plain_bytes = sum(int(r["tx_head"]) + int(r["tx_bulk"]) for r in read_csv(f"t2-{tg}-w1", "xdc_wire"))
+        for opts in ("demand", "group", "once", "esc", "demand,group,once,esc"):
+            if opts == "group" and not link:
+                continue
+            for w in ((2, 1) if "," in opts else (2,)):
+                tag = f"t2-{tg}-{opts.replace(',', '')}-wire{w}"
+                R = run_link(tag, steps, link=link, extra={"wire": w, "wire_opts": opts}, ngroups=ng)
+                lab = f"wire {w} [{opts}], {name}"
+                check(f"{lab}: decoded sums, momenta, weights bitwise = the emulator every step", same_run(R["rec"], ref["rec"]),
+                      f"{len(R['rec'])} steps")
+                check(f"{lab}: every CSV column but timings = the emulator" + (" (basis comparison apart)" if link else ""),
+                      same_rows(R["rows"], ref["rows"], keep_lag if link else keep), f"{len(R['rows'])} rows")
+                ok = all(torch.equal(a[n]["A32"], b[n]["A32"]) and torch.equal(a[n]["eps32"], b[n]["eps32"])
+                         for a, b in zip(R["info"], ref["info"]) for n in a)
+                check(f"{lab}: own gradients and eps bitwise = the emulator", ok)
+                check(f"{lab}: momentum / basis comparison flags all 0, sums / momenta / bases the same on both",
+                      R["flags_ok"] and R["ok_sum"] and R["ok_mom"] and R["ok_basis"] and R["ok_w"])
+                wr = read_csv(tag, "xdc_wire")
+                ok = len(wr) == steps - 1 and list(wr[0]) == list(X.WIRE_FIELDS2) and all(
+                    int(r["bad"]) == 0 and int(r["values"]) == vals and int(r["frames"]) == ng and int(r["tx_head"]) > 0
+                    and int(r["q_head"]) > 0 and int(r["mism"]) == (0 if w == 2 else -1) for r in wr)
+                if link:
+                    ok = ok and all(int(r["tx_bulk"]) > 0 and int(r["q_bulk"]) > 0 for r in wr)
+                nb = sum(int(r["tx_head"]) + int(r["tx_bulk"]) for r in wr)
+                check(f"{lab}: wire CSV: a row per coded step, {ng} frames, bytes, no non-finite decode, mism "
+                      f"{'0 in every step' if w == 2 else '-1 (not compared)'}", ok,
+                      f"{8 * nb / max(vals * len(wr), 1):.2f} wire bits/value (one width per bin "
+                      f"{8 * plain_bytes / max(vals * len(wr), 1):.2f}, entropy-counted {R['bits']:.2f}); mism {[r['mism'] for r in wr]}")
+                waits = [int(r["waits"]) for r in wr]
+                check(f"{lab}: blocking waits for the head per step = {1 if 'once' in opts else ng}",
+                      all(x == (1 if "once" in opts else ng) for x in waits), f"{waits}")
+                if "esc" in opts:
+                    check(f"{lab}: escape packing is not longer than one width per bin", nb <= plain_bytes + 9 * 8 * len(wr) * 6 * 8,
+                          f"{nb} against {plain_bytes} bytes")
+                fr = read_csv(tag, "xdc_wire_frames")
+                ncls = 2 if link else 1
+                tx = [r for r in fr if r["dir"] == "tx"]
+                rx = [r for r in fr if r["dir"] == "rx"]
+                ok = len(tx) == ncls * ng * (steps - 1) and len(rx) == ng * (steps - 1) + (ng * (steps - 2) if link else 0) \
+                    and all(float(r["t_b"]) >= float(r["t_a"]) - 1e-3 for r in tx if r["t_b"] != "nan") \
+                    and sum(int(r["bytes"]) for r in tx) + 20 * len(tx) == sum(int(r["q_head"]) + int(r["q_bulk"]) for r in wr)
+                check(f"{lab}: frame log: every frame sent and taken, bytes = the queued bytes of the wire CSV", ok,
+                      f"{len(tx)} tx, {len(rx)} rx rows")
+    for bad in (dict(wire_opts="once"), dict(wire=1, wire_opts="fast"), dict(wire=1, wire_opts="once,once")):
+        try:
+            X.configure("B", 1.4, None, ef=True, **bad)
+            ok = False
+        except ValueError:
+            ok = True
+        check(f"configure refuses {bad}", ok)
+    X._codec = None
+
+
 def main():
     global INTRA
     groups = [dist.new_group([r]) for r in range(WORLD)]
@@ -5552,8 +5750,11 @@ def main():
                      ("mextrap-pure", test_mextrap_pure), ("mextrap-glue", test_mextrap_glue),
                      ("snap-pure", test_snap_pure), ("snap-glue", test_snap_glue),
                      ("leanlag-pure", test_leanlag_pure), ("leanlag-glue", test_leanlag_glue),
+                     ("wire-glue", test_wire_glue), ("wire2-glue", test_wire2_glue),
                      ("bench", test_bench), ("timing", test_timing)):
         if PART and (name in PART2) != (PART.split("/")[0] == "2"):  # brief L13: the other part's section
+            continue
+        if os.environ.get("XDC_TEST_ONLY") and name not in os.environ["XDC_TEST_ONLY"].split(","):  # brief T: named sections
             continue
         t1 = time.time()
         try:
